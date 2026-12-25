@@ -1297,6 +1297,30 @@ export const scenes = [
     },
   },
   {
+    // "Why is it like this?" in Properties (audit P18): a pinned wall whose start does not join by itself, selected in its plan; the
+    // line lists what the engine says of it (cut by the plan's cut plane, an end not joined, pinned), each with its way out.
+    id: 'why-line',
+    touches: ['architecture', 'core'],
+    async run(t) {
+      await t.fresh();
+      const s = await t.storey();
+      const wall = (await t.cmd('architecture.addWall', { storeyId: s, x1: 0, y1: 0, x2: 6, y2: 0 })).id;
+      await t.cmd('architecture.addWall', { storeyId: s, x1: 6, y1: 0, x2: 6, y2: 5 });
+      await t.cmd('element.setAutoJoin', { ids: [wall], start: false });
+      await t.cmd('element.pin', { ids: [wall], pinned: true });
+      await t.wait(800);
+      await t.fit();
+      await select(t, wall);
+      await t.wait(1200);
+      const line = t.page.locator('[data-testid=why-line]');
+      t.expect(await line.count() === 1, 'the Properties panel has the Why line');
+      for (const kind of ['pinned']) t.expect(await line.locator(`li[data-kind=${kind}]`).count() >= 1, `the Why line gives the reason ${kind}`);
+      t.expect(await line.locator('li').count() >= 2, 'the Why line lists several reasons');
+      await line.scrollIntoViewIfNeeded();
+      await t.shot('why-line', { of: 'aside.props', pad: 0, maxHeight: 440 });
+    },
+  },
+  {
     // The shapes of a wall's free ends (forum topic 396, decision 1280): six ETICS walls, each end shaped differently, in plan; then
     // a shape chosen in Properties (Shape at end: Chamfered), which the engine builds in the wall's layers.
     id: 'wall-end-shapes',
@@ -29474,6 +29498,87 @@ export const scenes = [
       await t.wait(800);
       t.expect((await node(wallA)) && !(await node(wallA)).props.optionId && !(await node(wallB)), 'Island\'s wall is the main model\'s now, Galley\'s is gone');
       await t.ui({ keyPlan: true });
+    },
+  },
+  {
+    // Steel by hand (command triage of 24.12.2026, WIRE): Connection… on a column and a beam, an angle's Flip section, a member type changed.
+    id: 'steel-by-hand',
+    touches: ['steel'],
+    async run(t) {
+      const { page } = t;
+      await t.fresh();
+      const storey = await t.storey();
+      const column = (await t.cmd('steel.addMember', { storeyId: storey, x1: 0, y1: 0, z1: 0, x2: 0, y2: 0, z2: 3 })).id;
+      const beam = (await t.cmd('steel.addMember', { storeyId: storey, x1: 0.15, y1: 0, z1: 2.5, x2: 5, y2: 0, z2: 2.5 })).id;
+      await t.ui({ view: '3d', selection: column, selected: [column, beam] });
+      await t.wait(800);
+      await t.tool('steel.addNode');
+      const box = page.locator('.ask-box');
+      await box.waitFor({ timeout: 5000 });
+      await box.locator('select[data-field=kind]').selectOption('cleat');
+      await t.wait(300);
+      await t.shot('steel-connection-ask', { of: '.ask-box', pad: 0 });
+      await box.locator('button.primary').click();
+      await t.until(async () => (await t.nodes()).some((n) => n.type === 'LapinSteelNode' && n.props.kind === 'cleat'), 'Connection… makes a cleat on the two members (steel.addNode)');
+      const cleat = (await t.nodes()).find((n) => n.type === 'LapinSteelNode');
+      t.expect(cleat.props.members?.[1]?.end === 'start', 'the beam is joined by its end at the column (its start)');
+      // An angle: its Flipped row and Flip section.
+      const angle = (await t.cmd('steel.createType', { section: 'L 100×100×10' }).catch(() => null))?.id ?? (await t.cmd('steel.createType', { section: { kind: 'L', depth: 0.1, width: 0.1, web: 0.01, flange: 0.01 } })).id;
+      const brace = (await t.cmd('steel.addMember', { storeyId: storey, x1: 0, y1: 2, z1: 1, x2: 4, y2: 2, z2: 1, typeId: angle })).id;
+      await t.ui({ selection: brace, selected: [brace] });
+      const flip = page.locator('aside.props [data-field=steel-flip]');
+      await flip.waitFor({ state: 'attached', timeout: 10000 });
+      const tab = await flip.evaluate((e) => e.closest('[data-props-tab]')?.getAttribute('data-props-tab') ?? 'model');
+      await page.locator(`[data-testid=props-tab-${tab}]`).click();
+      await flip.scrollIntoViewIfNeeded();
+      await flip.click();
+      await t.until(async () => (await t.nodes()).find((n) => n.id === brace)?.props.flipped === true, 'Flip section mirrors the angle (steel.flip)');
+      await t.wait(500);
+      await t.shot('steel-flip-properties', { of: 'aside.props', pad: 0, maxHeight: 520 });
+      // Steel types: the column's type changed to an IPE 300, its members following.
+      await t.ui({ selection: null, selected: [] });
+      await t.tool('steel.types');
+      const dialog = page.locator('[data-dialog=steel-types]');
+      await dialog.waitFor({ timeout: 5000 });
+      await dialog.locator('[data-field=steel-edit-type]').first().click();
+      await dialog.locator('select[data-field=steel-profile]').selectOption('IPE 300');
+      await t.wait(400);
+      await t.shot('steel-type-change', { of: '.dialog', pad: 0 });
+      await dialog.locator('[data-field=steel-change-type]').click();
+      await t.until(async () => (await t.nodes()).some((n) => n.type === 'LapinSteelMemberType' && n.name === 'Member IPE 300'), 'Change type gives the type the IPE 300 and its name (steel.updateType)');
+      await t.ui({ dialog: null });
+    },
+  },
+  {
+    // A wall standing on a floor: what its bottom is attached to in its Properties (element.attachments), and Element views… on it (elementView.roles).
+    id: 'wall-attached',
+    touches: ['architecture', 'core'],
+    async run(t) {
+      const { page } = t;
+      await t.fresh();
+      const storey = await t.storey();
+      const slab = (await t.cmd('architecture.addSlab', { storeyId: storey, points: [[-1, -1], [6, -1], [6, 1], [-1, 1]] })).id;
+      const wall = (await t.cmd('architecture.addWall', { storeyId: storey, x1: 0, y1: 0, x2: 5, y2: 0 })).id;
+      await t.cmd('element.attachTo', { ids: [wall], end: 'bottom', targets: [slab] });
+      await t.ui({ view: '3d', selection: wall, selected: [wall] });
+      const att = page.locator('aside.props [data-testid=attachments]');
+      await att.waitFor({ state: 'attached', timeout: 15000 });
+      const tab = await att.evaluate((e) => e.closest('[data-props-tab]')?.getAttribute('data-props-tab') ?? 'model');
+      await page.locator(`[data-testid=props-tab-${tab}]`).click();
+      await att.scrollIntoViewIfNeeded();
+      t.expect(await att.locator(`[data-attach-target="${slab}"]`).count() === 1, 'its bottom names the floor it stands on');
+      await t.wait(500);
+      await t.shot('wall-attached-properties', { of: 'aside.props', pad: 0, maxHeight: 520 });
+      // Element views…: the right-click's entry, then the ask listing the views it can have.
+      await page.evaluate(async () => { const m = await import('/src/shell/selectionMenu.ts'); const c = await import('/src/shell/ContextMenu.tsx'); c.openContextMenu(400, 300, m.selectionItems()); });
+      await page.locator('.context-menu .context-item', { hasText: 'Element views…' }).first().click();
+      const box = page.locator('.ask-box');
+      await box.waitFor({ timeout: 5000 });
+      await box.locator('select[data-field=pick]').selectOption('role:front');
+      await t.wait(300);
+      await t.shot('element-views-ask', { of: '.ask-box', pad: 0 });
+      await box.locator('button.primary').click();
+      await t.until(async () => (await t.nodes()).some((n) => n.type === 'LapinView' && n.props.of?.element === wall), 'Element views… makes the wall\'s front view (elementView.create)');
     },
   },
 ];

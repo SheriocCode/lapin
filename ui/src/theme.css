@@ -470,6 +470,12 @@ select, input { padding: 4px 6px; border: 1px solid var(--rule); border-radius: 
 .status .mods { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .status .status-coords { min-width: 26ch; text-align: start; }
 .status .mods { letter-spacing: 0.06em; text-transform: uppercase; font-size: 10.5px; font-weight: 600; }
+.props-why { margin: 4px 8px 8px; padding: 6px 8px; border: 1px solid var(--rule); border-left: 3px solid var(--accent); background: var(--wash); border-radius: 3px; font-size: 11.5px; }
+.props-why-title { display: flex; align-items: center; gap: 4px; font-weight: 600; margin-bottom: 2px; }
+.props-why ul { margin: 0; padding-left: 16px; }
+.props-why li { margin: 2px 0; }
+.props-why .link-button { margin-left: 6px; border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+.error-show { margin-left: 8px; padding: 1px 8px; font-size: 11px; color: var(--err); background: transparent; border: 1px solid var(--accent); border-radius: 3px; cursor: pointer; }
 .error-details { margin-top: 4px; font-size: 11px; color: var(--muted); }
 .error-details summary { cursor: pointer; }
 .error-details span { display: block; margin-top: 2px; word-break: break-word; user-select: text; }
@@ -1542,6 +1548,8 @@ input.invalid { outline: 1px solid var(--err); }
 
 /* A face tool's hover: the name of the face under the cursor (site works). */
 .face-label { position: fixed; z-index: 30; pointer-events: none; padding: 2px 7px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--hud); color: var(--ink); font-size: 11.5px; white-space: nowrap; }
+/* A pick tool's ghost in 3D: what the engine refuses or warns of, by the view's foot (viewport/pickGhost.tsx). */
+.pick-ghost-note { position: absolute; left: 12px; bottom: 44px; z-index: 30; pointer-events: none; max-width: 60%; padding: 3px 8px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--hud); color: var(--ink); }
 .check-line { display: flex; align-items: center; gap: 6px; }
 .spec-grid input { width: 84px; }
 .spec-grid th { font-size: 11px; font-weight: 600; text-align: start; white-space: nowrap; }

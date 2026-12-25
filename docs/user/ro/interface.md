@@ -579,12 +579,40 @@ Partea de sus a panoului de proprietăți rămâne pe loc cât câmpurile lui de
 
 Un filtru tastat în casetă caută în toate filele: o filă care are un câmp potrivit e marcată cu un punct.
 
+## Când o comandă este refuzată
+
+Când Lapin nu poate face ce i s-a cerut, o casetă deasupra vederii spune de ce, pe înțeles, cu numele elementului și fără identificatori interni: de exemplu, *„Perete 1” este fixat: eliberează-l mai întâi (Modifică → Eliberează, sau debifează Fixat în proprietățile lui).* Sub mesaj:
+
+- **Arată** selectează și încadrează elementele la care se referă refuzul, ca să vezi despre care este vorba. Apare doar când mesajul numește elemente.
+- **Detalii** (se deschide cu un clic) conține textul propriu al motorului, cel de citat într-un raport.
+
+Un clic pe casetă o închide. Nimic nu s-a schimbat: o comandă refuzată lasă modelul așa cum era.
+
+## De ce arată așa?
+
+Selectează un element, iar panoul de proprietăți poate arăta sub numele lui o casetă **De ce arată așa?**. Ea enumeră ce face ca elementul să arate sau să se comporte astfel în vederea din fața ta, fiecare motiv cu un clic care îl schimbă:
+
+![De ce arată așa? în panoul de proprietăți](shots/why-line.webp)
+
+- **Ascuns**: prin **Ascunde în vedere**, o categorie sau o clasă dezactivată în Vizibilitate / Grafică, un filtru, un filtru de fază, o opțiune de proiect, un layer sau un grup. **Arată** (sau legătura de lângă motiv) deschide locul unde este dezactivat.
+- **Pe alt nivel** decât planul din față: **Deschide planul lui**.
+- **Secționat, sub sau deasupra planului de tăiere** al planului, la înălțimea pe care o spune: **Domeniul vederii** deschide domeniul planului.
+- **Un capăt de perete neîmbinat**: nu se îmbină automat (**Îmbinare automată** îl pornește la loc), întâlnește un perete de pe alt nivel sau de altă înălțime, ori îmbinarea nu se poate face.
+- **Fixat**: **Eliberează**.
+- **Dintr-o legătură**: doar pentru citire aici; **Gestionează legăturile**.
+- **O referință dintr-un fișier**: **Convertește la nativ** ca să-l poți modifica.
+- **Un corp care nu a putut fi construit**, cu motivul.
+
+Caseta se calculează din nou la fiecare selecție sau schimbare a vederii și nu arată nimic când nu e nimic de explicat.
+
 ## Ascunderea într-un plan sau o secțiune
 
 Un clic dreapta într-un plan, o secțiune sau o fațadă, cu ceva selectat, oferă să-l pui deoparte:
 
 - **Ascunde în vedere** ascunde selecția în această vedere de tot, ca *Hide in view* din Revit: se păstrează cu proiectul, iar planșele, PDF-ul și DXF-ul vederii o lasă și ele deoparte. Fiecare ascundere e un singur pas de anulare. Planul implicit al unui nivel devine vederea lui de plan când se ascunde ceva în el. La fel și adnotările: un text, o cotă, o etichetă, cota unui nivel, marcajul de secțiune sau de fațadă al altei vederi, o săgeată a nordului și o singură axă (doar acea axă, doar în această vedere).
 - **Ascunde temporar** (<kbd>HH</kbd>) și **Izolează temporar** (<kbd>HI</kbd>) ascund selecția, sau tot restul, doar în această vedere, până la **Resetează ascunderea/izolarea temporară** (<kbd>HR</kbd>). Izolarea ia și ce e desenat pe vedere (linii, polilinii, simboluri plasate, texte): ce izolezi rămâne, restul se ascunde. Ce desenezi cât timp ceva e izolat se arată, luat în izolare. Nu se salvează și nu se anulează, și nu schimbă nimic la tipărire. Aceleași taste în 3D ascund și izolează în vederea 3D, ca până acum.
+- **Păstrează izolarea în această vedere** păstrează ce e izolat temporar ca subiectul propriu al vederii: salvat cu vederea, desenat așa pe planșele ei și în PDF, și un singur pas de anulare. O vedere care păstrează unul oferă **Restul modelului estompat** (restul desenat în halftone în loc să fie lăsat deoparte) și **Arată din nou tot modelul**. Planul propriu al unui nivel nu păstrează niciunul până nu e salvat ca vedere de plan a lui (**Ascunde în vedere** face asta).
+- **Fixează planul de schiță aici**, pe o fațadă, fixează planul pe care stau schițele ei acolo unde e desenată fațada acum, ca ce schițezi acolo să rămână pe loc când modelul crește. Studio îl fixează singur prima dată când se schițează un solid pe fațadă.
 - **Arată ascunsele** desenează cu magenta ce ascunde vederea, ca să poată fi luat: selectează-l și alege **Reafișează în vedere** ca să-l arăți din nou. Alege iar **Arată ascunsele** ca s-o oprești.
 
 ## Selecția rapidă

@@ -581,12 +581,40 @@ The top of the properties panel stays put while its fields scroll: the element's
 
 A filter typed in the box looks through every tab: a tab that holds a matching field is marked with a dot.
 
+## When a command is refused
+
+When Lapin cannot do what was asked, a box over the view says why in plain words, with the element's name and no internal ids: for example, *“Wall 1” is pinned: unpin it first (Modify → Unpin, or untick Pinned in its properties).* Under the message:
+
+- **Show** selects and frames the elements the refusal is about, so you can see which one it means. It appears only when the message names elements.
+- **Details** (click to open) holds the engine's own text, the one to quote in a report.
+
+Click the box to close it. Nothing was changed: a refused command leaves the model as it was.
+
+## Why is it like this?
+
+Select an element and the properties panel may open with a **Why is it like this?** box under its name. It lists what makes the element look or behave as it does in the view in front of you, each reason with the one click that changes it:
+
+![Why is it like this? in the properties panel](shots/why-line.webp)
+
+- **Hidden**: by **Hide in view**, a category or class turned off in Visibility / Graphics, a filter, a phase filter, a design option, a layer or a group. **Show** (or the link beside the reason) opens the place where it is turned off.
+- **On another storey** than the plan in front: **Open its plan**.
+- **Cut, below or above the plan's cut plane**, at the height it names: **View range** opens the plan's range.
+- **A wall end that is not joined**: it does not join automatically (**Join automatically** turns it back on), it meets a wall on another storey or at other heights, or the join cannot be made.
+- **Pinned**: **Unpin**.
+- **From a link**: read-only here; **Manage links**.
+- **A reference from a file**: **Convert to native** to edit it.
+- **A body that could not be built**, with the reason.
+
+The box is worked out again each time you select something or change the view, and shows nothing when there is nothing to explain.
+
 ## Hide in a plan or a section
 
 A right click in a plan, a section or an elevation, with something selected, offers to put it away:
 
 - **Hide in view** hides the selection in this view for good, as Revit's *Hide in view*: it is kept with the project, and the view's sheets, PDF and DXF leave it out too. Each hide is one undo step. A level's default plan becomes its plan view when something is hidden in it. Annotations go the same way: a text, a dimension, a tag, a level's mark, another view's section or elevation marker, a north arrow, and one grid axis alone (only that axis, in this view only).
 - **Hide for now** (<kbd>HH</kbd>) and **Isolate for now** (<kbd>HI</kbd>) hide the selection, or everything else, in this view only until **Reset temporary hide/isolate** (<kbd>HR</kbd>). Isolate takes what is drafted on the view too (lines, polylines, placed symbols, texts): what you isolate stays, the rest is hidden. What you draw while something is isolated is shown, taken into the isolation. They are not saved or undone, and they print nothing differently. The same keys in 3D hide and isolate in the 3D view, as before.
+- **Keep the isolate in this view** keeps what is isolated for now as the view's own subject: saved with the view, drawn so on its sheets and in the PDF, and one step to undo. A view that keeps one offers **Rest of the model faded** (the rest drawn in halftone instead of left out) and **Show the whole model again**. A level's own plan keeps none until it is saved as a plan view of its own (**Hide in view** does that).
+- **Fix the sketch plane here**, on an elevation, fixes the plane its sketches stand on where the elevation is drawn now, so what you sketch there stays put when the model grows. Studio fixes it by itself the first time a solid is sketched on the elevation.
 - **Reveal hidden** draws what the view hides in magenta, so it can be picked: select it and choose **Unhide in view** to show it again. Choose **Reveal hidden** again to turn it off.
 
 ## Quick select
