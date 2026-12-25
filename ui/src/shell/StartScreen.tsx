@@ -23,6 +23,8 @@ import { MaterialStandardChoice } from './MaterialStandardChoice';
 import { engineInBrowser, useSession } from '../engine/session';
 import { clearRecent, discardWork, enter, forgetRecent, isDesktop, listRecovery, newProject, openProject, projectTitle, recentProjects, restoreWork, type RecoverableWork } from '../engine/files';
 import { notify, useUi } from '../app/store';
+import { ScanLine } from 'lucide-react';
+import { agentsEnabled, showScan } from '../modules/scan/agentState';
 import { openLink } from './support';
 import { LANGUAGES, setLang, t, useLang, type Lang } from '../i18n';
 import { CdeStart } from './CdeStart';
@@ -80,6 +82,10 @@ function LocalStart({ cde }: { cde: boolean }) {
         {open && <button type="button" className="btn primary big" data-start="back" onClick={back}><ArrowLeft size={18} /><span data-no-i18n>{doc?.path ? t('Back to {name}').replace('{name}', projectTitle(doc.path)) : t('Back to the new project')}</span></button>}
         <button type="button" className={`btn big${open ? '' : ' primary'}`} disabled={!connected} onClick={() => void newProject()}><FilePlus2 size={18} />New project</button>
         <MaterialStandardChoice />
+        {agentsEnabled && <button type="button" className="btn big" data-start="scan" disabled={!connected} onClick={() => {
+          if (open) back(); else enter();
+          showScan('task');
+        }}><ScanLine size={18} />Scan2BIM · 点云任务</button>}
         {fromTemplate && <p className="muted small" data-start="default-template"><span>From the template</span> <span data-no-i18n>{fromTemplate.name}</span></p>}
         <button type="button" className="btn big" data-start="templates" disabled={!connected} onClick={() => useUi.setState({ dialog: 'projectTemplates' })}><LayoutTemplate size={18} />New from template…</button>
         <button type="button" className="btn big" disabled={!connected} onClick={() => void openProject()}><FolderOpen size={18} />Open project…</button>

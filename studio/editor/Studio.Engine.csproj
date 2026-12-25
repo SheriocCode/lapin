@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Rebuild the native host and modules in a separate configuration, even
+       when the regular desktop app has its Release DLLs open. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../engine/src/Modules/**/*.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../engine/src/Host/Lapin.Host/Lapin.Host.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

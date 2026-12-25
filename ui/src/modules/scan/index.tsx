@@ -13,17 +13,32 @@ import { ScanSection, checked } from './ScanSection';
 import { openDetect } from './detect';
 import { Detect3D, DetectPlan } from './DetectGhost';
 import { scanAssistant } from './assistantEnv';
+import { agentsEnabled, pages, labels, type ScanPage } from './agentState';
+import { ScanView } from './agentSlots';
+import { agentRibbon } from './agentRibbon';
+import { addPhrases } from '../../i18n';
+
+// Dynamic native scan messages carry their measured values through the module phrase API.
+if (agentsEnabled) addPhrases('zh', { patterns: [
+  [String.raw`^([\d,.\s]+) points on other surfaces near it \(a floor, a ceiling, a crossing wall\) left out\.$`, '已排除邻近地面、顶面及交叉墙体上的 {1} 个点。'],
+  [String.raw`^No scanned point lies within ([\d.]+) m of the element\.$`, '构件周围 {1} m 内没有扫描点。'],
+] });
 
 // Fetched the first time it is opened (platform/lazyPart.tsx).
 const ScanDialog = lazyPart(() => import('./ScanDialog').then((m) => m.ScanDialog), { title: 'Scan deviation' });
 
 const DetectPanel = lazyPart(() => import('./DetectPanel').then((m) => m.DetectPanel), { title: 'Scan candidates' });
 
+const agentViews = Object.fromEntries((Object.keys(pages) as ScanPage[]).map(page=>[
+  pages[page], {label:labels[page],component:()=> <ScanView page={page}/>},
+]));
+
 const scan: LapinModule = {
   id: 'scan',
   name: 'Scan to BIM',
   summary: 'Checks elements against the linked point clouds: their distances to the scan, the share within the tolerance, the coverage, and a colour map in 3D; finds walls, slabs, doors and windows in them as candidates to accept.',
-  tabs: [{
+  views: agentsEnabled ? agentViews : undefined,
+  tabs: [...(agentsEnabled ? [agentRibbon] : []), {
     // Beside Links on the Manage tab, where the point clouds are linked, placed and cropped.
     id: 'manage', label: 'Manage', order: 80,
     groups: [{

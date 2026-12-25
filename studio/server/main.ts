@@ -1,0 +1,319 @@
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { basename, extname, join, resolve } from 'node:path'
+import { createReadStream, createWriteStream, existsSync, readdirSync, statSync, renameSync, unlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { pipeline } from 'node:stream/promises'
+import { Transform } from 'node:stream'
+import { pathToFileURL } from 'node:url'
+import { Store, digestFile } from './store.ts'
+import { root } from './native.ts'
+import { plan, providers } from './planner.ts'
+import { builtin, insist, Problem, record, schedule, string, validateAgent } from './policy.ts'
+import { Runner } from './run.ts'
+import { alternative } from './explore.ts'
+import { requestSlab,slabFolder } from './slabs.ts'
+import { columnFolder } from './columns.ts'
+import { reviewProposal } from './review.ts'
+import { engineAddress, getWorkingFile, closeEditors, savedProjectSnapshot } from '../editor/bridge.ts'
+
+const dist = resolve(process.env.LAPIN_UI_OUT || join(root,'.artifacts/agent-ui'))
+const content: Record<string,string>={
+  '.md':'text/markdown; charset=utf-8','.ico':'image/x-icon','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.txt':'text/plain','.mjs':'text/javascript',
+  '.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml',
+  '.wasm':'application/wasm','.jsonl':'application/json','.webmanifest':'application/manifest+json','.jpg':'image/jpeg','.webp':'image/webp','.woff':'font/woff','.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2','.json':'application/json; charset=utf-8','.png':'image/png',
+}
+function json(res: ServerResponse, value: unknown, status=200) {
+  res.writeHead(status, {'Content-Type':content['.json'],'Cache-Control':'no-store'})
+  res.end(JSON.stringify(value))
+}
+async function body(req: IncomingMessage) {
+  insist(req.headers['content-type']?.startsWith('application/json'),'请提交 JSON 请求')
+  const blocks: Buffer[]=[]
+  let bytes=0
+  for await (const chunk of req) {
+    bytes+=chunk.length
+    insist(bytes<=512*1024,'请求内容过大',413)
+    blocks.push(chunk)
+  }
+  try {
+    const parsed=JSON.parse(Buffer.concat(blocks).toString('utf8'))
+    if (record(parsed)) return parsed as Record<string,any>
+  } catch { /* handled below */ }
+  throw new Problem('请求体无效')
+}
+function stream(res: ServerResponse, file: string, name?: string) {
+  insist(existsSync(file),'文件尚未生成或已不可用',404)
+  if (name) res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(name))
+  res.writeHead(200,{'Content-Type':content[extname(file)]||'application/octet-stream',
+    'Content-Length':statSync(file).size,'Cache-Control':'private, no-cache'})
+  createReadStream(file).on('error',()=>res.destroy()).pipe(res)
+}
+async function upload(store: Store, req: IncomingMessage, url: URL) {
+  const name=string(url.searchParams.get('name'),160)
+  insist(name===basename(name) && !/[<>:"/\\|?*\u0000-\u001f]/.test(name) &&
+    /\.(laz|las|ply|e57|pts|xyz)$/i.test(name),'请选择 LAZ、LAS、E57、PLY、XYZ 或 PTS 文件')
+  const limit=16*1024**3
+  insist(Number(req.headers['content-length'])>0 && Number(req.headers['content-length'])<=limit,'请选择 16 GiB 以内的点云',413)
+  const file=store.makeImport(name)
+  let count=0
+  try {
+    await pipeline(req,new Transform({transform(chunk,_,cb) {
+      count+=chunk.length
+      cb(count>limit ? new Problem('点云文件过大',413):null,chunk)
+    }}),createWriteStream(file+'.part',{flags:'wx'}))
+    renameSync(file+'.part',file)
+  } catch(e) { if (existsSync(file+'.part')) unlinkSync(file+'.part'); throw e }
+  const p=store.addSource(file)
+  store.persist()
+  void store.index(p)
+  return p.id
+}
+
+type DevUI = {
+  ready: boolean
+  nonce: string
+  serve(req: IncomingMessage, res: ServerResponse): void
+  close(): Promise<void>
+}
+export function createStudio(port:number, store=new Store(), dev?:DevUI) {
+  const hostname='127.0.0.1:'+port
+  const runner=new Runner(store)
+  const slabJobs=new Set<string>()
+  const assets=new Map<string,string>()
+  if (!dev && existsSync(dist)) for (const f of readdirSync(dist,{recursive:true,withFileTypes:true})) {
+    if (!f.isFile()) continue
+    const file=join(f.parentPath,f.name)
+    assets.set(file.slice(dist.length).replaceAll('\\','/'),file)
+  }
+  async function handle(req: IncomingMessage,res: ServerResponse) {
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('X-Frame-Options','DENY')
+    res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+    const refresh = dev ? " 'nonce-"+dev.nonce+"'" : ''
+    res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' ws://127.0.0.1:*; script-src 'self' 'wasm-unsafe-eval'"+refresh+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+    insist(req.headers.host===hostname && (!req.headers.origin || req.headers.origin==='http://'+hostname),'仅接受本机 Studio 请求',403)
+    const url=new URL(req.url||'/','http://'+hostname)
+    const key=url.pathname
+    if (dev && !dev.ready) {
+      res.writeHead(503,{'Retry-After':'2','Cache-Control':'no-store'}).end('Starting Lapin…')
+      return
+    }
+    if (req.method==='GET' || req.method==='HEAD') {
+      if (key==='/api/health') return json(res,{service:'lapin-studio',pid:process.pid,...(dev?{dev:true}:{})})
+      if (key==='/api/engine') {
+        insist(req.headers['x-lapin-studio']==='1','请求无效',403)
+        return json(res,await engineAddress())
+      }
+      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers()})
+      if (key==='/api/events') {
+        res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'})
+        const push=(revision:number)=>res.write('data: '+revision+'\n\n')
+        push(store.data.revision)
+        store.on('changed',push)
+        const keep=setInterval(()=>res.write(': ping\n\n'),15000)
+        res.once('close',()=>{clearInterval(keep);store.off('changed',push)})
+        return
+      }
+      const proj=key.match(/^\/api\/projects\/([a-f0-9]+)\/(cloud.bin|v(\d+)\.lapin)$/)
+      if (proj) {
+        const p=store.project(proj[1])
+        if (proj[2]==='cloud.bin') {
+          insist(p.scan,'点云尚未就绪',404)
+          return stream(res,join(store.projectDir(p),'cloud.bin'))
+        }
+        insist(p.versions.some(v=>v.number===Number(proj[3])),'未发布该版本',404)
+        return stream(res,store.versionFile(p,Number(proj[3])),p.name+'-'+proj[2])
+      }
+      const progress=key.match(/^\/api\/runs\/([a-f0-9-]+)\/progress\/(0|[1-9][0-9]?)\/mesh\.json$/)
+      if(progress) {
+        const r=store.run(progress[1]),n=Number(progress[2])
+        const audit=r.audit
+        insist(audit?.original && ['running','paused','review','superseded','merged','rejected'].includes(r.status),'尚无可用的验收结果。',404)
+        const hash=n===0?audit.original.hash:audit.trials.find(t=>t.number===n&&t.status==='kept')?.hash
+        insist(hash,'此轮未通过验收。',404)
+        const dir=join(store.runDir(r),'audit',n===0?'initial':'trial-'+n)
+        insist(digestFile(join(dir,'draft.lapin'))===hash,'显示的模型与验收记录不一致。',409)
+        return stream(res,join(dir,'mesh.json'))
+      }
+      const slab=key.match(/^\/api\/runs\/([a-f0-9-]+)\/alternatives\/slab-([a-zA-Z0-9-]+)\/mesh\.json$/)
+      if(slab) {
+        const r=store.run(slab[1]),trial=r.slabTrials?.find(t=>t.key===slab[2])
+        insist(r.draftHash&&trial?.hash&&trial.baseHash===r.draftHash,'试算结果不存在。',404)
+        const dir=slabFolder(store.runDir(r),trial.key)
+        insist(digestFile(join(dir,'draft.lapin'))===trial.hash,'试算文件与记录不符。',409)
+        return stream(res,join(dir,'mesh.json'))
+      }
+      const columns=key.match(/^\/api\/runs\/([a-f0-9-]+)\/alternatives\/columns\/mesh\.json$/)
+      if(columns) {
+        const r=store.run(columns[1]),c=r.audit?.columnTrial
+        insist(r.draftHash&&c?.hash&&c.status==='verified'&&c.baseHash===r.draftHash,'未生成可对照的去重副本。',404)
+        insist(c.retained,'未保留去重试算。',404)
+        const dir=columnFolder(store.runDir(r),c.retained)
+        insist(digestFile(join(dir,'draft.lapin'))===c.hash,'去重副本与验收记录不一致。',409)
+        return stream(res,join(dir,'mesh.json'))
+      }
+      const proposal=key.match(/^\/api\/runs\/([a-f0-9-]+)\/alternatives\/(O[0-9]{3,6})\/mesh\.json$/)
+      if(proposal) {
+        const r=store.run(proposal[1])
+        const option=r.audit?.discoveries?.find(v=>v.key===proposal[2])
+        insist(r.draftHash && option?.hash,'未生成可对照的方案。',404)
+        return stream(res,join(alternative(store.runDir(r),option.key),'mesh.json'))
+      }
+      const baseline=key.match(/^\/api\/runs\/([a-f0-9-]+)\/baseline\/(mesh\.json|deviation\.json|draft\.lapin)$/)
+      if(baseline){
+        const r=store.run(baseline[1])
+        insist(r.audit?.original && r.draftHash,'尚无可对照的初检稿',404)
+        const file=join(store.runDir(r),'audit','initial',baseline[2])
+        if(baseline[2]==='draft.lapin')insist(digestFile(file)===r.audit.original.hash,'初检文件已改变。',409)
+        return stream(res,file,baseline[2]==='mesh.json'?undefined:'initial-'+baseline[2])
+      }
+      const job=key.match(/^\/api\/runs\/([a-f0-9-]+)\/(region\.bin|mesh\.json|draft\.ifc|draft\.lapin|deviation\.json|detection\.json|build\.json|report\.json|handoff\.md|audit\.json)$/)
+      if (job) {
+        const r=store.run(job[1]), kind=job[2]
+        if (kind==='region.bin') insist(r.samples,'局部点云尚未就绪',404)
+        else if (!['detection.json','build.json','deviation.json','report.json'].includes(kind)) insist(r.draftHash,'尚未提交草稿',404)
+        const name=r.title.replace(/[<>:"/\\|?*]/g,'_')+'-'+kind
+        if (kind==='report.json') {
+          res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(name))
+          return json(res,{source:store.project(r.project).file,units:'m',...r})
+        }
+        return stream(res,join(store.runDir(r),kind),['region.bin','mesh.json'].includes(kind)?undefined:name)
+      }
+      if (dev && key!=='/api' && !key.startsWith('/api/')) return dev.serve(req,res)
+      const asset=assets.get(key==='/'?'/index.html':decodeURIComponent(key))
+      insist(asset,'找不到文件',404)
+      return stream(res,asset)
+    }
+    insist(req.method==='POST' && req.headers['x-lapin-studio']==='1','请求无效',403)
+    if (key==='/api/upload') return json(res,{id:await upload(store,req,url)})
+    const data=await body(req)
+    if (key==='/api/stop') {
+      await prepareStop()
+      json(res,{ok:true})
+      setTimeout(shutdown,100)
+      return
+    }
+    if (key==='/api/refresh') store.discover()
+    else if (key==='/api/index') void store.index(store.project(data.project))
+    else if (key==='/api/project') {
+      store.project(data.id).name=string(data.name,60,'项目名')
+      store.persist()
+    } else if (key==='/api/plan') {
+      const result=await plan(store.data.agents,{prompt:data.prompt,graph:data.graph,provider:data.provider,allowRemote:data.allowRemote})
+      return json(res,result)
+    } else if (key==='/api/run') {
+      const r=runner.submit({prompt:data.prompt,title:data.title,project:data.project,graph:data.graph,box:data.box,
+        parent:data.parent,note:data.note,changes:data.changes,planner:data.planner,session:data.session,trace:data.trace,allowEvidence:data.allowEvidence})
+      return json(res,{id:r.id})
+    } else if(key==='/api/adopt-opening'){
+      insist(data.confirm===true,'请确认以洞口方案创建新的待审草稿。')
+      const r=runner.adoptOpening(store.run(data.id),data.hash,string(data.key,16,'洞口编号'),data.proposalHash,data.acceptConflict===true)
+      return json(res,{id:r.id})
+    } else if(key==='/api/refine'){
+      const r=runner.refine(store.run(data.id),data.hash,data.mode??'local',data.allowEvidence===true,data.keys,data.limit)
+      return json(res,{id:r.id})
+    } else if (key==='/api/working') {
+      const r=store.run(data.id)
+      insist(r.draftHash,'此任务没有可编辑的草稿。')
+      const dir=store.runDir(r)
+      insist(digestFile(join(dir,'draft.lapin'))===r.draftHash,'原稿文件与审查记录不一致。',409)
+      return json(res,{path:getWorkingFile(dir,true)})
+    } else if (key==='/api/saved-project') {
+      const snapshot=await savedProjectSnapshot()
+      insist(snapshot.file===data.file,'当前编辑的文件已切换，请检查文件名后重试。',409)
+      return json(res,{id:runner.reviewExisting(data.project,snapshot).id})
+    } else if (key==='/api/recheck') {
+      const r=store.run(data.id)
+      const file=getWorkingFile(store.runDir(r))
+      insist(r.draftHash && file,'请先在 Lapin 中保存副本。')
+      return json(res,{id:runner.recheck(r,file).id})
+    } else if (key==='/api/slab-trial') {
+      const r=store.run(data.id)
+      insist(!slabJobs.has(r.id)&&slabJobs.size<2,'已在试算，请稍候。',409)
+      slabJobs.add(r.id)
+      try{
+        const trial=await requestSlab(store,r,data.hash,string(data.key,80,'楼板编号'),AbortSignal.timeout(180000))
+        return json(res,trial)
+      }finally{slabJobs.delete(r.id)}
+    } else if (key==='/api/ask') {
+      const r=store.run(data.id)
+      insist(data.allowRemote===true && r.draftHash && data.hash===r.draftHash,'请确认只发送文字及相关复测数据。')
+      const proposed=await reviewProposal(r,data)
+      ;(r.discussion??=[]).push(proposed)
+      store.persist()
+      return json(res,proposed)
+    } else if (key==='/api/inspect') {
+      insist(typeof data.confirm==='boolean','请明确核对结论。')
+      store.inspect(store.run(data.id),data.hash,string(data.key,80,'构件编号'),data.confirm,data.note?string(data.note,500,'核对说明'):'')
+    } else if (key==='/api/action') {
+      const r=store.run(data.id)
+      if (data.op==='approve') store.approve(r,data.hash,data.acceptWarnings===true,data.note?string(data.note,1000,'审批意见'):'')
+      else if (data.op==='reject') {
+        insist(r.status==='review' && data.hash===r.draftHash,'草稿状态已改变',409)
+        r.decision=string(data.note,1000,'退回说明')
+        r.rejected=Date.now()
+        r.status='rejected'
+        r.log.push({time:r.rejected,agent:'human',text:'已退回草稿',detail:r.decision})
+        store.persist()
+      } else runner.action(r,data.op)
+    } else if (key==='/api/agent') {
+      const list=store.data.agents
+      const existing=list.find(a=>a.id===data.id)
+      if (data.remove) {
+        insist(existing && !builtin.some(a=>a.id===data.id),'内置角色不能删除')
+        insist(!store.data.templates.some(t=>t.graph.nodes.some(n=>n.agent===data.id)),'工作流模板中仍在使用该角色')
+        list.splice(list.indexOf(existing),1)
+      } else {
+        const agent=validateAgent(data.agent)
+        insist(!list.some(a=>a.name===agent.name && a!==existing),'角色名已存在')
+        if (existing) {
+          const updated={...agent,id:existing.id}
+          insist(!store.data.templates.some(t=>t.graph.nodes.some(n=>n.agent===existing.id && !agent.tools.includes(n.type))),'该角色的权限仍被模板使用')
+          Object.assign(existing,updated)
+        } else {
+          insist(!data.agent.id && list.length<24,'请刷新角色列表，或移除不再使用的角色')
+          list.push({...agent,id:randomUUID()})
+        }
+      }
+      store.persist()
+    } else if (key==='/api/template') {
+      const list=store.data.templates
+      if (data.remove) store.data.templates=list.filter(t=>t.id!==data.id)
+      else {
+        const name=string(data.name,48,'模板名')
+        insist(list.length<50 && !list.some(t=>t.name===name),'模板名已存在或已达 50 个模板上限')
+        schedule(data.graph,store.data.agents)
+        list.push({id:randomUUID(),name,graph:data.graph})
+      }
+      store.persist()
+    } else throw new Problem('操作不存在',404)
+    return json(res,{ok:true})
+  }
+  async function prepareStop() {
+    insist(!runner.control.size && !store.indexing.size && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
+    await closeEditors()
+  }
+  function shutdown() {
+    server.close()
+    server.closeAllConnections()
+    void dev?.close()
+  }
+  const server=createServer((req,res)=>void handle(req,res).catch(e=>{
+    if (res.headersSent) return res.destroy()
+    if (!(e instanceof Problem)) console.error(e)
+    json(res,{error:(e as Error).message},e instanceof Problem ? e.status : 500)
+  }))
+  server.requestTimeout=30*60*1000
+  return {server,store,runner,prepareStop,shutdown}
+}
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const port=Number(process.env.STUDIO_PORT||5190)
+  const {store,server}=createStudio(port)
+  server.listen(port,'127.0.0.1',()=>{
+    store.discover()
+    const p=store.data.projects.find(p=>p.available)
+    if (p) void store.index(p)
+    console.log('Lapin BIM · Scan2BIM · http://127.0.0.1:'+port)
+  })
+}

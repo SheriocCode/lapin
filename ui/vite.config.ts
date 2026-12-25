@@ -97,7 +97,13 @@ export default defineConfig({
     ],
   },
   // The sibling repositories too, for the modules that live there.
-  server: { port: Number(process.env.LAPIN_UI_PORT ?? 5180), strictPort: true, fs: { allow: [resolve(__dirname, '../..')] } },
+  server: {
+    port: Number(process.env.LAPIN_UI_PORT ?? 5180), strictPort: true,
+    // Studio's sibling directories contain private scans and project files.
+    fs: { allow: process.env.VITE_LAPIN_AGENTS === '1'
+      ? [__dirname, resolve(__dirname, '../node_modules')]
+      : [resolve(__dirname, '../..')] },
+  },
   // Each interface language is a chunk of its own (lang-<id>), fetched when chosen; the web build's budget counts one.
   build: {
     outDir: process.env.LAPIN_UI_OUT ?? 'dist', emptyOutDir: true, chunkSizeWarningLimit: 1500,

@@ -1,0 +1,523 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, CircleDot, CloudUpload, Copy, Download, FolderOpen, GitBranch, Layers, ListChecks, Play, ScanLine, Workflow } from 'lucide-react'
+import { AgentContext, pages, scanPage, showScan, useAgentCommand, type AgentCommand, type ScanPage as Page } from '../agentState'
+import { liveScanEnv } from '../assistantEnv'
+import { currentWorkCopy, openWorkCopy, saveWorkCopy } from '../workCopy'
+import { useUi, notify, notifyProblem } from '@lapin/app/store'
+import { useSession } from '@lapin/engine/session'
+import type { Box, Change, Graph, Planner, Project, StudioState } from './types'
+import { Modal, Status } from './common'
+import { api, count, useStudio } from './runtime'
+import { Sidebar, Templates, Projects, Versions } from './Workspace'
+import { Downloads, Pending, RunPanel } from './Production'
+import type { Proposal } from './Production'
+import type { Refine } from './Handoff'
+import type { OptionControls } from './Alternatives'
+import { ReviewList, ReviewPanel } from './Review'
+import Viewer from './viewer/Viewer'
+import Flow from './flow/Flow'
+import Team from './team/Team'
+import { makeGraph } from './flow/defaults'
+import { withSlabHistory } from './slabHistory'
+import './studio.css'
+import './handoff.css'
+
+const emptyBox:Box=[0,0,0,1,1,1]
+export default function Controller({children}:{children:ReactNode}) {
+  const {state,offline,refresh}=useStudio()
+  const [project,setProject]=useState(()=>new URLSearchParams(location.search).get('project')||localStorage.getItem('lapin.studio.project')||'')
+  const [target,setTarget]=useState(()=>new URLSearchParams(location.search).get('run')||'')
+  if(!state) return offline?<><div className="notice" role="alert">点云服务未连接 <button className="btn" onClick={refresh}>重新连接</button></div>{children}</>:<div className="notice" role="status">正在载入本机项目…</div>
+  const source=state.runs.find(r=>r.id===target)?.project||project
+  const p=state.projects.find(p=>p.id===source)??state.projects.find(p=>p.available)??state.projects[0]
+  return <Desk key={p?.id||'start'} p={p} state={state} offline={offline} refresh={refresh} initial={target}
+    choose={(id,run='')=>{setProject(id);setTarget(run);localStorage.setItem('lapin.studio.project',id)}}>
+    {children}
+  </Desk>
+}
+
+type Revisions=Record<string,Change>
+type LocalDraft={prompt:string;box?:Box;graph:Graph;proposal?:Proposal;working:boolean}
+const storage=(key:string)=>'lapin.studio.'+key
+function read<T>(key:string,fallback:T):T {
+  try { return JSON.parse(sessionStorage.getItem(storage(key))??'null')??fallback } catch { return fallback }
+}
+function save(key:string,item:unknown) {
+  try {sessionStorage.setItem(storage(key),JSON.stringify(item))} catch { /* private browsing */ }
+}
+function combine(base:Revisions,edits:Revisions) {
+  const next={...base}
+  for(const [key,change] of Object.entries(edits)) next[key]={...next[key],...change}
+  return next
+}
+
+function Desk({p,state,offline,refresh,choose,children,initial}:{
+  p?:Project;state:StudioState;offline:boolean;refresh:()=>Promise<void>;choose:(id:string,run?:string)=>void
+  children:ReactNode;initial:string
+}) {
+  const first=initial==='new'?undefined:state.runs.find(r=>r.project===p?.id&&r.id===initial)??state.runs.find(r=>r.project===p?.id)
+  const [id,setId]=useState(first?.id||'')
+  const r=useMemo(()=>withSlabHistory(state.runs.find(r=>r.project===p?.id&&r.id===id),state.runs),[state.runs,p?.id,id])
+  const view=useUi(s=>s.view)
+  const native=useUi(s=>s.selection)
+  const dirty=useSession(s=>s.doc?.dirty)
+  const filename=useSession(s=>s.doc?.path?.split(/[\\/]/).at(-1))
+  const [snapshotName,setSnapshotName]=useState('')
+  const work=useSession(s=>s.doc?.path?currentWorkCopy():undefined)
+  const current=state.runs.find(run=>run.id===work)
+  const page=scanPage(view)
+  const [modal,setModal]=useState('')
+  const [busy,setBusy]=useState('')
+  const lock=useRef(false)
+  const [selected,setSelected]=useState<string|undefined>(()=>first?.elements.find(e=>e.key===new URLSearchParams(location.search).get('element'))?.key)
+  const [compareRun,setCompareRun]=useState('')
+  const [follow,setFollow]=useState(false)
+  const baseline=!!r?.audit?.original && compareRun===id
+  const alternative=r?.audit?.discoveries?.find(d=>compareRun===id+'/'+d.key&&!!d.hash)
+  const slab=r?.slabTrials?.find(t=>t.hash&&compareRun===id+'/slab-'+t.key)
+  const columns=!!r?.audit?.columnTrial?.hash&&compareRun===id+'/columns'
+  const [focus,setFocus]=useState<{key:string;seq:number}|undefined>(()=>selected?{key:selected,seq:1}:undefined)
+  const pendingKey='planning.'+p?.id
+  useEffect(()=>{
+    // The native command handler lives on window. Canvas undo, Delete and
+    // single-letter tools must never fall through to an inactive document.
+    const stop=(event:KeyboardEvent)=>{
+      const target=event.target as HTMLElement|null
+      const field=target?.closest('input,textarea,[contenteditable],select')
+      const own=target?.closest('.ls-host,.ls-dialog-host,[data-scan-view]')
+      if(!own&&(!page||field||target?.closest('[role=dialog],.dialog,.menu,.panel')))return
+      if(!field && (event.ctrlKey||event.metaKey) && ['s','o','n','k','b'].includes(event.key.toLowerCase()))return
+      if(event.key!=='F1')event.stopPropagation()
+    }
+    document.addEventListener('keydown',stop)
+    return ()=>document.removeEventListener('keydown',stop)
+  },[page])
+  const blank=():LocalDraft=>({prompt:'',graph:makeGraph(state.agents),working:false})
+  const [plan,setPlan]=useState<LocalDraft>(()=>read(pendingKey,blank()))
+  const [chosen,setChosen]=useState<Planner>(()=>localStorage.getItem(storage('planner')) as Planner)
+  const provider=state.providers.find(a=>a.id===chosen)?.id??state.providers[0].id
+  const [revisions,setRevisions]=useState<Record<string,Revisions>>(()=>read('edits.'+p?.id,{}))
+  const changes=useMemo(()=>revisions[id]||{},[id,revisions])
+  const setChanges=(c:Revisions)=>setRevisions(prev=>({...prev,[id]:c}))
+  const box=r?.box??plan.box??p?.scan?.box??emptyBox
+  const graph=r?.graph??plan.graph
+  const ready=!!r?.draftHash
+  const live=!!r?.audit?.original&&!ready&&(r.status==='running'||r.status==='paused')
+  const liveTrial=live?r?.audit?.trials.at(-1):undefined
+  const liveKey=liveTrial?.status==='running'?Object.keys(liveTrial.proposals[0]?.edits??{})[0]:undefined
+  const tracking=live&&follow&&liveKey&&liveTrial?{key:liveKey,seq:liveTrial.number}:undefined
+  const issues=useMemo(()=>r?.elements.filter(e=>e.issues.length&&!r.inspections?.[e.key]).map(e=>e.key)??[],[r?.elements,r?.inspections])
+  const excluded=useMemo(()=>r?.elements.filter(e=>changes[e.key]?.omit||e.hostKey&&changes[e.hostKey]?.omit).map(e=>e.key)??[],[r?.elements,changes])
+  const active=r?.graph.nodes.find(n=>r.steps[n.id].state==='running')
+  const base=p?.versions.at(-1)?.number||0
+  const plannerAvailable=state.providers.some(x=>x.id==='opencode')
+  const canRevise=r?.status==='review'&&!r.manual&&r.base===base
+
+  function tell(text:string,warning=false) {if(warning)notifyProblem(text);else notify(text)}
+  useEffect(()=>{save(pendingKey,plan)},[plan,pendingKey])
+  useEffect(()=>{save('edits.'+p?.id,revisions)},[revisions,p?.id])
+  useEffect(()=>{
+    const search=new URLSearchParams(location.search)
+    if(p?.id) search.set('project',p.id)
+    if(id||page) search.set('run',id||'new');else search.delete('run')
+    if(page) search.set('view',page);else search.delete('view')
+    if(selected&&page)search.set('element',selected);else search.delete('element')
+    history.replaceState(null,'',location.pathname+(search.size?'?'+search:'')+location.hash)
+  },[id,page,p?.id,selected])
+  useEffect(()=>{
+    if(p?.available&&!p.scan&&!p.error) void api('index',{project:p.id}).catch(e=>tell(e.message,true))
+  },[p?.id,p?.available,p?.scan,p?.error])
+  useEffect(()=>{
+    if(page||!native||!current||current.id!==id)return
+    const key=current.elements.find(e=>e.modelId===native)?.key
+    if(key&&selected!==key)pick(key)
+  },[native,page,id,current,selected])
+  async function act(name:string,fn:()=>Promise<void>) {
+    if(lock.current){tell('当前操作尚在进行中。');return}
+    lock.current=true;setBusy(name);notify(null)
+    try {await fn()} catch(e) {tell(e instanceof Error?e.message:String(e),true)}
+    finally {lock.current=false;setBusy('')}
+  }
+
+  function move(tab:Page) {showScan(tab)}
+  function pick(key?:string) {
+    setSelected(key)
+    if(key)setFocus(prev=>({key,seq:(prev?.seq||0)+1}))
+    else setFocus(undefined)
+  }
+  function switchTo(target:string,tab:Page) {
+    setSelected(undefined);setFocus(undefined);setCompareRun('');setFollow(false);setId(target)
+    move(tab)
+  }
+  function open(target='',tab:Page='task',copy?:LocalDraft) {
+    if(lock.current){tell('请等待当前操作完成。');return}
+    if(!target) setPlan(copy??blank())
+    if(id!==target) switchTo(target,tab)
+    else move(tab)
+    setModal('')
+  }
+  function duplicate(tab:Page) {
+    if(!r)return
+    open('',tab,{graph:structuredClone(r.graph),box:r.box,prompt:r.prompt,working:true})
+  }
+  async function created(result:Promise<{id:string}>) {
+    const res=await result
+    await refresh()
+    switchTo(res.id,'task')
+  }
+  async function run(proposal?:Proposal,allowEvidence=false) {
+    if(!p?.scan)return
+    if(!allowEvidence&&(proposal?.graph??graph).nodes.find(n=>n.type==='check')?.params.autonomy==='opencode'){
+      setModal('pilot')
+      return
+    }
+    const custom=proposal?plan.prompt.trim():'按当前工作流的参数执行，完成后提交独立草稿。'
+    await created(api('run',{project:p.id,graph,box,prompt:custom,allowEvidence,
+      title:p.name+' · 工作流建模',...proposal}))
+    setPlan(blank())
+  }
+  function generate(execute:boolean) {
+    void act('plan',async()=>{
+      const proposal=await api<Proposal>('plan',{provider,prompt:plan.prompt,graph,allowRemote:true})
+      const check=proposal.graph.nodes.find(n=>n.type==='check')!
+      const settings=graph.nodes.find(n=>n.type==='check')!.params
+      check.params.autonomy=settings.autonomy??'local'
+      check.params.maxTrials=settings.maxTrials??8
+      setPlan({...plan,proposal,graph:proposal.graph,working:true})
+      if(execute) await run(proposal)
+      else {move('flow');tell('计划已生成。可调整节点和参数，再运行工作流。')}
+    })
+  }
+  const controls:OptionControls={busy,pick,active:slab?'slab-'+slab.key:columns?'columns':alternative?.key,pending:Object.keys(changes),
+    previewSlab:canRevise||r?.slabTrials?.length?key=>{
+      if(!r)return
+      const existing=r.slabTrials?.find(t=>t.key===key)
+      if(existing?.hash){setCompareRun(id+'/slab-'+key);pick(key);return}
+      if(!canRevise||r.inspections?.[key]){tell('请先选择可修订的楼板。');return}
+      void act('slab',async()=>{
+        const trial=await api<import('./types').OutlineTrial>('slab-trial',{id,hash:r.draftHash,key})
+        await refresh()
+        if(trial.hash)setCompareRun(id+'/slab-'+key)
+        pick(key)
+        if(trial.status==='blocked'&&!trial.after.length)tell('本次板边试算未通过，请查看检查结果。')
+      })
+    }:undefined,
+    stageSlab:canRevise?key=>{
+      const trial=r?.slabTrials?.find(t=>t.key===key&&t.baseHash===r.draftHash)
+      if(!trial||trial.status!=='ready'||changes[key]||r?.inspections?.[key])return
+      setCompareRun('')
+      stage({[key]:{regularize:true,comment:'按主方向规整板边，保留凹口。轮廓 '+trial.before.length+' → '+trial.after.length+' 边。'}})
+    }:undefined,
+    showColumns:()=>{
+      const key=r?.audit?.columns?.find(c=>r.audit?.columnTrial?.keys.includes(c.key))?.opening
+      setCompareRun(id+'/columns')
+      pick(key)
+    },
+    stageColumns:canRevise?()=>{
+      const trial=r?.audit?.columnTrial
+      if(!r||trial?.status!=='verified'||trial.baseHash!==r.draftHash)return
+      const edit:Revisions={}
+      for(const k of trial.keys){
+        const c=r.audit?.columns?.find(v=>v.key===k)
+        if(!c||[k,c.opening,c.wall].some(key=>key&&(r.inspections?.[key]||changes[key]||r.changes[key]))){
+          tell('关联构件已有人工处理。请逐项核对。');return
+        }
+        edit[k]={omit:true,comment:'核对门垛去重建议。'+c.assembly+' / '+c.samples+' 个近柱样点与 '+c.opening+'、'+c.wall+' 及端部楼板重合。'}
+      }
+      setCompareRun('')
+      stage(edit)
+    }:undefined,
+    show:d=>{
+      setCompareRun(d?id+'/'+d.key:'')
+      if(d&&selected!==d.hostKey)pick(d.hostKey)
+    },
+    adopt:canRevise?d=>{
+      if(!r)return
+      if(Object.keys(changes).length||current?.id===r.id&&dirty){
+        tell('请先提交现有意见，或保存并复测工作副本。')
+        return
+      }
+      void act('adopt',()=>created(api('adopt-opening',{id,hash:r.draftHash,proposalHash:d.hash,key:d.key,
+        confirm:true,acceptConflict:d.status==='conflict'})))
+    }:undefined}
+  const refine:Refine=(mode,limit,keys)=>{
+    if(!r)return
+    if(Object.keys(changes).length){tell('当前有尚未提交的审查意见。请先提交修订，或清除这些意见。');return}
+    if(current?.id===r.id&&dirty){tell('当前工作副本有未保存修改。请先保存并复测。');return}
+    void act('refine',()=>created(api('refine',{id,hash:r.draftHash,mode,limit,keys,allowEvidence:mode==='opencode'})))
+  }
+  function decide(op:string,note='',ack=false) {
+    if(!r)return
+    if((op==='approve'||op==='revise')&&(baseline||alternative||columns||slab)){tell('请先切回保留稿再审查。');return}
+    void act(op,async()=>{
+      if(op==='revise'){
+        const revision=structuredClone(graph)
+        const settings=revision.nodes.find(n=>n.type==='check')!.params
+        if(settings.autonomy==='opencode')settings.autonomy='local'
+        await created(api('run',{project:r.project,box,graph:revision,parent:r.id,
+          prompt:note||'按构件审查意见修订后重新复测',title:'修订 · '+r.title.slice(0,60),
+          planner:'审查修订',note:note||'继承原任务的建模参数，应用逐项修订并重新校验。',
+          changes:combine(r.changes,changes)}))
+        setChanges({})
+      } else {
+        await api('action',{id,op,note,hash:r.draftHash,acceptWarnings:ack})
+        await refresh()
+        if(op==='approve') {tell('已合入正式模型 v'+(r.base+1));move('versions')}
+        if(op==='reject') {tell('已退回草稿，保留审查记录。');move('task')}
+      }
+    })
+  }
+  function inspect(key:string,confirm:boolean,note:string) {
+    if(!r)return
+    void act('inspect',async()=>{
+      await api('inspect',{id,hash:r.draftHash,key,confirm,note})
+      await refresh()
+      tell(key+(confirm?' 已核对，记录已保存。':' 已撤销核对。'))
+    })
+  }
+  async function ask(prompt:string,roles:string[]) {
+    const failed:import('./discussion').ReviewFailure[]=[]
+    if(!r)return failed
+    await act('ask',async()=>{
+      const results=await Promise.allSettled(roles.map(agent=>api('ask',{id,hash:r.draftHash,prompt,agent,
+        selected:selected?[selected]:[],allowRemote:true})))
+      await refresh()
+      results.forEach((s,i)=>{
+        if(s.status==='rejected')failed.push({agent:roles[i],error:String(s.reason?.message||s.reason),prompt,key:selected})
+      })
+    })
+    return failed
+  }
+  function stage(edits:Revisions) {
+    if(!canRevise)return
+    // Uncommitted edits take precedence over model suggestions.
+    const keep=Object.keys(edits).filter(k=>changes[k] && Object.keys(edits[k]).some(f=>f in changes[k]))
+    const merged=combine(edits,changes)
+    setChanges(merged)
+    move('review')
+    pick(Object.keys(edits)[0])
+    tell(keep.length?'已保留 '+keep.join('、')+' 的已有修改。请核对审查清单。':'提案已放入审查清单。核对后可生成修订草稿。')
+  }
+
+  function prepareExisting() {
+    if(!p?.scan||!p.available){tell('请先在点云项目中选择与当前工程关联的点云。');sources();return}
+    if(work){tell('当前工程是任务工作副本。请使用「保存并复测」。');return}
+    if(!filename||dirty){tell('请先打开并保存关联同一份点云的 .lapin 工程。');return}
+    if(p.versions.length){tell('该点云已有正式版本。请从最新正式版本打开工作副本。');return}
+    setSnapshotName(filename)
+    setModal('existing')
+  }
+  function reviewSaved() {
+    if(!p||!snapshotName||filename!==snapshotName||dirty)return
+    void act('existing',async()=>{
+      await created(api('saved-project',{project:p.id,file:snapshotName}))
+      setModal('')
+    })
+  }
+  function recheck() {
+    if(!current){tell('请先打开一份任务工作副本。');return}
+    void act('recheck',async()=>{
+      await saveWorkCopy(current.id)
+      const res=await api<{id:string}>('recheck',{id:current.id})
+      await refresh()
+      if(p?.id===current.project) switchTo(res.id,'task')
+      else {choose(current.project,res.id);move('task')}
+    })
+  }
+  const sources=()=>setModal('sources')
+  const downloads=()=>ready?setModal('downloads'):tell('任务完成后可以导出草稿。')
+  const toTask=()=>move('task')
+  const toFlow=()=>move('flow')
+  const goReview=()=>move('review')
+  const goEditor=()=>{
+    if(!r?.draftHash){tell('请先选择一份建模草稿。');return}
+    void act('edit',async()=>{
+      await openWorkCopy(id,r.elements.find(e=>e.key===selected)?.modelId)
+      // File → Open resets the tabs. Restore the same task beside Plan and 3D.
+      useUi.setState(s=>({tab:'scanAgent',viewTabs:[...s.viewTabs,...(['task','flow','review'] as const)
+        .filter(t=>!s.viewTabs.some(v=>v.view===pages[t]))
+        .map(t=>({view:pages[t],storeyId:null,drawingViewId:null,sheetId:null,scheduleId:null,planViewId:null,view3dId:null}))]}))
+      tell('正在编辑工作副本。完成后使用「保存并复测」提交新草稿。')
+    })
+  }
+  const direct=()=>{
+    if(!p?.available||!p.scan){sources();return}
+    void act('run',()=>run(plan.proposal))
+  }
+  const last=state.runs.find(run=>run.project===p?.id&&run.draftHash)
+  const status=!p?'请导入点云项目':!p.available?'源文件不可用':p.scan?'点云已索引':p.error?'索引失败':'正在读取点云'
+  const received=useAgentCommand(s=>s.n)
+  function fromModel(mode:'selection'|'section') {
+    if(!current || !p?.scan || current.project!==p.id) {
+      tell('请先在当前点云项目中打开一份工作副本，确保坐标和数据源一致。')
+      return
+    }
+    const live=liveScanEnv(0)
+    const bounds=mode==='section'?live.sectionBox():live.selectionBox()
+    if(!bounds||bounds.length!==6||!bounds.every(Number.isFinite)){
+      tell(mode==='section'?'请先在三维视图中启用剖切框。':'请先在工作副本中选择可见构件。')
+      return
+    }
+    // Preserve the native section box. A selection needs measured context
+    // around its faces, especially a planar wall or an unfilled opening.
+    const scope=bounds.map((v,i)=>Number((v+(mode==='section'?0:(i<3?-1:1)*(i%3===2 ? .15 : .35))).toFixed(5))) as Box
+    open('','task',{...blank(),box:scope,working:true,graph:structuredClone(current.graph)})
+    tell(mode==='section'?'已读取三维剖切框的世界坐标范围。':'已使用所选构件范围，水平外扩 350 mm，竖向外扩 150 mm。')
+  }
+  function respond(command:AgentCommand) {
+    if(command in pages){move(command as Page);return}
+    switch(command) {
+      case 'new':open();break
+      case 'sources':sources();break
+      case 'existing':prepareExisting();break
+      case 'templates':setModal('templates');break
+      case 'copy':if(r)duplicate('flow');else tell('请先选择已提交的任务。');break
+      case 'run':if(r)tell('已提交的流程保留原始记录。请点击「复制任务」调整后再运行。')
+        else if(p?.scan)direct();else sources()
+        break
+      case 'selection':case 'section':fromModel(command);break
+      case 'edit':goEditor();break
+      case 'recheck':recheck();break
+      case 'export':downloads();break
+      case 'inspect': {
+        if(page&&selected){goReview();pick(selected);break}
+        const key=current?.elements.find(e=>e.modelId===native)?.key
+        if(!current||!key){tell('请在工作副本里选择一个已复测的构件。');break}
+        if(current.project!==p?.id)choose(current.project,current.id)
+        setId(current.id);goReview();pick(key);break
+      }
+    }
+  }
+  const commandHandler=useRef(respond)
+  commandHandler.current=respond
+  useEffect(()=>{
+    const command=useAgentCommand.getState().command
+    if(!command)return
+    useAgentCommand.setState({command:undefined})
+    commandHandler.current(command)
+  },[received])
+
+  const unavailable=!p||!p.scan||p.error?<div className="ls-empty">
+            {!p?<><CloudUpload/><h2>导入点云，开始建模</h2><p>选择一份本机点云，或把文件拖入项目窗口。</p>
+              <button className="ls-btn primary" onClick={sources}><FolderOpen/>点云项目</button></>:
+            !p.available||p.error?<><AlertCircle/><h3>{p.name}</h3><p>{p.error||'项目源文件已移动。'}</p>
+              <div className="ls-line"><button className="ls-btn" onClick={sources}>点云项目</button>{p.available&&<button className="ls-btn" onClick={()=>void act('index',()=>api('index',{project:p.id}))}>重新索引</button>}</div></>:
+            <><ScanLine className="ls-accent"/><h3>{p.name}</h3><p>{p.message||'准备创建空间索引…'}</p>
+              <progress value={p.progress||0} max={1}/><code>{Math.round((p.progress||0)*100)} %</code></>}
+          </div>:
+null
+  function bar(view:Page) {
+    return <div className="ls-toolbar">
+      {view==='flow'?<Workflow/>:view==='review'?<ListChecks/>:<ScanLine/>}
+      <b className="ls-ell" title={r?.title}>{r?.title||(view==='flow'?'编辑工作流':'新建任务')}</b>
+      {r?<Status status={r.status}/>:plan.working&&<span className="ls-subtle">{plan.proposal?'已规划':'编辑中'}</span>}
+      {r?.parent&&<button title="查看上一份草稿" className="ls-inline ls-parent" onClick={()=>open(r.parent,view)}><GitBranch size={14}/>原稿</button>}
+      <span className="ls-push"/>
+      {view==='task'&&live&&<button className={'ls-btn '+(follow?'ls-accent':'')} aria-pressed={follow}
+        title="试修时定位对应构件，画面只显示已验收的模型" onClick={()=>setFollow(!follow)}>
+        <ScanLine/>{follow?'停止跟随':'跟随 Agent'}</button>}
+      {view!=='flow'&&ready&&!!r?.audit?.retained&&<div className="ls-diffToggle" role="group" aria-label="试修前后对照">
+        <button aria-pressed={baseline} onClick={()=>setCompareRun(id)} title="查看初检模型">初检</button>
+        <button aria-pressed={!baseline&&!alternative&&!columns&&!slab} onClick={()=>setCompareRun('')} title="查看通过验收的模型">保留稿</button>
+      </div>}
+      {view==='flow'?<>
+        <button className="ls-btn flat" onClick={()=>setModal('templates')}><Layers/>模板</button>
+        {r?<button className="ls-btn" onClick={()=>duplicate('flow')}><Copy/>复制并编辑</button>:
+          <button disabled={!!busy||!p?.available} className="ls-btn primary" onClick={direct}><Play/>运行工作流</button>}
+      </>:ready?<><button className="ls-btn flat" onClick={downloads}><Download/>导出</button>
+        {view==='review'?<button className="ls-btn" disabled={!!busy} onClick={goEditor}>编辑副本<ArrowRight/></button>:
+          <button className="ls-btn" onClick={goReview}>{selected?'审查 '+selected:'检查模型'}<ArrowRight/></button>}</>:
+          !r&&<button className="ls-btn" disabled={!!busy||!p?.available} onClick={direct}><Play/>运行{plan.working?'当前':'默认'}流程</button>}
+    </div>
+  }
+  function scene(reviewing:boolean) {
+    if(unavailable||!p?.scan)return unavailable
+    if(reviewing&&!ready) return <div className="ls-empty"><Layers/><h3>选择一份模型草稿</h3>
+      <p>建模任务完成后可在此核对点云证据并审查构件。</p>
+      <div className="ls-line"><button className="ls-btn" onClick={toTask}><ArrowLeft/>返回任务</button>
+        {last&&<button className="ls-btn primary" onClick={()=>open(last.id,'review')}>最近的草稿<ArrowRight/></button>}</div>
+    </div>
+    return <>{bar(reviewing?'review':'task')}<div className="ls-stage">
+    <Viewer cloudUrl={'/api/projects/'+p.id+'/cloud.bin'}
+      regionUrl={r?.samples?'/api/runs/'+id+'/region.bin':undefined}
+      meshUrl={ready?'/api/runs/'+id+(baseline?'/baseline':slab?'/alternatives/slab-'+slab.key:columns?'/alternatives/columns':alternative?'/alternatives/'+alternative.key:'')+'/mesh.json':
+        live?'/api/runs/'+id+'/progress/'+r!.audit!.retained+'/mesh.json':undefined}
+      hasColor={p.scan.hasColor} bounds={p.scan.bounds} box={box}
+      onBox={!r&&!busy?newBox=>setPlan(prev=>({...prev,box:newBox})):undefined}
+      selected={tracking?.key??selected} onSelect={key=>{if(live)setFollow(false);setSelected(alternative&&key===alternative.key?alternative.hostKey:key);setFocus(undefined)}} issues={baseline?r!.audit!.original!.elements.filter(e=>e.issues.length).map(e=>e.key):issues} excluded={baseline?[]:excluded}
+      tolerance={Number(graph.nodes.find(n=>n.type==='check')?.params.tolerance??0.03)}
+      focus={tracking??focus} initialMode={ready||live?'overlay':'cloud'} resetKey={p.id+'/'+id+'/'+(ready||live)}/>
+      {live&&<div className="ls-liveModel" aria-live="polite"><CircleDot size={13}/>
+        {r!.audit!.retained?'第 '+r!.audit!.retained+' 轮保留稿':'初检模型'}{liveKey?' · 正在试修 '+liveKey:''}</div>}
+      {(baseline||alternative||columns||slab)&&<button className="ls-initialNotice" onClick={()=>setCompareRun('')}>
+        {slab?slab.key+' 板边试算 · 未采纳':columns?'门垛去重试算 · 未采纳':alternative?'试建 '+alternative.key+' · 未采纳':'正在对照初检模型'} · 返回保留稿 <ArrowRight size={13}/></button>}
+
+    </div></>
+  }
+  const reviewing=page==='review'&&ready
+  const views={
+    task:scene(false),review:scene(true),
+    flow:<>{bar('flow')}<div className="ls-stage">
+      <Flow key={id||'draft'} graph={graph} readOnly={!!r} steps={r?.steps||{}} agents={r?.agents||state.agents} active={active?.id}
+        onChange={graph=>setPlan(prev=>({...prev,graph,working:true,proposal:prev.proposal?{
+          ...prev.proposal,graph,note:'已人工调整工作流。按当前节点、连线和参数执行。'
+        }:undefined}))}/>
+    </div></>,
+    team:<Team agents={state.agents} providers={state.providers} runs={state.runs}
+          onSave={async agent=>{await api('agent',{agent,id:agent.id});await refresh()}}
+          onRemove={async id=>{await api('agent',{id,remove:true});await refresh()}}/>,
+    versions:<Versions p={p} state={state} open={id=>open(id,'review')}/>,
+  }
+  const browser=reviewing&&r?<ReviewList key={id} run={r} changes={changes} selected={selected} select={pick} downloads={downloads}/>:
+    <Sidebar state={state} page={page??'task'} project={p} run={r} open={open} move={move} sources={sources}/>
+  const right=!p?.scan?<div className="ls-empty"><CloudUpload/>选择点云开始建模
+    <button className="ls-btn" onClick={sources}>点云项目</button></div>:
+    reviewing&&r?<ReviewPanel key={id} {...{r,p,selected,changes,setChanges,busy,controls}} comparing={!!alternative||columns||baseline||!!slab} select={pick} edit={goEditor} submit={decide} ask={toTask} inspect={inspect} open={run=>open(run,'review')}/>:
+    r?<RunPanel key={id} {...{r,busy,ask,downloads,controls}} focus={selected} planning={plannerAvailable}
+      pick={pick} refine={canRevise?refine:undefined} stage={canRevise?stage:undefined} viewFlow={toFlow} operate={decide} review={goReview} copy={()=>duplicate('task')}/>:
+      <Pending {...{p,box,graph,state,busy,provider}} proposal={plan.proposal} prompt={plan.prompt} working={plan.working}
+        setPrompt={prompt=>setPlan(prev=>({...prev,prompt,proposal:undefined}))}
+        setBox={box=>setPlan(prev=>({...prev,box}))} run={direct} plan={generate} edit={toFlow}
+        choose={v=>{setChosen(v);localStorage.setItem(storage('planner'),v)}}/>
+  const summary=<button type="button" className="status-link ls-native-status" onClick={toTask} title={offline?'点云服务断开':p?.file||status}>
+    {offline?<AlertCircle size={12}/>:dirty&&current?<CircleDot size={12}/>:<CheckCircle2 size={12}/>}
+    {offline?'点云服务未连接':!page&&current?'工作副本'+(dirty?' · 未保存':''):r?.points?count(r.points)+' 点':status}
+    {page&&p&&' · '+p.name}
+    {page&&ready&&r&&' · '+r.elements.length+' 个草稿构件'}
+    {page&&ready&&issues.length>0&&<span className="ls-warning"> · {issues.length} 个待核</span>}
+    {!!Object.keys(changes).length&&' · '+Object.keys(changes).length+' 处审查意见'}
+  </button>
+  return <AgentContext.Provider value={{views,browser,right,status:page||current?summary:null,
+    revision:id+':'+received,canDiscuss:!!current}}>
+    {children}
+    <div data-no-i18n className="ls-dialog-host">
+      {modal==='sources'&&<Projects state={state} refresh={refresh} close={()=>setModal('')} select={target=>{
+        if(target!==p?.id) choose(target)
+        setModal('');move('task')
+      }}/>}
+      {modal==='templates'&&<Templates state={state} close={()=>setModal('')} show={!!r}
+        save={async name=>{await api('template',{name,graph});await refresh();tell('工作流已保存。')}}
+        remove={async id=>{await api('template',{id,remove:true});await refresh()}}
+        choose={key=>{const g=state.templates.find(t=>t.id===key)?.graph??makeGraph(state.agents)
+          open('','flow',{graph:structuredClone(g),prompt:'',working:true,box})}}/>}
+      {modal==='pilot'&&<Modal title="允许 OpenCode 协作自查" close={()=>setModal('')}>
+        <div className="ls-stack"><p>本机会向已配置的模型发送构件代号、偏差、覆盖率、局部取证摘要和可选操作。模型只能调用探查、试修与对照工具，原始点云、工程文件和文件名留在本机。</p>
+          <p>若模型不可用，任务将转为本机自查。任何草稿都需要人工审查后才能合入。</p>
+          <div className="ls-line"><button className="ls-btn ls-push" onClick={()=>setModal('')}>取消</button>
+            <button className="ls-btn primary" disabled={!!busy} onClick={()=>{setModal('');void act('run',()=>run(plan.proposal,true))}}>允许发送摘要并运行</button></div>
+        </div>
+      </Modal>}
+      {modal==='existing'&&p&&<Modal title="复测当前工程" close={()=>setModal('')}>
+        <div className="ls-stack">
+          <div className="ls-summary"><b>{snapshotName}</b><p>{p.name} · {p.file}</p></div>
+          <p>将已保存的工程复制到本机任务目录，保留原有构件并对照完整点云复测。当前文件和未合入的草稿保持不变。</p>
+          <p>工程须按原点、米制关联这份点云。遇到其他定位、附件或暂不支持的构件，任务会停止并说明原因。</p>
+          {(dirty||snapshotName!==filename)&&<p className="ls-warning">工程已改变，请保存后重新接入。</p>}
+          <div className="ls-line"><button className="ls-btn ls-push" onClick={()=>setModal('')}>取消</button>
+            <button className="ls-btn primary" disabled={!!busy||dirty||snapshotName!==filename} onClick={reviewSaved}>复制并复测</button></div>
+        </div>
+      </Modal>}
+      {modal==='downloads'&&r&&<Downloads r={r} close={()=>setModal('')}/>}
+    </div>
+  </AgentContext.Provider>
+}

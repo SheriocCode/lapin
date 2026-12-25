@@ -15,6 +15,10 @@ const plugins = (): Promise<void> => (import.meta.env.VITE_ENGINE === 'worker'
   : import('./platform/extensions/host').then((h) => h.loadExtensionPlugins()));
 
 // The startup splash (index.html, app/splash.ts) is up from the page's first paint; here it gets the version, the kept theme and its first step.
+if (import.meta.env.VITE_LAPIN_AGENTS === '1') {
+  // Only seed missing preferences. An existing Lapin profile always wins.
+  if (localStorage.getItem('lapin.prefs') == null) localStorage.setItem('lapin.prefs', JSON.stringify({ theme: 'graphite' }));
+}
 void showAppVersion();
 // Safe mode (report 172, app/safeMode.ts): decided once the desktop's settings are back, before anything reads them; then no
 // extension plug-ins, and the workspace's settings read as Lapin's defaults for this run.

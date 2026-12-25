@@ -136,6 +136,8 @@ export function visibleTabIds(s: Pick<InterfaceSettings, 'workspace' | 'mine' | 
     : s.workspace === 'mine' ? (s.mine ?? byOrder.filter((id) => !s.hiddenTabs.includes(id)))
     : WORKSPACE_TABS[s.workspace] ?? byOrder;
   const ids = wanted.filter((id, i) => has.has(id) && wanted.indexOf(id) === i);
+  // An installed Scan2BIM workspace is available in all disciplines. Honour a custom tab list.
+  if (has.has('scanAgent') && s.workspace !== 'mine' && !ids.includes('scanAgent')) ids.unshift('scanAgent');
   for (const id of ALWAYS_SHOWN_TABS) if (has.has(id) && !ids.includes(id)) ids.push(id);
   return ids;
 }

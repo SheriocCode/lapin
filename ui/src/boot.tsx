@@ -8,9 +8,11 @@ import { WindowBoundary } from './shell/PartBoundary';
 import { connect, useSession } from './engine/session';
 import { hideSplash, watchStartup } from './app/splash';
 import { startNativeMenu } from './shell/nativeMenuSync';
-import { guardWindowClose, openStartupFile } from './engine/files';
+import { enter, guardWindowClose, openStartupFile } from './engine/files';
+import { agentsEnabled, pages, showScan, type ScanPage } from './modules/scan/agentState';
+import { useInterface, withPreset } from './app/interface';
 import './theme.css';
-import { languageReady, startTranslator } from './i18n';
+import { languageReady, startTranslator, setLang } from './i18n';
 import { useUi } from './app/store';
 import { paneFromUrl, syncWindows } from './app/windows';
 import { checkForUpdates } from './app/updates';
@@ -36,7 +38,17 @@ if (isGuest()) {
   // A guest of a shared session (docs/plan-multiplayer.md): straight into the host's project, once their name is known.
   if (savedName()) { useUi.setState({ screen: 'workspace' }); void connect(); } else useUi.setState({ screen: 'join' });
 } else {
-  void connect().then(() => { if (!detached) void openStartupFile(); });
+  void connect().then(() => {
+    if (detached) return;
+    const view = new URLSearchParams(location.search).get('view');
+    if (agentsEnabled && view && Object.hasOwn(pages, view)) {
+      // Enter the current document, including any unsaved edits. No project.new, no project.open.
+      if (localStorage.getItem('lapin.interface') == null)
+        useInterface.setState({ ...withPreset('comfortable'), workspace: 'architecture' });
+      enter();
+      showScan(view as ScanPage);
+    } else void openStartupFile();
+  });
   if (!detached) void guardWindowClose();
 }
 // A newer build of the desktop app, looked for once the app has settled.
@@ -52,7 +64,10 @@ if (!detached) startNativeMenu();
 void syncWindows();
 // The interface in the language chosen (English, Romanian, Spanish, German, French, Danish, Italian, Polish, Portuguese, Lao,
 // Simplified Chinese, Greek, Swedish, Thai, Russian, Ukrainian, Lithuanian, Japanese, Hebrew or Vietnamese), drawn once that language's file is here.
-void languageReady.then(() => {
+const uiLanguage = agentsEnabled && localStorage.getItem('lapin.lang') == null
+  ? languageReady.then(() => setLang('zh')).catch(() => undefined)
+  : languageReady;
+void uiLanguage.then(() => {
   // The splash goes once the engine has answered (app/splash.ts); a view window and the guests' join screen need no engine to show.
   if (detached || isGuest()) hideSplash(); else watchStartup(useSession);
   createRoot(document.getElementById('root')!).render(<StrictMode><WindowBoundary><App /></WindowBoundary></StrictMode>);

@@ -7,7 +7,15 @@
   "scripts": {
     "setup": "pnpm install && pnpm build:engine",
     "build:engine": "dotnet build engine/Lapin.slnx -v q -nologo",
-    "dev": "node scripts/dev.mjs",
+    "dev": "node --experimental-strip-types ui/dev.mjs",
+    "dev:core": "node scripts/dev.mjs",
+    "studio": "node studio/launch.mjs start",
+    "studio:stop": "node studio/launch.mjs stop",
+    "studio:build": "node studio/build.mjs",
+    "studio:check": "node studio/build.mjs check",
+    "studio:test": "node --experimental-strip-types --test --test-concurrency=2 studio/tests/*.test.ts",
+    "studio:e2e": "node --experimental-strip-types --test --test-concurrency=2 studio/tests/*.e2e.mjs",
+    "studio:model": "node studio/setup-model.mjs",
     "dev:desktop": "node scripts/dev.mjs --desktop",
     "typecheck": "pnpm --filter ui typecheck",
     "lint": "pnpm --filter ui lint",
@@ -29,11 +37,6 @@
     "mcp": "node scripts/lapin-mcp.mjs",
     "catalogue": "node scripts/command-catalogue.mjs",
     "publish:python": "node scripts/publish-python.mjs"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0",

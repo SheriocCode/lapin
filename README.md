@@ -17,6 +17,10 @@ with its own B-rep kernel (`engine/src/Geometry`) and manifold for the booleans.
 > Liberation Sans and Serif (SIL OFL 1.1, renamed Lapin Ro Sans/Serif): their
 > licence and register are in `engine/src/Platform/Lapin.Drawing/Export/Fonts/`.
 
+## Scan2BIM in Lapin
+
+This branch integrates planning, workflow editing, scan review and native working copies into the existing Lapin window. Run `pnpm dev` from the repository root for React Fast Refresh, CSS updates, the native editor and the Agent API. Open the [local Scan2BIM workspace](http://127.0.0.1:5190/?view=task). Stop with Ctrl+C after saving your work. For a static background server, stop development first and use `pnpm studio:build` followed by `pnpm studio`. A draft requires human approval before it becomes a project version. See the [Scan2BIM guide](studio/README.md) for data locations, local model options and verification. The [autonomous review guide](studio/AUTONOMY.md) covers local probing, measured repairs and human approval.
+
 ## Layout
 
 | Folder | What |
@@ -43,7 +47,7 @@ read-only, and saves them back untouched.
 
 ```sh
 pnpm products                                   # what every edition resolves to
-LAPIN_PRODUCT=lapin-architecture pnpm dev       # Core + Architecture + Drafting only
+LAPIN_PRODUCT=lapin-architecture pnpm dev:core  # Core + Architecture + Drafting only
 pnpm build:product lapin-architecture           # → build/lapin-architecture/bundle
 ```
 
@@ -76,7 +80,8 @@ repository on the RHEL family), for the engine's boolean library.
 
 ```sh
 pnpm setup        # packages, engine build
-pnpm dev          # engine on ws://127.0.0.1:47810/ws, UI on http://localhost:5180
+pnpm dev          # Vite HMR, Lapin editor and Scan2BIM on http://127.0.0.1:5190/?view=task
+pnpm dev:core     # standalone engine on ws://127.0.0.1:47810/ws, UI on http://localhost:5180
 pnpm dev:desktop  # the same in the Lapin window
 pnpm test         # UI (vitest) and engine (xUnit)
 ```

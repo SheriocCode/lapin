@@ -86,6 +86,8 @@ import { SheetView } from './viewport/SheetView';
 import { ScheduleView } from './viewport/ScheduleView';
 import { GuestBar, JoinDialog, JoinGate, PresenceReporter, ShareDialog } from './shell/Sharing';
 import { isGuest } from './engine/share';
+import { AgentDock, AgentStatus, ScanWorkspace } from './modules/scan/agentSlots';
+import { agentsEnabled, scanColumns, scanPage } from './modules/scan/agentState';
 import { connect } from './engine/session';
 import { dropPackage, packageOf } from './platform/extensions/sideload';
 import { AskBox } from './shell/AskBox';
@@ -131,11 +133,15 @@ const AssistantPanel = import.meta.env.VITE_ENGINE !== 'worker' ? lazy(() => imp
 /** The left side: the project browser, or the browser of the edit mode that is on (the Parts editor's). */
 function BrowserPanel() {
   const Own = useScope((s) => s.scope?.browser);
-  return Own ? <Own /> : <ProjectBrowser />;
+  return Own ? <Own /> : <AgentDock side="browser"><ProjectBrowser /></AgentDock>;
 }
 
 /** The right side: properties, Tool Properties (opens automatically when a tool is active), and on desktop the assistant. */
 function RightPanel() {
+  return <AgentDock side="right"><NativeRightPanel /></AgentDock>;
+}
+
+function NativeRightPanel() {
   const tab = usePanels((p) => p.propsTab ?? 'properties');
   const toolId = useUi((s) => s.tool);
   const tool = findTool(toolId);
@@ -168,6 +174,7 @@ function StatusBar() {
   const units = useStandards((s) => s.units);
   const connected = useSession((s) => s.connected);
   const elements = useSession((s) => s.render.size);
+  const inScan = useUi((s) => agentsEnabled && !!scanPage(s.view));
   const doc = useSession((s) => s.doc);
   const parts = useInterface((s) => s.parts);
   const soundsOn = usePrefs((p) => p.tactileSounds);
@@ -195,22 +202,23 @@ function StatusBar() {
       <UpdatingChip />
       {merged && <CadPrompt inline />}
       {parts.hud === 'status' && <span className="status-hud">{facts.level} <span className="accent">{facts.elevation}</span> · {facts.view}</span>}
+      <AgentStatus />
       <CursorCoords />
       <NavStyleMenu />
-      {healthOn && <HealthRadar />}
+      {healthOn && !inScan && <HealthRadar />}
       {/* Shown only while the sounds are on (Preferences → General → Flow extras): a click mutes them. */}
       {soundsOn && <button type="button" className="status-link sound-toggle" data-testid="sound-toggle"
         title="Tactile sounds on: click to mute" aria-label="Mute tactile sounds"
         onClick={toggleTactileSounds}><Volume2 size={12} /></button>}
-      <span className="status-file" title={`${projectTitle(doc?.path)}${doc?.dirty ? ' · unsaved' : ''}`}>{projectTitle(doc?.path)}{doc?.dirty ? ' · unsaved' : ''}</span>
+      {(!inScan || doc?.dirty) && <span className="status-file" title={`${projectTitle(doc?.path)}${doc?.dirty ? ' · unsaved' : ''}`}>{projectTitle(doc?.path)}{doc?.dirty ? ' · unsaved' : ''}</span>}
       <CdeServerStatus />
       <ReferencesStatus />
       <RenderLinksStatus />
       {statusItems().map((S, i) => <S key={i} />)}
       <StatusQuick />
-      <span>{elements} elements</span>
+      {!inScan && <span>{elements} elements</span>}
       <button type="button" className="status-link" title="The project's units: change them in Drafting standards → Project" onClick={() => openStandards('project')}>Units: {unitLabel(units) || units}</button>
-      {!merged && <><span className="grow" /><span className="mods" title={`${productInfo.name} · ${modules.map((m) => m.id).join(' · ')}`}>{productInfo.name} · {modules.map((m) => m.id).join(' · ')}</span></>}
+      {!merged && !inScan && <><span className="grow" /><span className="mods" title={`${productInfo.name} · ${modules.map((m) => m.id).join(' · ')}`}>{productInfo.name} · {modules.map((m) => m.id).join(' · ')}</span></>}
     </footer>
   );
 }
@@ -280,6 +288,16 @@ function PaneTabs({ i }: { i: number }) {
   const readOnly = useRenameReadOnly();
   // The tab whose view's name is being typed in place (double-click, or Rename in its menu).
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!agentsEnabled || !strip.current) return;
+    const bar = strip.current;
+    const reveal = () => bar.querySelector('.view-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    reveal();
+    return () => observer.disconnect();
+  }, [pane?.view, tabs.length]);
   if (!pane) return null;
   const label = (t: ViewTab): string => viewTabLabel(t, nodes);
   const renamable = (t: ViewTab) => canRenameViewId(viewIdOfTab(t, nodes), nodes, readOnly);
@@ -305,7 +323,7 @@ function PaneTabs({ i }: { i: number }) {
   return (
     <div className="view-tabs">
       <QuickViews />
-      <div className="view-tab-strip">
+      <div className="view-tab-strip" ref={strip}>
         {tabs.map((t) => {
           const key = tabKey(t);
           const viewId = viewIdOfTab(t, nodes);
@@ -670,6 +688,14 @@ function Workspace() {
   useOpenPropsOnSelect();
   const Dialog = open ? dialog(open, shareDialogs) : null;
   const panels = usePanels();
+  const inScan = useUi(s => agentsEnabled && !!scanPage(s.view));
+  const [, resized] = useState(0);
+  useEffect(() => {
+    if (!inScan) return;
+    const rerender = () => resized(innerWidth);
+    window.addEventListener('resize', rerender);
+    return () => window.removeEventListener('resize', rerender);
+  }, [inScan]);
   const ui = useInterface();
   const uiScale = usePrefs((p) => p.uiTextSize) / 100;
   useKeepFloatsInWindow();
@@ -686,7 +712,7 @@ function Workspace() {
       <LayoutSlot at="leftEdge" />
       <PartBoundary part="Tool column" overlay><ToolColumn /></PartBoundary>
       <RibbonSide>
-      <div className="body" style={{ gridTemplateColumns: columns(panels, uiScale) }}>
+      <div className="body" style={{ gridTemplateColumns: inScan ? scanColumns(panels, uiScale) : columns(panels, uiScale) }}>
         <SideColumn side="left" />
         {panelsOn(panels, 'left').some((p) => (p === 'browser' ? panels.browserOpen : panels.propsOpen)) ? <SideSep side="left" /> : <span />}
         <main className="views"><Panes /></main>
@@ -782,7 +808,7 @@ export function App() {
   }, [screen, doc, doc?.path, doc?.dirty, lang]);
   if (screen === 'join') return <JoinGate onJoin={() => void connect()} />;
   // The start screen asks in Lapin's own box too (New project over unsaved changes, decision 1820).
-  return <>{screen === 'start' ? <><StartScreen /><AskBox /></> : role === 'view' ? <ViewWindow /> : <Workspace />}<SafeModeBand /><EngineNotice /><BusyOverlay /><ContextMenuHost /><QuadPanel /></>;
+  return <>{screen === 'start' ? <><StartScreen /><AskBox /></> : role === 'view' ? <ViewWindow /> : isGuest() ? <Workspace /> : <ScanWorkspace><Workspace /></ScanWorkspace>}<SafeModeBand /><EngineNotice /><BusyOverlay /><ContextMenuHost /><QuadPanel /></>;
 }
 
 /**

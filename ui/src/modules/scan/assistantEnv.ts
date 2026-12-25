@@ -21,13 +21,13 @@ function sectionBoxWorld(): number[] | null {
   return [Math.min(...xs), Math.min(...ys), b.min[2], Math.max(...xs), Math.max(...ys), b.max[2]];
 }
 
-export const liveScanEnv = (): ScanEnv => ({
+export const liveScanEnv = (selectionPad?: number): ScanEnv => ({
   ask: <T,>(name: string, args: Record<string, unknown>) => engine.call<T>('doc.query', { name, args }),
   model: () => { const s = useSession.getState(); return { nodes: s.nodes, relations: s.relations }; },
   selection: selectedElements,
   selectionBox: () => {
     const { render, meshes } = useSession.getState();
-    const b = selectionBounds(selectedElements(), render, 0, meshes);
+    const b = selectionBounds(selectedElements(), render, 0, meshes, selectionPad);
     return b ? [...b.min, ...b.max] : null;
   },
   sectionBox: sectionBoxWorld,

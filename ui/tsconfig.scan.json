@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "baseUrl": ".",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/**/*.d.ts", "src/modules/scan/**/*.ts", "src/modules/scan/**/*.tsx", "../studio/server/**/*.ts", "../studio/tests/**/*.ts"]
+}

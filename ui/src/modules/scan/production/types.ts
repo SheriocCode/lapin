@@ -1,0 +1,160 @@
+import type { Audit } from './autonomy'
+
+export type Box = [number, number, number, number, number, number]
+export type MeshElement = {
+  key: string
+  id: string
+  kind: string
+  positions: number[]
+  indices: number[]
+  edges: number[]
+  bounds?: Box
+  previous?: boolean
+}
+export interface ViewerProps {
+  cloudUrl: string
+  tolerance?: number
+  regionUrl?: string
+  meshUrl?: string
+  hasColor: boolean
+  bounds: Box
+  box: Box
+  onBox?: (box: Box) => void
+  selected?: string
+  onSelect?: (key?: string) => void
+  issues: string[]
+  excluded: string[]
+  focus?: { key: string; seq: number }
+  initialMode?: 'cloud' | 'model' | 'overlay'
+  resetKey: string
+}
+export type ToolType = 'source' | 'scope' | 'detect' | 'filter' | 'union' | 'build' | 'check' | 'save'
+export interface FlowNode {
+  id: string
+  type: ToolType
+  x: number
+  y: number
+  agent: string
+  label: string
+  params: Record<string, unknown>
+}
+export interface Graph {
+  nodes: FlowNode[]
+  edges: { from: string; to: string }[]
+}
+export interface Agent {
+  id: string
+  name: string
+  role: string
+  color: string
+  tools: ToolType[]
+  instructions?: string
+}
+export interface Step {
+  state: 'pending' | 'running' | 'done' | 'failed' | 'skipped'
+  message?: string
+  progress?: number
+  ms?: number
+}
+export interface FlowProps {
+  graph: Graph
+  onChange: (graph: Graph) => void
+  readOnly: boolean
+  steps: Record<string, Step>
+  active?: string
+  onSelect?: (id?: string) => void
+  agents: Agent[]
+}
+export type Kind = 'wall' | 'door' | 'window' | 'opening' | 'slab' | 'column' | 'beam'
+export interface Scan {
+  bounds: Box
+  core: Box
+  box: Box
+  points: number
+  samples: number
+  hasColor: boolean
+  format: string
+}
+export type Version = { number: number; runId: string; time: number; digest: string; count: number }
+export type Project = {
+  id: string; name: string; file: string; bytes: number; scan?: Scan; versions: Version[]
+  progress?: number; message?: string; error?: string; available: boolean
+}
+export type Planner = 'opencode' | 'local' | 'qwen' | 'ollama' | 'openai'
+export type OutlineTrial = {
+  key:string
+  baseHash:string
+  hash?:string
+  status:'ready'|'blocked'
+  reason:string
+  before: [number,number][]
+  after: [number,number][]
+  areaBefore:number
+  areaAfter:number
+  p95Before?:number
+  p95After?:number
+  coverageBefore?:number
+  coverageAfter?:number
+  paired?:import('./autonomy').PairedScore
+  time:number
+}
+export type Change = { regularize?: boolean; omit?: boolean; thickness?: number; kind?: Kind; base?: number; top?: number; comment?: string }
+export interface LogEntry {
+  agent: string
+  node?: string
+  time: number
+  text: string
+  detail?: string
+  tone?: 'warn' | 'error'
+}
+export type Candidate = {
+  key: string; id: string; kind: Kind; hostKey?: string; single?: boolean; height?: number
+  length?: number; width?: number; thickness?: number; area?: number; base?: number; top?: number
+  proposal?: boolean; along?: number; assumedThickness?: boolean; measuredThickness?: number; thicknessSource?: string; frameOffset?: number; frameDepth?: number
+  outline?: [number,number][]
+  weakOpening?: boolean; confidence: number; notes?: string[]; deviation?: { p95?: number; points?: number }
+}
+export interface ReviewItem extends Candidate {
+  modelId: string
+  issues: string[]
+  p95?: number
+  mean?: number
+  within?: number
+  coverage?: number
+  measured?: number
+  evidence?: Record<string,string|number|boolean|string[]>
+  overlapKeys?: string[]
+  assumed?: boolean
+}
+export type RunStatus = 'queued' | 'running' | 'paused' | 'review' | 'failed' | 'cancelled' | 'merged' | 'rejected' | 'superseded'
+export interface Run {
+  id: string; project: string; title: string; prompt: string; graph: Graph; box: Box; agents: Agent[]
+  status: RunStatus; created: number; ended?: number; started?: number; base: number
+  steps: Record<string, Step>; log: LogEntry[]; error?: string; planner: string
+  changes: Record<string, Change>; parent?: string; note?: string
+  elements: ReviewItem[]; skipped: { key: string; reason: string }[]
+  samples?: number; points?: number; planes?: number; candidates?: number
+  draftHash?: string; detectionHash?: string; approved?: number; rejected?: number; decision?: string
+  inherited?: {hash:string; inspections?:Run['inspections']; edits?:Record<string,Change>; opening?:{key:string; modelId:string; hash:string}}
+  audit?: Audit
+  manual?:boolean
+  existing?:{file:string;digest:string}
+  replacedBy?:string
+  inspections?:Record<string,{time:number;note:string}>
+  delta?:{added:number;modified:number;removed:number}
+  pauseRequested?: boolean
+  session?: string
+  trace?: string[]
+  slabTrials?: OutlineTrial[]
+  slabRevision?: OutlineTrial[]
+  discussion?: { question:string; agent?:string; selected?:string[]; answer:string; time:number; trace:string[]; changes:Record<string,Change>; session?:string }[]
+}
+export type Template = { id: string; name: string; graph: Graph }
+export interface StudioState {
+  projects: Project[]
+  agents: Agent[]
+  templates: Template[]
+  runs: Run[]
+  providers: {id: Planner; name: string; model: string; local: boolean}[]
+  revision: number
+}

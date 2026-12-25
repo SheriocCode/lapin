@@ -4315,6 +4315,25 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 .scan-verdict-check { color: #c47a00; font-weight: 600; }
 .scan-verdict-none { color: var(--ink-muted); }
 .sel-card.scan-card { right: auto; left: 12px; width: 220px; }
+/* Keep the deviation scale above the native section controls. On a short pane
+   its notes can scroll without blocking the grips or the Close control. */
+.view-area:has(.view3d-modes .mode-chip.section) .sel-card.scan-card {
+  bottom: calc(84px + 4em);
+  max-height: max(96px, calc(100% - 185px - 4em));
+  width: min(220px, calc(100% - 24px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.view-area:has(.sel-card.scan-card) .view3d-modes {
+  max-width: calc(100% - 24px);
+}
+.view-area:has(.sel-card.scan-card) .mode-chip.section {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.view-area:has(.sel-card.scan-card) .mode-chip.section > * { flex-shrink: 0; }
+.scan-table td button { white-space: nowrap; }
 .sel-card.scan-card p { margin: 0; }
 .sel-card.scan-card .scan-bands { display: flex; flex-direction: column; gap: 1px; }
 .sel-card.scan-card .scan-band { gap: 6px; line-height: 1.1; }

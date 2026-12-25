@@ -242,5 +242,12 @@ export async function engineUrl(): Promise<string> {
     const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<string>('engine_url');
   }
+  if (import.meta.env.VITE_LAPIN_AGENTS === '1') {
+    const response = await fetch('/api/engine', { headers: { 'X-Lapin-Studio': '1' }, mode: 'same-origin', redirect: 'error' });
+    const endpoint: { url?:string; error?:string } = await response.json();
+    if (!response.ok || !endpoint.url || !/^ws:\/\/127\.0\.0\.1:\d{1,5}\/ws$/.test(endpoint.url))
+      throw new Error(endpoint.error || '无法连接本机 Lapin 引擎。');
+    return endpoint.url;
+  }
   return (import.meta.env.VITE_ENGINE_URL as string | undefined) ?? 'ws://127.0.0.1:47810/ws';
 }
