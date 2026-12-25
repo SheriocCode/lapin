@@ -44,6 +44,24 @@
 }
 .sv-root .sv-grid { mask-image: radial-gradient(ellipse, #000 20%, rgb(0 0 0 / 35%) 75%, transparent); }
 .sv-root .sv-canvas { pointer-events: auto; cursor: grab; outline: none; }
+.sv-root[data-picking="true"][data-tool="orbit"] .sv-canvas:not(:active) { cursor: crosshair; }
+.sv-root .sv-lab-edges :is(line,polygon) {
+  fill: none;
+  stroke: #ff994d;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.sv-root .sv-lab-edges .sv-edge-original { stroke: #fffbef; stroke-width: 1.6; stroke-dasharray: 5 5; filter: drop-shadow(0 0 1px #172327); }
+.sv-root .sv-lab-edges .sv-edge-halo { stroke: #261f1ad9; stroke-width: 4; }
+.sv-root .sv-lab-edges .sv-edge-outline { stroke: #101e37; stroke-width: 8; }
+.sv-root .sv-lab-edges .sv-edge-active { stroke: #54b6ff; stroke-width: 5; }
+.sv-root .sv-lab-edges .sv-edge-hover { stroke: #fff6bc; stroke-width: 4; }
+.sv-root .sv-tags .sv-lab-dash, .sv-root .sv-tags .sv-lab-line {
+  width: 16px; height: 0; border-top: 2px solid #ff994d; border-radius: 0; box-shadow: none;
+}
+.sv-root .sv-tags .sv-lab-dash { border-top: 2px dashed var(--sv-text); }
 .sv-root .sv-canvas:active { cursor: grabbing; }
 .sv-root[data-hover="true"] .sv-canvas { cursor: pointer; }
 .sv-root:is([data-tool="box"],[data-tool="ruler"]) .sv-canvas { cursor: crosshair; }
@@ -249,6 +267,10 @@
 }
 @container view (max-width: 650px) {
   .sv-root .sv-tags[data-selected="true"] > span { display: none; }
+  .sv-root .sv-tags[data-selected="true"] > .sv-lab-status { display: inline-flex; }
+}
+@container view (max-width: 425px) {
+  .sv-root .sv-tags[data-selected="true"] > .sv-lab-status:first-of-type { display: none; }
 }
 @container view (max-width: 540px) or (max-height: 485px) {
   .sv-root .sv-deviation { left: 8px; top: 54px; padding: 7px 9px; gap: 3px; }

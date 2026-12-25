@@ -75,12 +75,43 @@ export interface Scan {
   hasColor: boolean
   format: string
 }
-export type Version = { number: number; runId: string; time: number; digest: string; count: number }
+export type Version = { number: number; runId: string; directId?: string; time: number; digest: string; count: number }
+export type DirectDraft = {
+  id: string
+  imported?: boolean
+  /** Separate locally verified copy of a failed attempt. Never grants access to the failed draft. */
+  recoveredFrom?: string
+  completion?: { completed:boolean; failed:boolean; exitCode:number|null; streamErrors:number }
+  candidateHash?: string
+  checkpoint?: boolean
+  context?: string
+  review?: { decision:'accepted'|'rejected'; hash:string; time:number; note:string; version?:number }
+  revision?: {
+    id: string
+    hash: string
+    selection: string[]
+    view: '3d' | 'plan' | 'drawing'
+    viewId?: string
+  }
+  goal: string
+  started: number
+  ended?: number
+  status: 'preparing' | 'modeling' | 'checking' | 'ready' | 'failed' | 'cancelled'
+  commands: number
+  failedCommands?: number
+  cliVersion?: string
+  usage?: { input:number; cached:number; output:number }
+  message?: string
+  elements?: number
+  hash?: string
+  sourceHash?: string
+}
 export type Project = {
+  direct?: DirectDraft[]
   id: string; name: string; file: string; bytes: number; scan?: Scan; versions: Version[]
   progress?: number; message?: string; error?: string; available: boolean
 }
-export type Planner = 'opencode' | 'local' | 'qwen' | 'ollama' | 'openai'
+export type Planner = 'codex' | 'opencode' | 'local' | 'qwen' | 'ollama' | 'openai'
 export type OutlineTrial = {
   key:string
   baseHash:string
@@ -147,10 +178,11 @@ export interface Run {
   trace?: string[]
   slabTrials?: OutlineTrial[]
   slabRevision?: OutlineTrial[]
-  discussion?: { question:string; agent?:string; selected?:string[]; answer:string; time:number; trace:string[]; changes:Record<string,Change>; session?:string }[]
+  discussion?: { question:string; agent?:string; provider?:'codex'|'opencode'; model?:string; selected?:string[]; answer:string; time:number; trace:string[]; changes:Record<string,Change>; session?:string }[]
 }
 export type Template = { id: string; name: string; graph: Graph }
 export interface StudioState {
+  directEnabled?: boolean
   projects: Project[]
   agents: Agent[]
   templates: Template[]

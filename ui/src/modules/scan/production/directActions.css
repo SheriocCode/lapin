@@ -1,0 +1,18 @@
+.direct-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+}
+.direct-review p,.direct-decision p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.direct-review p { font-size: 12px; line-height: 1.65 }
+.direct-decision textarea {
+  display: block; box-sizing: border-box; width: 100%; margin-top: 6px;
+  padding: 8px; background: var(--bg); border: 1px solid var(--rule-strong);
+  color: var(--ink); border-radius: 4px; font: inherit; line-height: 1.55; resize: vertical;
+}
+.direct-decision textarea:focus { outline: 1px solid var(--accent); outline-offset: 1px }
+.direct-decision .ls-line { flex-wrap: wrap }
+.direct-decision small { color: var(--ink-muted); line-height: 1.6 }
+.astra-intent p { white-space: pre-wrap }

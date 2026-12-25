@@ -1,6 +1,9 @@
 import type { Box, Kind, ReviewItem } from './types'
 
-export type AutonomyMode = 'local' | 'opencode'
+export const pilotNames = {codex:'Codex',opencode:'OpenCode'}
+export type PilotMode = keyof typeof pilotNames
+export const isPilot = (mode:unknown):mode is PilotMode => typeof mode==='string' && Object.hasOwn(pilotNames,mode)
+export type AutonomyMode = 'local' | PilotMode
 export type Dimension = 'thickness' | 'shift' | 'top' | 'base' | 'frameOffset' | 'frameDepth'
 export type Adjustments = Record<string, Partial<Record<Dimension, number>>>
 export type Proposal = {

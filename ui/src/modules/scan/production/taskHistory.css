@@ -1,0 +1,71 @@
+.ls-sidebar.ls-tasks { min-width:0; container:task-list / size; overflow:auto }
+.ls-tasks .ls-project { margin-bottom:5px; gap:7px }
+.ls-tasks .ls-new { margin-bottom:7px }
+.ls-tasks .ls-search { flex:none; margin-bottom:0 }
+.ls-taskFilters { display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--rule); padding-inline:5px; margin-bottom:4px }
+.ls-taskFilters button { padding:7px 2px 5px; color:var(--ink-muted); border-bottom:2px solid transparent; border-radius:0 }
+.ls-taskFilters button[aria-pressed=true] { color:var(--ink); font-weight:600; border-color:var(--accent) }
+.ls-taskFilters button span { margin-inline-start:2px; font:11px var(--mono); color:var(--ink-muted) }
+.ls-tasks .ls-taskList { min-height:76px; scrollbar-gutter:stable }
+.ls-tasks .ls-taskList .ls-taskEntry>button { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; padding:7px 8px; border-left:2px solid transparent }
+.ls-tasks .ls-taskList .ls-taskEntry>button.active { border-left-color:var(--accent) }
+.ls-taskHead,.ls-taskState { display:flex; align-items:center; min-width:0; gap:6px }
+.ls-tasks .ls-taskList small { margin:0; flex:none; font-variant-numeric:tabular-nums }
+.ls-taskHead small { margin-inline-start:auto!important }
+.ls-taskExcerpt { color:var(--ink-muted) }
+.ls-taskState { gap:4px; font-size:11px }
+.ls-tasks .ls-taskList .ls-status { margin:0 }
+.ls-tasks .ls-links { border-top:1px solid var(--rule); padding-top:5px; margin-top:6px }
+@container task-list (max-width:235px) {
+  .ls-taskHead small { display:none }
+  .ls-taskFilters { gap:8px }
+}
+@container task-list (max-height:520px) {
+  .ls-tasks .ls-project { padding-block:3px }
+  .ls-tasks .ls-project small { display:none }
+  .ls-tasks .ls-projectIcon { width:24px; height:24px }
+  .ls-tasks .ls-links { grid-template-columns:1fr 1fr; gap:2px; padding-top:2px; margin-top:2px }
+  .ls-tasks .ls-links button { gap:4px; justify-content:center; padding-inline:2px; white-space:nowrap; font-size:11px }
+  .ls-tasks .ls-links small { display:none }
+}
+@container task-list (max-height:520px) and (max-width:210px) {
+  .ls-tasks .ls-links svg { display:none }
+}
+.ls-taskSheet .ls-panelHead b { flex:none }
+.ls-taskSheet .ls-panelHead small { overflow:hidden; text-overflow:ellipsis }
+.ls-taskSheet>.ls-stack { gap:11px }
+.ls-taskSheet .ls-taskMeta { display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px }
+.ls-taskSheet .ls-taskMeta svg { color:var(--ink-muted) }
+.ls-taskSheet .ls-taskSource { display:flex; gap:6px; align-items:center; font-size:11px; color:var(--ink-muted) }
+.ls-taskSheet .ls-taskSource:hover { color:var(--accent) }
+.ls-taskSheet .ls-taskReport { border-top:1px solid var(--rule); padding-top:9px; display:grid; gap:5px; grid-template-columns:minmax(0,1fr) }
+.ls-taskDetail { overflow-wrap:anywhere }
+.ls-taskDetail summary { cursor:pointer; color:var(--ink-muted) }
+.ls-taskDetail summary:hover { color:var(--accent) }
+.ls-taskDetail p { padding-top:5px }
+.ls-taskSheet .ls-composeZone { max-height:65%; overflow:auto }
+.ls-taskSheet .ls-composeZone>* { flex:none }
+.ls-taskSheet .ls-composeZone>.ls-line { flex-wrap:wrap }
+.ls-versions .ls-version { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+.ls-versions .ls-version .ls-line { flex-wrap:wrap }
+@media (max-height:670px) {
+  .ls-taskSheet .ls-composer textarea { height:50px }
+  .ls-taskSheet .ls-composeZone { gap:6px; padding:7px }
+}
+.ls-taskEntry { position:relative; width:100%; min-width:0 }
+.ls-taskEntry>.astra-record .ls-taskState { padding-right:80px; min-height:20px }
+.ls-taskEntry>.astra-record[aria-current=true] { box-shadow:inset 1px 0 var(--accent); background:var(--wash) }
+.ls-taskEntry .ls-rowTools { position:absolute; display:flex; gap:2px; right:6px; bottom:7px }
+.ls-taskEntry .ls-rowTools button {
+  font-size:11px; width:auto; padding:3px 4px; margin:0; color:var(--ink-muted);
+  display:inline-flex; align-items:center; gap:3px; border:0;
+}
+.ls-taskEntry .ls-rowTools button:hover,.ls-taskEntry .ls-rowTools [aria-pressed=true] { color:var(--accent); background:var(--wash) }
+.ls-host .astra-resume { display:flex; align-items:center; gap:6px; width:100%; flex:none; padding:7px 11px; color:var(--accent); border-bottom:1px solid var(--rule) }
+.ls-host .astra-resume:hover { background:var(--wash) }
+.ls-host .astra-tasks { min-height:0; flex:1 1 0 }
+.astra-bar>button:first-child.ls-survey-project { max-width:42%;overflow:hidden }
+@container task-list (max-width:210px) {
+  .ls-taskEntry>.astra-record .ls-taskState { padding-right:0; padding-bottom:22px }
+  .ls-taskEntry .ls-rowTools { left:7px;right:auto }
+}

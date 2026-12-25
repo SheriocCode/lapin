@@ -1,5 +1,7 @@
 import type { Run, Change } from '../../ui/src/modules/scan/production/types.ts'
-import { consult } from './opencode.ts'
+import { codeModel, consult } from './opencode.ts'
+import { codexModel, runCodex } from './codex.ts'
+import { consultationTools } from './consultationTools.mjs'
 import { insist, record, string, validateChanges } from './policy.ts'
 
 // Only scalar QA facts and short lists of identifiers belong in a consultation.
@@ -30,7 +32,37 @@ function reply(value:unknown,limit:number) {
   return string(text,limit,'答复')
 }
 const fields=new Set(['key','omit','thicknessMm','baseMm','topMm','kind','regularize','comment'])
-export async function reviewProposal(r: Run, input: Record<string,unknown>, client?:Parameters<typeof consult>[2]) {
+// A role receives a fresh tool scope, even when other roles are consulting on the same draft.
+async function reviewCodex(key:string,context:Record<string,unknown>,run:typeof runCodex) {
+  let proposal:{comment:string;changes:unknown[]}|undefined
+  const trace:string[]=[]
+  const {list,respond}=consultationTools({type:'review',context},()=>!!proposal,value=>{proposal=value})
+  const {threadId}=await run({
+    key,ephemeral:true,
+    instructions:'你在 Lapin 中对草稿进行会审。仅使用提供的 lapin 工具，遵守角色权限。仅提建议，不能批准或写入工程。'+
+      '先读取 lapin_brief，再通过 lapin_evidence 取证，最后用 lapin_submit_revision 提交中文答复。没有修改也须用工具提交答复。',
+    prompt:'请按本次授权范围核查草稿，问题见 lapin_brief。',
+    tools:list.map(t=>({...t,name:'lapin_'+t.name,type:'function',deferLoading:false})),
+    call:async(name,args)=>{
+      const tool=list.find(t=>'lapin_'+t.name===name)
+      insist(tool,'当前会审不提供该工具。')
+      trace.push(tool.name)
+      const result=respond('tools/call',{name:tool.name,arguments:args})
+      const text=result.content[0].text
+      if(result.isError)insist(false,JSON.parse(text))
+      return text
+    },
+  })
+  insist(proposal,'Codex 未提交会审答复，请仅重试该角色。',502)
+  return {...proposal,trace,session:threadId}
+}
+
+export async function reviewProposal(r: Run, input: Record<string,unknown>, client?:Parameters<typeof consult>[2],run=runCodex) {
+  // Legacy clients requested OpenCode with no provider key. Never switch their destination implicitly.
+  const provider=input.provider===undefined?'opencode':input.provider
+  insist(provider==='codex'||provider==='opencode','请选择 Codex 或 OpenCode 会审。')
+  const model=provider==='codex'?codexModel:codeModel
+  insist(input.model===undefined||input.model===model,'会审模型已变化，请确认后重新发送。',409)
   const question=string(input.prompt,1600,'审查意见')
   const requested=input.selected??[]
   insist(Array.isArray(requested)&&requested.every(k=>typeof k==='string'),'请选择有效的构件。')
@@ -49,7 +81,8 @@ export async function reviewProposal(r: Run, input: Record<string,unknown>, clie
   const trial=(key:string)=>r.slabTrials?.find(t=>t.baseHash===hash&&t.key===key)
   const canRegularize=(key:string)=>canEdit()&&!!(r.audit?.verified||r.inherited)&&
     !r.inspections?.[key]&&!r.changes?.[key]?.regularize&&trial(key)?.status!=='blocked'
-  const previous=r.discussion?.filter(d=>(d.agent||quality.agent)===agent.id&&JSON.stringify(d.selected||[])===JSON.stringify(keys)).slice(-3)
+  const previous=r.discussion?.filter(d=>(d.provider??'opencode')===provider&&(!d.model||d.model===model)&&
+    (d.agent||quality.agent)===agent.id&&JSON.stringify(d.selected||[])===JSON.stringify(keys)).slice(-3)
     .map(d=>({question:d.question.slice(0,500),answer:reply(d.answer,2500).slice(0,900)}))
   const elements=scope.map(e=>({key:e.key,kind:e.kind,issues:e.issues,
     canRegularize:e.kind==='slab'&&canRegularize(e.key),
@@ -67,14 +100,17 @@ export async function reviewProposal(r: Run, input: Record<string,unknown>, clie
     heightM:e.height,modelThicknessM:e.thickness,p95M:e.p95,coverage:e.coverage,confidence:r.manual?undefined:e.confidence,
     hostKey:e.hostKey,thicknessSource:e.assumed||e.assumedThickness||e.evidence?.assumedThickness?'模型假设，未实测':'模型参数'}))
   const instructions={role:agent.name,responsibility:agent.role,custom:agent.instructions}
-  const {changes,comment,trace,session}=await consult('review',{
+  const context={
     assignment:question,selected:keys,elements,instructions,previous,canPropose,
     thresholds:quality.params,
     guidance:'每个角色都必须通过提交工具答复。只依据本次证据，在职责内用简洁中文回答。先给结论，再给关键数值和待核建议，最多三条、约 200 字。只使用构件编号和专业术语，不写英文变量、代码或转义换行。'+
       'modelThicknessM 是模型参数，禁止称为实测厚度。wallGap 是与其他墙段的最短平面距离。coverage 为覆盖率。measuredPointCount 为点数。几何证据以米和平方米计。'+
       (canPropose?'仅在用户要求修订时提供建议。墙体修改尺寸和标高使用毫米。严禁宣称已经修改、批准或发布。':'只读角色，必须提交文字答复，省略 changes 或用空数组。')+
       (elements.some(e=>e.canRegularize)?'仅对 canRegularize 为真的楼板可建议本地试算板边规整。只传构件编号 key 与 regularize:true，可附批注。禁止生成轮廓坐标。':'')
-  },client)
+  }
+  const {changes,comment,trace,session}=provider==='codex'
+    ?await reviewCodex('review:'+r.id+':'+agent.id,context,run)
+    :await consult('review',context,client)
   insist(r.draftHash===hash,'会审期间草稿已变化，请重新会审。',409)
   insist(Array.isArray(changes),'未收到有效的修改建议列表。')
   insist(!changes.length||canPropose&&canEdit(),'该角色只有咨询权限。')
@@ -100,5 +136,5 @@ export async function reviewProposal(r: Run, input: Record<string,unknown>, clie
       thickness:typeof c.thicknessMm==='number'?c.thicknessMm/1000:undefined,
     }
   }
-  return {question,agent:agent.id,selected:keys,answer:reply(comment,2500),time:Date.now(),changes:validateChanges(proposed),trace,session}
+  return {question,provider,model,agent:agent.id,selected:keys,answer:reply(comment,2500),time:Date.now(),changes:validateChanges(proposed),trace,session} as const
 }

@@ -88,7 +88,7 @@ import { SheetView } from './viewport/SheetView';
 import { ScheduleView } from './viewport/ScheduleView';
 import { GuestBar, JoinDialog, JoinGate, PresenceReporter, ShareDialog } from './shell/Sharing';
 import { isGuest } from './engine/share';
-import { AgentDock, AgentStatus, ScanWorkspace } from './modules/scan/agentSlots';
+import { AgentBar, AgentDock, AgentStatus, ScanWorkspace } from './modules/scan/agentSlots';
 import { agentsEnabled, scanColumns, scanPage } from './modules/scan/agentState';
 import { connect } from './engine/session';
 import { dropPackage, packageOf } from './platform/extensions/sideload';
@@ -725,7 +725,7 @@ function Workspace() {
       <div className="body" style={{ gridTemplateColumns: inScan ? scanColumns(panels, uiScale) : columns(panels, uiScale) }}>
         <SideColumn side="left" />
         {panelsOn(panels, 'left').some((p) => (p === 'browser' ? panels.browserOpen : panels.propsOpen)) ? <SideSep side="left" /> : <span />}
-        <main className="views"><Panes /></main>
+        <main className="views"><AgentBar /><Panes /></main>
         {panelsOn(panels, 'right').some((p) => (p === 'browser' ? panels.browserOpen : panels.propsOpen)) ? <SideSep side="right" /> : <span />}
         <SideColumn side="right" />
         <PanelOverlay />

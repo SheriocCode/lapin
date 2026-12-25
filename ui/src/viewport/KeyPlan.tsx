@@ -41,7 +41,10 @@ interface Props {
 /** The key plan, or (View → Interface) a button at the view's top right that opens it. */
 export function KeyPlan(props: Props) {
   const on = useUi((s) => s.keyPlan);
-  const button = useInterface((s) => s.parts.keyPlan === 'button');
+  // In the scan review ribbon keep room for the two docks and comparison.
+  // The user can expand the native map without changing their saved preference.
+  const reviewing = useUi((s) => s.tab === 'scanAgent' && props.mode === '3d');
+  const button = useInterface((s) => s.parts.keyPlan === 'button') || reviewing;
   const [open, setOpen] = useState(false);
   if (!on) return null;
   if (button && !open) return (

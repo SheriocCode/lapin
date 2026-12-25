@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lapin.Architecture;
 using Lapin.Geometry;
@@ -10,11 +11,47 @@ internal sealed partial class Worker
 {
     const string RegularizedOutline = "studioRegularizedOutline";
 
-    void RegularizeSlab(Entity slab)
+    // A script supplies geometry only. Keep it on the same transaction,
+    // rollback, survey provenance and post-edit checks as native refinements.
+    object TrialOutline(JsonObject request)
+    {
+        var key = Text(request, "key");
+        if (!candidates.TryGetValue(key, out var row) || Text(row, "kind") != "slab" ||
+            !refineKeys.TryGetValue(Text(row, "id"), out var allowed) || allowed != key)
+            throw new ArgumentException("外轮廓试算需要 refine:true 与当前副本可修改的楼板。");
+        if (request.Any(p => p.Key is not ("op" or "key" or "outline")) ||
+            request["outline"] is not JsonArray { Count: >= 3 and <= 2000 } input)
+            throw new ArgumentException("只接受楼板编号及 3 至 2000 个外轮廓坐标。");
+        var ring = new Vec2[input.Count];
+        for (int i = 0; i < input.Count; ++i)
+        {
+            if (input[i] is not JsonArray { Count: 2 } p ||
+                p[0]?.GetValueKind() != JsonValueKind.Number || p[1]?.GetValueKind() != JsonValueKind.Number ||
+                Json.Number(p[0]) is not { } x || Json.Number(p[1]) is not { } y ||
+                Math.Abs(x) > 1e7 || Math.Abs(y) > 1e7)
+                throw new ArgumentException("外轮廓需要有限的 XY 坐标对，单位为米。");
+            ring[i] = new Vec2(x, y);
+        }
+        var id = Text(row, "id");
+        var slab = session.Model.Get(id)!;
+        CheckFlatSlab(slab);
+        var source = Slabs.Corners(slab).ToArray();
+        var fitted = Polygon2.EnsureCcw(ring).ToArray();
+        if (!SlabFitter.Safe(fitted, source, Math.Abs(Polygon2.SignedArea(source)), .001))
+            throw new ArgumentException("轮廓自交、边长小于 1 mm、面积变化超过 4% 或与原轮廓对称差超过 10%。");
+        return ApplyChanges(new() { [id] = new() }, null, () => UpdateOutline(slab, fitted, Shape(session.Model, slab)));
+    }
+
+    static void CheckFlatSlab(Entity slab)
     {
         if (slab.Class != IfcClass.Slab || Slabs.Rises(slab)?.Any(x => x != 0) == true ||
             Slabs.Ellipses(slab)?.Any(x => x != null) == true || slab.Attrs[FloorSlopes.Key] != null)
             throw new InvalidOperationException("只支持平直楼板的折线外轮廓。请在建模视图检查曲线或坡面。");
+    }
+
+    void RegularizeSlab(Entity slab)
+    {
+        CheckFlatSlab(slab);
         var source = Slabs.Corners(slab);
         if (source.Count < 4 || source.Count > 2000)
             throw new InvalidOperationException("楼板轮廓过于简单或复杂，无法安全规整。");
@@ -31,7 +68,12 @@ internal sealed partial class Worker
         var adjusted = SupportSlabEdges(slab, model, origin, axis, voxel);
         if (!SlabFitter.Safe(adjusted, coordinates, Slabs.Area(slab), 3 * Math.Clamp(3*voxel,.05,.15)))
             throw new InvalidOperationException("对照板面与邻墙后轮廓变化过大，已撤销。");
-        var fitted = adjusted.Select(World).ToArray();
+        UpdateOutline(slab, adjusted.Select(World).ToArray(), before);
+    }
+
+    void UpdateOutline(Entity slab, Vec2[] fitted, JsonObject before)
+    {
+        var survey = MeasurementOf(slab);
         OutlineHoles.Fits(fitted, OutlineHoles.Of(slab));
 
         var points = new JsonArray([.. fitted.Select(p => (JsonNode)XY(p.X, p.Y))]);
@@ -49,7 +91,8 @@ internal sealed partial class Worker
         session.Edit("Track regularized slab", edit =>
         {
             var attrs = current.CloneAttrs();
-            if (JsonNode.DeepEquals(before["outline"], survey?["acceptedPosition"]?["outline"]))
+            if (JsonNode.DeepEquals(before["outline"], survey?["acceptedPosition"]?["outline"]) ||
+                JsonNode.DeepEquals(before["outline"], slab.Attrs[RegularizedOutline]))
                 attrs[RegularizedOutline] = actual["outline"]!.DeepClone();
             else
                 attrs.Remove(RegularizedOutline);
@@ -183,7 +226,7 @@ internal sealed partial class Worker
         // bridged recess on one side and missing floor on the other side.
         public static bool Safe(Vec2[] ring, Vec2[] source, double originalArea, double minEdge)
         {
-            if (ring.Length < 4) return false;
+            if (ring.Length < 3 || originalArea <= 0) return false;
             var area = Polygon2.SignedArea(ring);
             if (Math.Abs(area - originalArea) > .04 * originalArea) return false;
             for (int i = 0; i < ring.Length; i++)

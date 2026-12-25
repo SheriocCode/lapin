@@ -22,17 +22,37 @@ string Arg(string name, string? fallback = null)
     return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback ?? throw new ArgumentException($"Missing {name}");
 }
 
-var product = ModuleLoader.ReadProduct(Arg("--product"));
-clock.Mark("product");
-var modules = ModuleLoader.Load(Arg("--modules-dir"), product.Modules);
-clock.Mark("modules");
+bool isJob = Array.IndexOf(args, "--run") >= 0;
+var jobOutput = isJob && Arg("--out", "") is { Length: > 0 } outPath ? outPath : null;
+ProductManifest product;
+List<ILapinModule> modules;
+try
+{
+    product = ModuleLoader.ReadProduct(Arg("--product"));
+    clock.Mark("product");
+    modules = ModuleLoader.Load(Arg("--modules-dir"), product.Modules);
+    clock.Mark("modules");
+}
+catch (Exception ex) when (isJob && ex is IOException or UnauthorizedAccessException or InvalidOperationException
+    or System.Text.Json.JsonException or BadImageFormatException or System.Reflection.ReflectionTypeLoadException or TypeLoadException)
+{
+    return await HeadlessRun.StartupFailure($"Cannot load the product and its modules. Check that the host and modules are from the same build. {ex.Message}", jobOutput);
+}
 
 // Without a window (docs/headless-run.md): --run <job.json | -> [--out <answer.json>] opens a project, runs the job's steps,
 // answers and ends; no port, no recovery journal, nothing kept in a user folder (the run's own temporary one, removed after).
-if (Array.IndexOf(args, "--run") >= 0)
+if (isJob)
 {
-    var scratch = Path.Combine(Path.GetTempPath(), $"lapin-run-{Guid.NewGuid():N}");
-    Directory.CreateDirectory(scratch);
+    string scratch;
+    try
+    {
+        scratch = Path.Combine(Path.GetTempPath(), $"lapin-run-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(scratch);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        return await HeadlessRun.StartupFailure("Cannot create a temporary folder for Lapin. Set TMP and TEMP (TMPDIR on Unix) to a writable directory.", jobOutput);
+    }
     try
     {
         Views.UseProduct(product);
@@ -41,7 +61,7 @@ if (Array.IndexOf(args, "--run") >= 0)
         // A copy of the project opened (what a save carries over) is not needed: the job saves only with saveAs, from the session.
         Lapin.Package.PackageBases.MaxCopy = 0;
         var headless = new Session(ModuleCatalog.Create(modules), product);
-        return await HeadlessRun.RunFile(headless, Arg("--run"), Arg("--out", "") is { Length: > 0 } outPath ? outPath : null);
+        return await HeadlessRun.RunFile(headless, Arg("--run"), jobOutput);
     }
     finally
     {

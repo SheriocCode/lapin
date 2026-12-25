@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Lapin.Architecture;
 using Lapin.Clash;
@@ -114,6 +115,45 @@ public class HeadlessRunTests
         Assert.NotNull(steps[4]!["error"]);
         Assert.Equal("test", (string?)steps[5]!["result"]!["product"]!["id"]);
         Assert.Contains("not an earlier step", (string?)steps[6]!["error"]);
+    }
+
+    [Fact]
+    public async Task An_unusable_temporary_folder_returns_a_job_error_before_opening_the_project()
+    {
+        // Override the temp location only in the child, using a file as the invalid directory.
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var product = Path.Combine(dir.FullName, "product.json");
+            await File.WriteAllTextAsync(product, """{"id":"test","name":"Test","modules":["core"]}""");
+            var start = new ProcessStartInfo("dotnet", [typeof(HeadlessRun).Assembly.Location,
+                "--product", product, "--modules-dir", dir.FullName, "--run", "unused.json"])
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+            };
+            foreach (var key in new[] { "TMP", "TEMP", "TMPDIR" }) start.Environment[key] = product;
+            using var child = Process.Start(start)!;
+            var output = child.StandardOutput.ReadToEndAsync();
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(1, child.ExitCode);
+            var answer = JsonNode.Parse(await output)!;
+            Assert.False((bool)answer["ok"]!);
+            Assert.Contains("temporary folder", (string?)answer["error"]);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task An_unwritable_answer_path_fails_without_an_unhandled_exception()
+    {
+        var job = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(job, """{"steps":[]}""");
+            // A file can never be the parent directory, even when running tests as an administrator.
+            Assert.Equal(1, await HeadlessRun.RunFile(NewSession(), job, Path.Combine(job, "answer.json")));
+        }
+        finally { File.Delete(job); }
     }
 
     [Fact]

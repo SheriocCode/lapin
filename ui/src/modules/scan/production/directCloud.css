@@ -1,0 +1,48 @@
+.astra-cloud {
+  display: inline-flex;
+  height: 28px;
+  align-items: stretch;
+  flex: none;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  color: var(--ink);
+}
+.astra-cloud > button {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  gap: 5px;
+  padding: 0 7px;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.astra-cloud > button + button { border-inline-start: 1px solid var(--rule); padding: 0 5px; }
+.astra-cloud-warning { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.astra-cloud > button:hover, .astra-cloud > button[aria-expanded=true] { background: var(--wash); }
+.astra-cloud > button[aria-pressed=true] { color: var(--accent); background: var(--accent-wash); }
+.astra-cloud-options {
+  position: fixed;
+  z-index: var(--z-popover);
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  box-shadow: 0 6px 24px #0002;
+  display: grid;
+  width: min(248px, calc(100vw - 16px));
+  gap: 10px;
+  padding: 14px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  font-size: 12px;
+}
+.astra-cloud-options > span { color: var(--ink-muted); margin-top: -6px; }
+.astra-cloud-options label { display: flex; gap: 7px; align-items: center; }
+.astra-cloud-options input { accent-color: var(--accent); margin: 0; }
+.astra-cloud-options input[type=range] { flex: 1; min-width: 0; }
+.astra-cloud-options output { width: 41px; text-align: end; font-variant-numeric: tabular-nums; }
+.astra-cloud-options select { margin-inline-start: auto; width: 110px; padding: 3px; }

@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { root } from './native.ts'
+import { runCodex } from './codex.ts'
+import type { PilotMode } from '../../ui/src/modules/scan/production/autonomy.ts'
 import { codeModel, findOpenCode } from './opencode.ts'
 import { insist, Problem, record } from './policy.ts'
 
@@ -134,8 +136,8 @@ function tools({brief,call}:Request, signal:AbortSignal) {
     trace.push(name)
     return value
   }
-  return {invoke, result(session?:string):Result {
-    insist(summary,'OpenCode 未提交有效的复核交接。',502)
+  return {invoke, result(session?:string,label='OpenCode'):Result {
+    insist(summary,label+' 未提交有效的复核交接。',502)
     return {summary,session,trace}
   }}
 }
@@ -249,6 +251,68 @@ async function openCode(settings:ReturnType<typeof config>, cwd:string, signal:A
   }
 }
 
-export function runPilot(request:Request):Promise<Result> {
+const list=(maxItems:number)=>({type:'array',items:{type:'string'},minItems:1,maxItems})
+const tool=(name:Tool,description:string,properties:Record<string,unknown>={})=>({
+  type:'function' as const,name:'lapin_'+name,description,deferLoading:false,
+  inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false},
+})
+const codexTools=[
+  tool('brief','Read target keys, current QA findings and trial budget. Call first.'),
+  tool('probe','Inspect point-cloud evidence and available options for 1–8 targets.',{keys:list(8)}),
+  tool('trial','Test 1–6 compatible options on a copy. State the reason in Chinese. Then call compare.',
+    {optionIds:list(6),reason:{type:'string',maxLength:180}}),
+  tool('compare','Read the measured decision for the latest trial.'),
+  tool('finish','Summarize measured findings and remaining checks in Chinese.',{summary:{type:'string',maxLength:480}}),
+]
+
+// Dynamic tool requests can arrive concurrently. Serialize them through the same
+// evidence, lock, trial and handoff checks as the private OpenCode pipe.
+export async function withCodexPilot(request:Request, run=runCodex):Promise<Result> {
+  const stop=new AbortController()
+  const timeout=AbortSignal.timeout(210000)
+  const signal=AbortSignal.any([request.signal,timeout,stop.signal])
+  const state=tools(request,signal)
+  let queue=Promise.resolve()
+  try {
+    signal.throwIfAborted()
+    const {threadId}=await run({
+      key:'pilot-'+randomUUID(),signal,ephemeral:true,instructions:system,tools:codexTools,
+      prompt:'Call lapin_brief and complete the QA assignment using Lapin tools only.',
+      call:(name,input)=>{
+        const task=queue.then(async()=>{
+          signal.throwIfAborted()
+          try {
+            const tool=names.find(n=>'lapin_'+n===name)
+            check(tool && Buffer.byteLength(JSON.stringify({name,input}))<=4096,'Invalid tool or oversized input.')
+            const result=JSON.stringify(await state.invoke(tool,input))
+            insist(Buffer.byteLength(result)<=32768,'复核证据过长，请缩小范围。',409)
+            return result
+          } catch(error) {
+            if(error instanceof InvalidToolCall) throw new Problem(error.message)
+            // Engine failures can contain paths. End the turn without reporting raw details.
+            const failure=new Problem('本地复核工具未完成。',502)
+            stop.abort(failure)
+            throw failure
+          }
+        })
+        queue=task.then(()=>{},()=>{})
+        return task
+      },
+    })
+    await queue
+    signal.throwIfAborted()
+    return state.result(threadId,'Codex')
+  } catch(error) {
+    if(request.signal.aborted) throw new Problem('自动复核已取消。',499)
+    if(timeout.aborted) throw new Problem('Codex 自动复核超时。',504)
+    if(stop.signal.aborted) throw stop.signal.reason
+    if(error instanceof Problem) throw error
+    throw new Problem('无法启动 Codex 自动复核。',502)
+  } finally {stop.abort()}
+}
+
+export function runPilot(request:Request,mode:PilotMode='opencode'):Promise<Result> {
+  if(mode==='codex')return withCodexPilot(request)
+  insist(mode==='opencode','复核服务无效。')
   return withPilotTools(request,openCode)
 }

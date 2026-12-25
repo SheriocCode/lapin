@@ -19,7 +19,9 @@ with its own B-rep kernel (`engine/src/Geometry`) and manifold for the booleans.
 
 ## Scan2BIM in Lapin
 
-This branch integrates planning, workflow editing, scan review and native working copies into the existing Lapin window. Run `pnpm dev` from the repository root for React Fast Refresh, CSS updates, the native editor and the Agent API. Open the [local Scan2BIM workspace](http://127.0.0.1:5190/?view=task). Stop with Ctrl+C after saving your work. For a static background server, stop development first and use `pnpm studio:build` followed by `pnpm studio`. A draft requires human approval before it becomes a project version. See the [Scan2BIM guide](studio/README.md) for data locations, local model options and verification. The [autonomous review guide](studio/AUTONOMY.md) covers local probing, measured repairs and human approval.
+For AI modelling development, start with the [product goals](PRODUCT.md), [current handoff and known build issue](docs/ai/development/CURRENT.md) and [benchmark plan](benchmarks/README.md). The guides below describe existing workflows.
+
+This branch integrates planning, workflow editing, scan review and native working copies into the existing Lapin window. Run `pnpm dev` from the repository root for React Fast Refresh, CSS updates, the native editor and the Agent API. Open the [local Scan2BIM workspace](http://127.0.0.1:5190/?view=task). Stop with Ctrl+C after saving your work. For a static background server, stop development first and use `pnpm studio:build` followed by `pnpm studio`. A draft requires human approval before it becomes a project version. Use **Scan2BIM → Codex** to inspect the current selection or preview a wall move with the locally installed Codex CLI. The [Codex integration guide](studio/CODEX.md) covers planning, project conversations, evidence sharing and native tools. See the [Scan2BIM guide](studio/README.md) for data locations, local model options and verification. The [autonomous review guide](studio/AUTONOMY.md) covers local probing, measured repairs and human approval.
 
 ## Layout
 

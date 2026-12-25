@@ -8,6 +8,9 @@ import {
   Ruler, Scan, ScanLine, SlidersHorizontal, X,
 } from 'lucide-react';
 import type { Box, MeshElement, ViewerProps } from '../types';
+import { matchingPreview, useLabView } from '../labView';
+import { edgeLength } from './labEdges';
+import { LabEdges } from './EdgeOverlay';
 import { colors, decodeCloud, heightRange, pointsInside, ramp, suggestedCut, type Cloud as Data, type Display, type Mode, type Scope } from './cloud';
 import type { Tool } from './guides';
 import { hasSurface } from './deviation';
@@ -65,6 +68,7 @@ function Workspace(props: ViewerProps) {
   const grid = useRef<HTMLCanvasElement>(null);
   const fallback = useRef<HTMLCanvasElement>(null);
   const hud = useRef<HTMLCanvasElement>(null);
+  const edgeGroup = useRef<SVGGElement>(null);
   const stage = useRef<Stage | null>(null);
   const [active, setActive] = useState<Active>({ scope: 'region', mode: props.initialMode ?? 'overlay', tool: 'orbit' });
   const { mode: requestedMode, scope, tool } = active;
@@ -76,7 +80,11 @@ function Workspace(props: ViewerProps) {
   const [plan, setPlan] = useState(false);
   const [solo, setSolo] = useState<string>();
   const [compare, setCompare] = useState<string>();
-  const [elements, setElements] = useState<MeshElement[]>([]);
+  const [retained, setRetained] = useState<MeshElement[]>([]);
+  const lab = useLabView(s => matchingPreview(s.preview, meshUrl, selected));
+  const edge = useLabView(s => lab ? s.edge : undefined);
+  const [edgeHover, setEdgeHover] = useState<{ index: number; at: XY }>();
+  const elements = lab?.candidateMesh ?? retained;
   const [hover, setHover] = useState<{ key: string; at: XY; distance?: number }>();
   const [software, setSoftware] = useState(false);
   const [failure, setFailure] = useState('');
@@ -106,6 +114,8 @@ function Workspace(props: ViewerProps) {
   const extent = scope === 'region' ? box : bounds;
   const volume = scope + ':' + boxKey(extent);
   const ceiling = cut?.extent === volume && !isolated ? cut.value : null;
+  const edges = lab && lab.outline.length >= 3 && !toolActive && (ceiling == null || lab.top <= ceiling) ? lab : undefined;
+  const hoveringEdge = edges?.picking && edgeHover && edges.outline[edgeHover.index] ? edgeHover : undefined;
   const pointOpacity = opacity[mode === 'overlay' ? 'overlay' : 'cloud'];
   const ceilingCut = (value: number | null) => setCut({ extent: volume, value });
   const display: Display = {
@@ -132,6 +142,11 @@ function Workspace(props: ViewerProps) {
         context: setSoftware,
         datum: setDatum,
         plan: setPlan,
+        labEdge: (preview, index) => {
+          const state = useLabView.getState();
+          if (preview === state.preview) state.pick(index);
+        },
+        edgeHover: (index, at) => setEdgeHover(index !== undefined && at ? { index, at } : undefined),
       });
     } catch (e) { setFailure(errorText(e)); return; }
     stage.current = scene;
@@ -146,25 +161,32 @@ function Workspace(props: ViewerProps) {
     setMeshError('');
     setMeshLoaded('');
     if (!meshUrl) {
-      setElements([]);
-      scene.setMesh([]);
+      setRetained([]);
       return;
     }
     resource(meshUrl, signal).then(response => response.json()).then((data: { elements: MeshElement[] }) => {
       if (signal.aborted) return;
       if (!Array.isArray(data.elements)) throw new Error('无法识别构件网格');
-      scene.setMesh(data.elements);
-      setElements(data.elements);
+      setRetained(data.elements);
       setMeshLoaded(meshUrl);
     }).catch(e => {
       if (!signal.aborted) {
         setMeshError(errorText(e));
-        setElements([]);
-        scene.setMesh([]);
+        setRetained([]);
       }
     });
     return () => controller.abort();
   }, [meshUrl, repeat]);
+
+  // Reuse the active stage, camera and loaded clouds across every comparison.
+  useLayoutEffect(() => {
+    try { stage.current?.setMesh(elements); }
+    catch (e) { setMeshError(errorText(e)); }
+  }, [elements]);
+
+  useLayoutEffect(() => {
+    stage.current?.setLab(edges, edgeGroup.current);
+  }, [edges]);
 
   const issuesKey = JSON.stringify(issues), excludedKey = JSON.stringify(excluded);
   useLayoutEffect(() => {
@@ -240,6 +262,7 @@ function Workspace(props: ViewerProps) {
   const escape = () => {
     if (popup) setPopup(null);
     else if (toolActive) leaveTool();
+    else if (lab && edge !== undefined) useLabView.getState().pick();
     else if (comparing) setCompare(undefined);
     else if (isolated) isolate();
     else onSelect?.();
@@ -281,7 +304,8 @@ function Workspace(props: ViewerProps) {
     setCompare(undefined);
     setActive({ ...active, scope: scope === 'all' ? 'region' : 'all' });
   };
-  return <div className="sv-root" ref={root} onKeyDown={keydown} data-tool={tool} data-hover={!!hovered}
+  return <div className="sv-root" ref={root} onKeyDown={keydown} data-tool={tool} data-hover={!!hovered || !!hoveringEdge}
+    data-picking={!!edges?.picking} data-lab={lab && (lab.candidateMesh ? 'candidate' : 'retained')}
     onPointerDown={e => { if (popup && !(e.target as Element).closest('.sv-pop,.sv-trigger')) setPopup(null); }}>
     <canvas ref={grid} className="sv-layer sv-grid" aria-hidden="true" />
     <canvas ref={fallback} className="sv-layer" aria-hidden="true" />
@@ -289,6 +313,7 @@ function Workspace(props: ViewerProps) {
       aria-keyshortcuts="1 2 3 F I D R Escape"
       aria-label="三维视口，拖动旋转，右键平移，滚轮缩放，双击聚焦构件" />
     <canvas ref={hud} className="sv-layer sv-guides" aria-hidden="true" />
+    {edges && <LabEdges group={edgeGroup} preview={edges} selected={edge} hover={hoveringEdge?.index}/>}
     {plan && <svg className="sv-plan-axes" viewBox="0 0 64 64" aria-hidden="true">
       <UcsIcon frame={{ origin: { x: 0, y: 0 }, angle: 0 }} toScreen={({ x, y }) => ({ x: 12+x, y: 52-y })} size={32} />
     </svg>}
@@ -371,13 +396,25 @@ function Workspace(props: ViewerProps) {
           <Gauge/>表面偏差
         </button>
       </>}
-      {mode !== 'cloud' && !isolated && hasExisting && <span><i style={{ background: swatches.existing }}/>已有</span>}
-      {mode !== 'cloud' && !isolated && hasDraft && <span><i style={{ background: swatches.new }}/>新增</span>}
-      {mode !== 'cloud' && !isolated && showIssues && issues.length > 0 && <span><i style={{ background: swatches.issue }}/>待复核</span>}
-      {mode !== 'cloud' && !isolated && excluded.length > 0 && <span><i style={{ background: swatches.excluded }}/>已排除</span>}
+      {lab ? <>
+        <span className="sv-lab-status">{lab.candidateMesh ? '候选模型' : '当前稿'}</span>
+        {edges?.original?.length ? <span><i className="sv-lab-dash"/>原稿</span> : null}
+        {edges && <span className="sv-lab-status"><i className="sv-lab-line"/>
+          {edge !== undefined && edges.outline[edge] ? '边 '+(edge + 1)+' · '+lengthText(edgeLength(edges,edge),'mm') :
+            edges.picking ? '点选板边' : '试算轮廓'}
+        </span>}
+      </> : <>
+        {mode !== 'cloud' && !isolated && hasExisting && <span><i style={{ background: swatches.existing }}/>已有</span>}
+        {mode !== 'cloud' && !isolated && hasDraft && <span><i style={{ background: swatches.new }}/>新增</span>}
+        {mode !== 'cloud' && !isolated && showIssues && issues.length > 0 && <span><i style={{ background: swatches.issue }}/>待复核</span>}
+        {mode !== 'cloud' && !isolated && excluded.length > 0 && <span><i style={{ background: swatches.excluded }}/>已排除</span>}
+      </>}
       {ceiling != null && <button type="button" className="sv-trigger" onClick={() => togglePopup('cut')} title="调整水平剖切"><ScanLine />Z {ceiling.toFixed(2)} m</button>}
     </div>}
-    {hover && hovered && <div className="sv-tooltip" style={{
+    {hoveringEdge && edges && <div className="sv-tooltip" data-testid="lab-edge-tooltip" style={{
+      left:'clamp(0px,'+hoveringEdge.at.x+'px,100% - 210px)', top:'min('+hoveringEdge.at.y+'px,100% - 50px)',
+    }}>边 {hoveringEdge.index + 1}<strong>{lengthText(edgeLength(edges,hoveringEdge.index),'mm')}</strong></div>}
+    {hover && hovered && !edges?.picking && <div className="sv-tooltip" style={{
       left: 'clamp(0px,'+hover.at.x+'px,100% - 272px)', top: 'min('+hover.at.y+'px,100% - 50px)',
     }}>
       {classes[hovered.kind] ?? hovered.kind} · {hovered.key}

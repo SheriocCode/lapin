@@ -38,7 +38,8 @@ export interface CameraApi {
   fit(animate?: boolean): void;
   /** Frame a box (the selection's), its middle the target. */
   fitBox?(box: { min: Vec3; max: Vec3 }, animate?: boolean): void;
-  setOrtho(on: boolean): void;
+  /** A returning tab can also restore its lens. Orthographic wheel zoom is independent of orbit distance. */
+  setOrtho(on: boolean, lens?: { zoom?: number; fov?: number }): void;
   /** Two-point perspective on or off (decision 3132); it shows in perspective, an orthographic view keeps the choice for when it is one again. */
   setTwoPoint?(on: boolean): void;
   /** The view as drawn now, a PNG data URL at most `maxWidth` wide (a remark's snapshot); null when it cannot be read. */

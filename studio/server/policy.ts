@@ -1,5 +1,6 @@
 import type { Agent, Box, Change, FlowNode, Graph, Kind, ToolType } from '../../ui/src/modules/scan/production/types.ts'
 import { kinds, tools } from '../../ui/src/modules/scan/production/flow/defaults.ts'
+import { isPilot } from '../../ui/src/modules/scan/production/autonomy.ts'
 
 export const builtin: Agent[] = [
   { id: 'lead', name: '项目统筹', role: '拆解任务 · 整理交付', color: '#66e4ca', tools: ['source', 'scope', 'filter', 'union', 'save'],
@@ -71,7 +72,7 @@ function parameters(n: FlowNode) {
   if (n.type === 'check') {
     between(p.tolerance, .001, .3, 'P95 容差')
     between(p.minCoverage, 0, 1, '最低覆盖率')
-    insist(p.autonomy===undefined || ['off','local','opencode'].includes(String(p.autonomy)) && typeof p.autonomy==='string','自动复核方式无效')
+    insist(p.autonomy===undefined || p.autonomy==='off' || p.autonomy==='local' || isPilot(p.autonomy),'自动复核方式无效')
     if(p.maxTrials!==undefined)insist(Number.isInteger(between(p.maxTrials,1,16,'试修次数')),'试修次数需为整数')
   }
 }

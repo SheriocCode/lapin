@@ -1,0 +1,104 @@
+.astra-bar {
+  display:flex; align-items:center; gap:10px; padding:4px 10px; min-width:0;
+  background:var(--panel); border-bottom:1px solid var(--rule);
+  font:12px/1.5 var(--font); color:var(--ink); container:astra-bar / inline-size;
+}
+.astra-bar>span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.astra-bar>button {
+  color:inherit; font:inherit; display:inline-flex; align-items:center; gap:6px;
+  border:none; border-radius:3px; padding:4px 7px; height:28px; background:transparent; cursor:pointer; white-space:nowrap;
+}
+.astra-bar>button:hover,.astra-record:hover:not(:disabled),.astra-part:hover { background:var(--wash) }
+.astra-bar>button:first-child { font-weight:600; padding-inline:3px }
+.astra-bar>button.astra-action { color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,transparent); font-weight:600 }
+.astra-bar>button.astra-action:hover { background:color-mix(in srgb,var(--accent) 17%,transparent) }
+.astra-bar>small,.astra-panel small,.astra-intent small { color:var(--ink-muted); font-size:11px }
+@container astra-bar (max-width:520px) { .astra-bar>small { display:none } }
+@container astra-bar (max-width:395px) { .astra-bar>button.astra-action { display:none } }
+.astra-body { display:flex; flex-direction:column; gap:10px; padding:11px 12px; overflow-wrap:anywhere }
+.astra-body>* { flex:none }
+.astra-next p { margin:4px 0 0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:5; overflow:hidden }
+.astra-intent summary { font-size:12px; cursor:pointer; color:var(--ink-muted) }
+.astra-intent p { margin-top:6px; font-size:13px }
+.astra-diff .astra-part[aria-current=true] { background:var(--wash); color:var(--accent) }
+.views:has(>.astra-bar) .hud-map-tools { flex-wrap:wrap }
+.astra-notes { border-block:1px solid var(--rule); padding-block:10px }
+.astra-notes summary { cursor:pointer; font-weight:600 }
+.astra-notes summary span { float:right; font-size:11px; font-weight:400; color:var(--ink-muted) }
+.astra-panel .ls-qa-text { padding-block:8px; font:12px/1.7 var(--font); overflow-wrap:anywhere }
+.astra-next { display:grid; gap:8px; padding:10px 12px; background:var(--wash); border-left:2px solid var(--accent) }
+.astra-panel .astra-link { font-size:11px; color:var(--ink-muted) }
+.astra-panel .astra-link:hover { color:var(--accent) }
+.astra-compose {
+  margin:0 10px 10px; padding:8px; border:1px solid var(--rule-strong); border-radius:5px;
+  background:var(--bg); display:flex; flex-direction:column; gap:6px; min-height:0; flex:none; max-height:46%; overflow:auto;
+}
+.astra-compose:focus-within { border-color:var(--accent) }
+.astra-focus { display:flex; align-items:center; gap:7px; color:var(--ink-muted) }
+.astra-focus b { color:var(--ink); flex:1; min-width:0 }
+.astra-focus small { max-width:44% }
+.astra-compose textarea {
+  color:var(--ink); background:transparent; border:0; border-radius:0; outline:none; box-shadow:none;
+  flex:none; min-height:45px; width:100%; resize:vertical; padding:0; font:13px/1.65 var(--font);
+}
+.astra-panel p[role=alert] { color:var(--err); font-size:12px }
+.astra-diff { display:grid; grid-template-columns:minmax(0,1fr); gap:3px }
+.astra-views { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; margin-block:5px }
+.astra-views .astra-part { background:var(--wash); border-radius:4px }
+.astra-views .astra-part:hover,.astra-views .astra-part:hover svg { color:var(--accent) }
+.astra-views .astra-part svg { flex:none }
+.astra-diff>b { display:flex; align-items:center; gap:6px }
+.astra-diff [role=group] { display:flex; gap:4px; margin-block:6px }
+.astra-diff [role=group] button { flex:1; background:var(--wash); border:1px solid transparent; border-radius:3px; padding:4px 1px }
+.astra-diff [role=group] button[aria-pressed=true] { color:var(--accent); border-color:var(--accent) }
+.astra-targets { display:grid; grid-template-columns:minmax(0,1fr); margin-top:8px }
+.astra-targets button:disabled { opacity:.6 }
+.astra-targets .astra-part,.astra-diff .astra-part { display:flex; align-items:center; text-align:left; gap:7px; min-width:0; padding:4px; color:var(--ink) }
+.astra-part svg { color:var(--ink-muted) }
+.astra-diff .astra-part small { white-space:nowrap; margin-left:auto }
+.astra-diff .astra-mark { font-size:11px; color:var(--ink-muted); margin-left:auto }
+.astra-diff .astra-mark[aria-pressed=true] { color:var(--accent) }
+.astra-panel .ls-modal .ls-stack { padding:16px }
+.astra-bar,.astra-bar * { box-sizing:border-box }
+.astra-bar { flex:none; gap:6px }
+.astra-bar>*:not(span) { flex-shrink:0 }
+.astra-bar select,.astra-bar .astra-compare {
+  border-radius:4px; color:var(--ink); background:var(--wash); border:1px solid var(--rule-strong);
+  font:inherit; padding:3px 7px; height:27px; max-width:150px;
+}
+.astra-bar select option { color:var(--ink);background:var(--panel) }
+.astra-bar .astra-compare:hover { color:var(--accent); border-color:var(--accent) }
+.astra-bar button:disabled { cursor:default; opacity:.48 }
+.astra-switch { display:flex; gap:1px; align-items:center; background:var(--bg); border-radius:4px; padding:2px; border:1px solid var(--rule); margin-left:8px }
+.astra-switch button,.astra-pairTools button {
+  border:0; font:inherit; color:var(--ink-muted); border-radius:3px; padding:3px 10px; cursor:pointer;
+  background:transparent; display:flex; gap:5px; align-items:center; justify-content:center; white-space:nowrap;
+}
+.astra-switch button:hover,.astra-pairTools button:hover { background:var(--wash);color:var(--ink) }
+.astra-switch [aria-pressed=true],.astra-pairTools [aria-pressed=true] {
+  color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,transparent); font-weight:600;
+}
+.astra-pairTools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+.astra-pairTools button { border:1px solid var(--rule-strong); padding:5px }
+.astra-end { padding:10px; border-top:1px solid var(--rule) }
+.astra-diff button[data-change] { display:flex; align-items:center; justify-content:center; gap:5px; font-size:12px; white-space:nowrap }
+.astra-diff button[data-change]::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--mark) }
+.astra-diff [data-change=added] { --mark:#16bfa3 }
+.astra-diff [data-change=changed] { --mark:#f09a32 }
+.astra-diff [data-change=removed] { --mark:#ee5465 }
+.astra-diff [role=group] button[aria-pressed=true] { color:var(--ink); border-color:var(--mark) }
+.astra-diff .astra-part { border-radius:3px; min-height:26px }
+.astra-diff .astra-mark { color:var(--accent) }
+.astra-diff>b { margin-bottom:3px }
+.astra-panel .astra-body { scrollbar-gutter:stable }
+.astra-panel .direct-review { padding-block:8px }
+.astra-panel .astra-compose textarea { min-height:36px; resize:none }
+.panel.ls-host:has(>.astra-panel),.panel.ls-host:has(>.astra-tasks) { min-height:0; overflow:hidden; display:flex; flex-direction:column }
+.astra-panel,.astra-tasks { box-sizing:border-box; max-height:100% }
+@container astra-bar (max-width:540px) {
+  .astra-bar select { max-width:95px }
+  .astra-bar .astra-switch { margin-left:0 }
+  .astra-switch button { padding-inline:6px }
+  .astra-bar { flex-wrap:wrap }
+  .astra-bar>span { flex:0 }
+}

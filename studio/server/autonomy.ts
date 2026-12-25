@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from 'node:path'
 import type { Candidate, ReviewItem, Run } from '../../ui/src/modules/scan/production/types.ts'
 import type { Adjustments, Audit, AutonomyMode, Finding, Observation, Proposal, Trial } from '../../ui/src/modules/scan/production/autonomy.ts'
-import { categoryNames, describeEdits, outcomeNames } from '../../ui/src/modules/scan/production/autonomy.ts'
+import { categoryNames, describeEdits, isPilot, outcomeNames, pilotNames } from '../../ui/src/modules/scan/production/autonomy.ts'
 import { Native } from './native.ts'
 import { exploreWalls } from './explore.ts'
 import { trySlab } from './slabs.ts'
@@ -108,7 +108,7 @@ export function renderHandoff(r:Run) {
     '共 '+r.elements.length+' 个构件。初检 '+count(a.original!.elements)+' 个需复核，当前 '+count(r.elements)+' 个需复核。'+
     '共探查 '+a.observations.length+' 个构件，执行 '+a.trials.length+' 次试修，保留 '+a.trials.filter(t=>t.status==='kept').length+' 次。','',
     'P95 容差 '+mm(Number(check.tolerance))+' mm，最低覆盖率 '+(Number(check.minCoverage)*100).toFixed(1)+'%。原始点云复测与固定预览样本对照分开计算。','',
-    '执行方式 '+(a.mode==='opencode'?'OpenCode 与本地工具':'本地几何规则')+'。'+(a.stopped??'')+' '+(a.pilot?.fallback??''),'',
+    '执行方式 '+(isPilot(a.mode)?pilotNames[a.mode]+' 与本地工具':'本地几何规则')+'。'+(a.stopped??'')+' '+(a.pilot?.fallback??''),'',
     '初检模型 SHA-256 `'+a.original!.hash+'`  ','提交模型 SHA-256 `'+r.draftHash+'`','',
     '## 构件与处理建议','',
     '| 编号 | 处理 | 类型 | 初检 → 最终 P95 (mm) | 覆盖率 | 剩余问题 | 建议 |',
@@ -274,7 +274,7 @@ export async function investigate(ctx:Context) {
     })
   }
   async function attempt(proposals:Proposal[],intent:string,origin:AutonomyMode) {
-    if(origin==='opencode')await checkpoint()
+    if(isPilot(origin))await checkpoint()
     insist(!a.stopRequested && proposals.length && proposals.every(p=>safe(p) && available.get(p.id)===p) && a.trials.length<a.limit,
       '试修方案已过期或超过本次预算')
     const edits:Adjustments={}
@@ -346,14 +346,15 @@ export async function investigate(ctx:Context) {
   }
   function mm(n?:number){return n==null?undefined:Math.round(n*10000)/10}
   const pilotTargets=priority.filter(e=>e.issues.length).slice(0,24)
-  if(a.mode==='opencode' && pilotTargets.length && !a.stopRequested) {
+  if(isPilot(a.mode) && pilotTargets.length && !a.stopRequested) {
+    const mode=a.mode, label=pilotNames[mode]
     const selected=new Set(pilotTargets.map(e=>e.key))
     const brief={toleranceMm:mm(tolerance),minCoverage:step.params.minCoverage,maxTrials:Math.min(3,a.limit),
       targets:pilotTargets.map(e=>({key:e.key,kind:e.kind,issues:e.issues,p95Mm:mm(e.p95),coverage:e.coverage,canEdit:!fixed.has(e.key)}))}
     let comparison:Awaited<ReturnType<typeof attempt>>|undefined
     let inFlight:Promise<unknown>=Promise.resolve()
     a.pilot={trace:[]}
-    update('planning','OpenCode 正在检查复测摘要')
+    update('planning',label+' 正在检查复测摘要')
     try {
       const pilot=await runPilot({brief,signal:AbortSignal.any([signal,pilotStop.signal]),
         call:(name,input)=>{
@@ -370,7 +371,7 @@ export async function investigate(ctx:Context) {
             if(name==='trial'){
               const selection=input.optionIds!.map(id=>available.get(id))
               insist(selection.every((p):p is Proposal=>!!p),'方案不在当前候选范围')
-              comparison=await attempt(selection,input.reason!,'opencode')
+              comparison=await attempt(selection,input.reason!,mode)
               return {measured:true,number:a.trials.length}
             }
             insist(comparison,'尚未执行试修')
@@ -378,16 +379,16 @@ export async function investigate(ctx:Context) {
           }
           inFlight=task()
           return inFlight
-        }})
+        }},mode)
       a.pilot=pilot
-      log(step.agent,'OpenCode 完成工具会话',pilot.trace.map(t=>'lapin_'+t).join(' → '))
+      log(step.agent,label+' 完成工具会话',pilot.trace.map(t=>'lapin_'+t).join(' → '))
     } catch(error) {
       // Never let the local fallback race an in-flight native tool after a timeout.
       await inFlight.catch(()=>{})
       signal.throwIfAborted()
       if(!a.stopRequested) {
         a.pilot.fallback=(error as Error).message.slice(0,140)+' 已改由本机继续。'
-        log(step.agent,'OpenCode 未完成工具会话',a.pilot.fallback,'warn')
+        log(step.agent,label+' 未完成工具会话',a.pilot.fallback,'warn')
       }
     }
   }

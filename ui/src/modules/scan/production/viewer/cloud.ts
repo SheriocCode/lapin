@@ -111,6 +111,7 @@ export function heightPalette() {
 export const colors: Record<CloudColor, string> = { height: '高程', rgb: '原色', intensity: '强度', mono: '单色' };
 
 const vertexShader = /* glsl */ `
+#include <clipping_planes_pars_vertex>
 attribute vec4 scanColor;
 uniform float pixelSize;
 uniform int colorMode;
@@ -136,14 +137,18 @@ void main() {
     float v = t * 3.;
     c = v < 1. ? mix(palette[0],palette[1],v) : v < 2. ? mix(palette[1],palette[2],v-1.) : mix(palette[2],palette[3],v-2.);
   }
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <clipping_planes_vertex>
   gl_PointSize = pixelSize;
 }`;
 
 const fragmentShader = /* glsl */ `
+#include <clipping_planes_pars_fragment>
 varying vec3 c;
 uniform float alpha;
 void main() {
+  #include <clipping_planes_fragment>
   float dist = length(gl_PointCoord.xy - .5);
   if (dist > .5) discard;
   gl_FragColor = vec4(c, alpha * (1. - smoothstep(.31, .54, dist)));
@@ -167,7 +172,7 @@ export class SurveyPoints {
       ? new THREE.Uint32BufferAttribute(Array.from({ length: Math.ceil(data.count / stride) }, (_, i) => i * stride), 1)
       : null;
     const mat = new THREE.ShaderMaterial({
-      vertexShader, fragmentShader,
+      vertexShader, fragmentShader, clipping: true,
       transparent: true,
       depthWrite: true,
       uniforms: {

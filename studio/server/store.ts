@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
 import { basename, join, extname } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
@@ -45,6 +45,13 @@ export class Store extends EventEmitter {
     }
     for(const preset of builtin) if(!this.data.agents.some(a=>a.id===preset.id))
       this.data.agents.push(structuredClone(preset))
+    for (const p of this.data.projects) for (const d of p.direct ?? []) {
+      if (['preparing','modeling','checking'].includes(d.status)) {
+        d.status='failed'
+        d.ended=Date.now()
+        d.message='服务中断，未交付草稿。请确认上一次 Codex 已退出后再试。'
+      }
+    }
     for (const r of this.data.runs) {
       if (['running','queued','paused'].includes(r.status)) {
         r.status='failed'
@@ -78,6 +85,36 @@ export class Store extends EventEmitter {
   runDir(r: Run) { return join(this.projectDir(this.project(r.project)),'runs',r.id) }
   versionFile(p: Project, n: number) {
     return join(this.projectDir(p),'versions', 'v' + n + '.lapin')
+  }
+  private checkVersionFile(p: Project,n: number,hash: string) {
+    const file=this.versionFile(p,n)
+    const stat=lstatSync(file,{throwIfNoEntry:false})
+    insist(stat?.isFile() && stat.nlink===1 &&
+      realpathSync.native(file)===join(realpathSync.native(this.dir),'projects',p.id,'versions','v'+n+'.lapin') &&
+      digestFile(file)===hash,'正式文件缺失或与记录不一致，请检查版本目录。',409)
+    return file
+  }
+  publishedFile(p: Project,n: number) {
+    const version=p.versions.find(v=>v.number===n)
+    insist(version,'未发布该版本。',404)
+    return this.checkVersionFile(p,n,version.digest)
+  }
+  // Shared by workflow and native reviews. Never overwrite a numbered file.
+  // A retry after a failed manifest write can reuse only the exact same bytes.
+  stageVersion(p: Project,base:number,input:string,hash:string) {
+    const latest=p.versions.at(-1)
+    insist((latest?.number??0)===base,'正式模型已有新版本。请基于最新版重新审查。',409)
+    if(latest)this.publishedFile(p,latest.number)
+    insist(digestFile(input)===hash,'草稿文件已变化，合入已停止。',409)
+    const project=this.projectDir(p)
+    insist(realpathSync.native(project)===join(realpathSync.native(this.dir),'projects',p.id),'项目目录无效。',409)
+    const dir=join(project,'versions')
+    mkdirSync(dir,{recursive:true})
+    insist(realpathSync.native(dir)===join(realpathSync.native(project),'versions'),'正式版本目录无效。',409)
+    const n=base+1, output=this.versionFile(p,n)
+    if(!lstatSync(output,{throwIfNoEntry:false}))copyFileSync(input,output,constants.COPYFILE_EXCL)
+    this.checkVersionFile(p,n,hash)
+    return n
   }
   source(p: Project) {
     const path = this.data.files[p.id]
@@ -160,16 +197,7 @@ export class Store extends EventEmitter {
     insist(r.elements.length>0,'空草稿无法合入')
     insist(acceptWarnings || (!r.elements.some(e=>e.issues.length) && !r.skipped.length && !r.audit?.discoveries?.length),
       '请查看并明确确认草稿中标记的风险及遗漏项。',409)
-    const latest=p.versions.at(-1)
-    insist((latest?.number||0)===r.base,'正式模型已有新版本。请基于最新版重新运行并审查。',409)
-    if (latest) insist(digestFile(this.versionFile(p,latest.number))===latest.digest,'正式文件已在工作区外发生变化，合入已停止。',409)
-    const input=join(this.runDir(r),'draft.lapin')
-    insist(digestFile(input)===hash,'草稿文件已变化，合入已停止。',409)
-    const n=r.base+1
-    const output=this.versionFile(p,n)
-    mkdirSync(join(this.projectDir(p),'versions'),{recursive:true})
-    if (!existsSync(output)) copyFileSync(input,output,constants.COPYFILE_EXCL)
-    insist(digestFile(output)===hash,'发现不同的同名版本，已保留现有文件。',409)
+    const n=this.stageVersion(p,r.base,join(this.runDir(r),'draft.lapin'),hash)
     const undo=structuredClone(r)
     r.approved=Date.now()
     r.status='merged'

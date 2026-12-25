@@ -6,6 +6,7 @@ import {
   ScanLine, SkipForward, Trash2, X,
 } from 'lucide-react'
 import type { Agent, FlowNode, Graph, Step } from '../types.ts'
+import { isPilot } from '../autonomy.ts'
 import { defaults, kinds, tools } from './defaults.ts'
 import { H, W, canBranch, extra, invalidEdge } from './graph.ts'
 import type { Edge, Port, Side } from './graph.ts'
@@ -182,12 +183,13 @@ function Parameters({ node, update }: { node: FlowNode; update: (changes: Partia
       <label className="flow-field-label" htmlFor="ls-auto-mode">复测后</label>
       <select id="ls-auto-mode" value={String(p.autonomy??'local')} onChange={e=>change('autonomy',e.target.value)}>
         <option value="local">本机自查与试修</option>
+        <option value="codex">Codex 协作试修</option>
         <option value="opencode">OpenCode 协作试修</option>
         <option value="off">仅交审，不试修</option>
       </select>
       {p.autonomy!=='off'&&<NumericField label="最多试修" value={Number(p.maxTrials??8)} min={1} max={16} step={1} unit="次"
         onChange={n=>change('maxTrials',Math.round(n))}/>}
-      {p.autonomy==='opencode'&&<small>执行前需确认发送匿名复测摘要。原始点云留在本机。</small>}
+      {isPilot(p.autonomy)&&<small>执行前需确认发送复测摘要。原始点云留在本机。</small>}
     </>}
   </>
 }

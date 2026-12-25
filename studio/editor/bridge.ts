@@ -8,10 +8,12 @@ import { Problem } from '../server/policy.ts'
 import { digestFile } from '../server/store.ts'
 
 // Resolve the matching set as a unit. Never combine the modules from one engine with the other's host.
-function deployment() {
-  for (const config of process.env.LAPIN_STUDIO_DEV==='1'?['StudioDev']:['Studio', 'Release']) {
+export function deployment() {
+  const slot=process.env.LAPIN_DEV_SLOT || ''
+  if(!/^\d{0,5}$/.test(slot))return
+  for (const config of process.env.LAPIN_STUDIO_DEV==='1'?['StudioDev'+slot]:['Studio', 'Release']) {
     const host = join(root, 'engine/src/Host/Lapin.Host/bin', config, 'net10.0/Lapin.Host.dll')
-    const build = join(root, config==='StudioDev'?'.artifacts/dev-engine':'.artifacts/studio-engine')
+    const build = join(root, config==='StudioDev'+slot?'.artifacts/dev-engine'+slot:'.artifacts/studio-engine')
     const product = config==='Release'?join(root,'.artifacts/product.json'):join(build,'product.json')
     const modules = config==='Release'?join(root,'engine/artifacts/modules'):join(build,'modules')
     if ([host, product, ...['architecture', 'structure', 'scan'].map(m => join(modules, m, 'module.json'))]
@@ -171,6 +173,22 @@ export async function savedProjectSnapshot(): Promise<{path:string; digest:strin
   } catch (error) {
     if (error instanceof Problem) throw error
     throw new Problem('无法读取当前工程，请确认文件可用并重新打开。', 409)
+  }
+}
+
+// A review is bound to the saved copy currently visible in this native host.
+export async function verifyOpenWorkingCopy(file:string):Promise<void> {
+  const current=session
+  if(!current)throw new Problem('请先在 Lapin 中打开待审工作副本。',409)
+  try {
+    const {url}=await current
+    const {state}=await rpc<{state:{path?:string;dirty:boolean}}>(url,'doc.snapshot')
+    if(session!==current||!state?.path||realpathSync.native(state.path)!==realpathSync.native(file))
+      throw new Problem('当前工程已切换，请重新打开待审副本。',409)
+    if(state.dirty!==false)throw new Problem('工作副本有未保存的编辑，请先保存。',409)
+  } catch(e) {
+    if(e instanceof Problem)throw e
+    throw new Problem('无法核对当前工作副本，请重新打开。',409)
   }
 }
 

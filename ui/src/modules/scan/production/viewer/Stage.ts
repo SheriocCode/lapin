@@ -3,12 +3,14 @@ import { contextUsable, release } from '@lapin/viewport/glContext';
 import { orbitPivot, type V3 } from '@lapin/viewport/navigate3d';
 import { perFrame } from '@lapin/viewport/orbitFrame';
 import type { Box, MeshElement } from '../types';
+import type { LabPreview } from '../labView';
 import { SurveyPoints, type Cloud, type Display, type Scope } from './cloud';
 import { hoverDistance } from './deviation';
 import { drawGrid, drawGuides, type Tool, type Trace } from './guides';
 import { ModelLayer, type Markers } from './models';
 import { boxKey, clamp, localFrame, Projection, type Pose, type View, type XY } from './projection';
 import { drawSoftware } from './software';
+import { edgeTransform, pickEdge } from './labEdges';
 
 interface Hooks {
   select: (key?: string) => void;
@@ -18,6 +20,8 @@ interface Hooks {
   context: (software: boolean) => void;
   datum: (p?: XY) => void;
   plan: (active: boolean) => void;
+  labEdge: (preview: LabPreview, edge?: number) => void;
+  edgeHover: (edge?: number, at?: XY) => void;
 }
 
 type Drag = { start: XY; point: XY; pan: boolean; moved: boolean; pointer: number; pivot: V3 | null };
@@ -44,6 +48,7 @@ export class Stage {
   private box: Box;
   private display: Display;
   private marks: Markers = { issues: new Set(), excluded: new Set() };
+  private lab?: { preview: LabPreview; group: SVGGElement };
   private tool: Tool = 'orbit';
   private beforeTool?: { pose: Pose; zoomHome: number; scope: Scope };
   private drag?: Drag;
@@ -126,6 +131,7 @@ export class Stage {
       if (this.cursor) { this.cursor = undefined; this.guides(); }
     }, { signal });
     canvas.addEventListener('dblclick', e => {
+      if (this.lab?.preview.picking) return;
       if (this.tool !== 'orbit' && this.tool !== 'pan') return;
       const hit = this.pick(this.xy(e));
       if (hit) this.focus(hit);
@@ -190,6 +196,21 @@ export class Stage {
   setMesh(elements: MeshElement[]) {
     this.models.set(elements);
     this.draw();
+  }
+
+  setLab(preview: LabPreview | undefined, group: SVGGElement | null) {
+    if (!this.lab && !group) return;
+    this.cancel();
+    this.hover();
+    this.lab = preview && group ? { preview, group } : undefined;
+    this.projectLab();
+  }
+
+  private projectLab() {
+    if (!this.lab) return;
+    const { group, preview } = this.lab;
+    group.setAttribute('transform', edgeTransform(this.view, preview).matrix);
+    group.style.visibility = Math.abs(this.view.normal.z) < 0.01 ? 'hidden' : 'visible';
   }
 
   update(box: Box, display: Display, marks: Omit<Markers, 'hover'>, tool: Tool) {
@@ -263,6 +284,7 @@ export class Stage {
   }
 
   private go(to: Pose, animate: boolean) {
+    if (this.lab) this.hover();
     const from = this.view.pose;
     if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.animation = undefined;
@@ -276,6 +298,7 @@ export class Stage {
   }
 
   zoom(factor: number, point?: XY) {
+    if (this.lab) this.hover();
     this.animation = undefined;
     this.view.zoom(factor, point);
     this.draw(true);
@@ -321,6 +344,7 @@ export class Stage {
       this.renderer.render(this.scene, view.camera);
     }
     this.guides();
+    this.projectLab();
     this.hooks.plan(view.isPlan);
     this.hooks.zoom(Math.round(100 * this.zoomHome / view.pose.span));
   };
@@ -345,6 +369,12 @@ export class Stage {
 
   private hover(at?: XY) {
     cancelAnimationFrame(this.hovering);
+    if (this.lab?.preview.picking) {
+      const edge = at && pickEdge(this.view, this.lab.preview, at);
+      this.hooks.edgeHover(edge, at);
+      this.hooks.hover();
+      return;
+    }
     const distance = at && this.display.deviation && !this.moving
       ? hoverDistance(this.display.deviation, this.view, at, this.display.size) : undefined;
     const key = distance != null ? this.display.isolated : at ? this.pick(at) : undefined;
@@ -403,7 +433,7 @@ export class Stage {
       if (this.cursor) {
         cancelAnimationFrame(this.hovering);
         this.hovering = requestAnimationFrame(() => this.guides());
-      } else if (this.display.mode !== 'cloud' && !this.animation) {
+      } else if ((this.display.mode !== 'cloud' || this.lab?.preview.picking) && !this.animation) {
         cancelAnimationFrame(this.hovering);
         this.hovering = requestAnimationFrame(() => this.hover(point));
       }
@@ -436,6 +466,12 @@ export class Stage {
       }
       if (!drag.moved) this.trace = undefined;
       this.guides();
+    } else if (!drag.moved && e.button === 0 && this.lab?.preview.picking) {
+      if (!drag.pan) {
+        const { preview } = this.lab;
+        const edge = pickEdge(this.view, preview, this.xy(e), e.pointerType === 'touch' ? 14 : 8);
+        if (edge !== undefined) this.hooks.labEdge(preview, edge);
+      }
     } else if (!drag.moved && e.button === 0 && this.tool !== 'box' && this.tool !== 'ruler' && this.display.mode !== 'cloud') {
       const hit = this.pick(this.xy(e));
       this.hooks.select(hit);

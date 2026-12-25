@@ -179,7 +179,7 @@ export function ReviewPanel({r,p,selected,select,changes,setChanges,edit,submit,
         <button className="ls-btn full" onClick={edit}><FilePenLine/>打开三维工作副本</button>
       </>}
       {checked&&<div className="ls-confirmed"><div className="ls-line"><CheckCheck size={15}/>已核对 · {dateTime(checked.time)}</div>{checked.note&&<p>{checked.note}</p>}</div>}
-      {r.status==='review'&&!stale&&<button onClick={ask} className="ls-inline"><MessageSquare size={14}/>在任务中讨论此草稿</button>}
+      {r.status==='review'&&!stale&&<button onClick={ask} className="ls-inline"><MessageSquare size={14}/>讨论此草稿</button>}
       {r.status==='review'&&stale&&<p className="ls-error">基底已更新，请基于最新正式模型重新建模。</p>}
       {r.decision&&<p>{r.decision}</p>}
     </div>

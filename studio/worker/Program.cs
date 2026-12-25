@@ -28,6 +28,11 @@ internal sealed partial class Worker
             {
                 var request = JsonNode.Parse(line.TrimStart('\uFEFF'))!.AsObject();
                 string op = Text(request, "op");
+                if (op == "directDiff")
+                {
+                    Emit(new { ok = true, result = DirectDiff(request) });
+                    continue;
+                }
                 if (op == "open")
                 {
                     if (worker != null) throw new InvalidOperationException("每次任务只能打开一个项目。");
@@ -46,6 +51,7 @@ internal sealed partial class Worker
                     "detect" => worker.Detect(request),
                     "build" => worker.Build(request),
                     "repair" => worker.Repair(request),
+                    "outline" => worker.TrialOutline(request),
                     "revise" => worker.Revise(request),
                     "proposeOpening" => worker.ProposeOpening(request),
                     "check" => worker.Check(request),
@@ -151,6 +157,9 @@ internal sealed partial class Worker
         var refine = (bool?)a["refine"] == true;
         if (refine && (editable == null || a["priorKeys"] is not JsonObject { Count: > 0 }))
             throw new ArgumentException("试修需要独立的 editable 草稿和 priorKeys 构件映射。");
+        if (refine && new[] { editable, baseline }.Any(file => file != null &&
+            string.Equals(Path.GetFullPath(file), Path.GetFullPath(Path.Combine(dir, "draft.lapin")), StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("试修输出不能覆盖输入工程，请创建独立的试算目录。");
         Session? original;
         // Native indexing jobs are deduplicated only inside one .NET process. Two Studio
         // tasks must not both rebuild the same on-disk index after a cold start.

@@ -131,7 +131,7 @@ internal sealed partial class Worker
 
     object Repair(JsonObject request) => ApplyChanges(ReadEdits(request), null);
 
-    object ApplyChanges(Dictionary<string, JsonObject> edits, Revision? revision)
+    object ApplyChanges(Dictionary<string, JsonObject> edits, Revision? revision, Action? outline = null)
     {
         var m = session.Model;
         var before = made.ToDictionary(row => Text(row, "key"));
@@ -144,6 +144,7 @@ internal sealed partial class Worker
         session.Begin(revision == null ? "Refine scan model" : "Apply reviewed changes");
         try
         {
+            outline?.Invoke();
             if (revision != null) ApplyRevision(revision, skipped);
             // Hosts first, preserving each frame's true position when the wall
             // section changes. Explicit frame offsets refer to the final wall.
@@ -181,7 +182,7 @@ internal sealed partial class Worker
                 var id = Text(row, "id");
                 if (!JsonNode.DeepEquals(row["host"], before[refineKeys[id]]["host"]))
                     throw new InvalidOperationException($"试修改变了 {refineKeys[id]} 的宿主，已撤销。");
-                if (!edits.ContainsKey(id) && !IsOpening(Text(row, "kind")))
+                if (!edits.ContainsKey(id) && (outline != null || !IsOpening(Text(row, "kind"))))
                     throw new InvalidOperationException($"试修会带动未选中的 {refineKeys[id]}，已撤销。");
             }
             // Only update the current model snapshot. Keep the immutable scan,

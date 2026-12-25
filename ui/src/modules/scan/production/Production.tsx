@@ -9,6 +9,7 @@ import { Modal, RoleMark } from './common'
 import { clock, count, seconds, states } from './runtime'
 import { kinds } from './flow/defaults'
 import { Activity, AuditFiles, Cases, ItemEvidence, Outcome, Refinement, TrialList } from './Handoff'
+import { isPilot, pilotNames } from './autonomy'
 import type { Refine } from './Handoff'
 import { Alternatives, type OptionControls } from './Alternatives'
 import type { Box, Change, Graph, Kind, Planner, Project, Run, StudioState } from './types'
@@ -48,16 +49,19 @@ export function Scope({p,box,onChange}:{p:Project;box:Box;onChange:(b:Box)=>void
     </FrameGroup>
   </div>
 }
-export function Pending({p,box,setBox,graph,state,proposal,busy,run,plan,provider,choose,prompt,setPrompt,edit,working}:{
+export function Pending({p,box,setBox,graph,state,proposal,busy,run,plan,cancelPlan,provider,choose,prompt,setPrompt,edit,working}:{
   p:Project;box:Box;setBox:(b:Box)=>void;graph:Graph;state:StudioState;proposal?:Proposal
+  cancelPlan?:()=>void
   busy:string;run:()=>void;plan:(execute:boolean)=>void;provider:Planner;choose:(v:Planner)=>void
   prompt:string;setPrompt:(v:string)=>void;edit:()=>void;working:boolean
 }) {
-  const selected=state.providers.find(pr=>pr.id===provider)||state.providers[0]
+  const selected=state.providers.find(pr=>pr.id===provider)
+  const codex=state.providers.find(pr=>pr.id==='codex')
+  const advanced=state.providers.filter(pr=>pr.id!=='codex'&&pr.id!=='local')
   const detect=graph.nodes.find(n=>n.type==='detect')!
   const check=graph.nodes.find(n=>n.type==='check')!.params
   const area=(box[3]-box[0])*(box[4]-box[1])
-  const ready=!!prompt.trim()&&!busy
+  const ready=!!selected&&!!prompt.trim()&&!busy
   return <section className="ls-panel ls-pending">
     <header className="ls-panelHead"><WandSparkles/>任务规划<span className="ls-push"/><small>{state.agents.length} 个角色</small></header>
     <div className="ls-scroll ls-stack">
@@ -72,7 +76,7 @@ export function Pending({p,box,setBox,graph,state,proposal,busy,run,plan,provide
       <button className="ls-summary ls-workflowLink" onClick={edit}>
         <span className="ls-line"><Workflow size={16}/><b>{proposal||working?'当前工作流':'默认工作流'}</b><small>{graph.nodes.length} 步</small><ChevronRight size={15} className="ls-push"/></span>
         <span>{(detect.params.kinds as Kind[]).map(k=>kinds[k]).join(' · ')}</span>
-        <small>{check.autonomy==='off'?'仅复测':(check.autonomy==='opencode'?'OpenCode 协作':'本机自查')+' · 最多 '+(check.maxTrials??8)+' 次试修'} · 人工合入</small>
+        <small>{check.autonomy==='off'?'仅复测':(isPilot(check.autonomy)?pilotNames[check.autonomy]+' 协作':'本机自查')+' · 最多 '+(check.maxTrials??8)+' 次试修'} · 人工合入</small>
       </button>
       {proposal&&<button className="ls-btn primary full" disabled={!!busy} onClick={run}><Play/>按此计划执行</button>}
       {!working&&!proposal&&<div className="ls-prompts">
@@ -82,44 +86,61 @@ export function Pending({p,box,setBox,graph,state,proposal,busy,run,plan,provide
       </div>}
     </div>
     <div className="ls-composeZone">
-      {busy==='plan'&&<div className="ls-wait"><LoaderCircle className="ls-spin"/>正在规划工作流…</div>}
+      {busy==='plan'&&<div className="ls-wait"><LoaderCircle className="ls-spin"/>
+        {selected?.id==='codex'&&!cancelPlan?'正在提交工作流…':'正在规划工作流…'}
+        {cancelPlan&&<button type="button" className="ls-inline ls-push" onClick={cancelPlan}>停止规划</button>}
+      </div>}
       <div className="ls-composer">
         <textarea placeholder="描述建模任务和验收要求…" aria-label="任务指令" value={prompt} disabled={!!busy} rows={4}
           onChange={e=>setPrompt(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&ready){e.preventDefault();plan(false)}}}/>
         <div className="ls-line">
-          <label className="ls-provider" title={selected.model}><Cpu size={14}/><span>{selected.id==='local'||selected.id==='qwen'?selected.model:selected.name}</span><ChevronDown size={12}/>
-            <select aria-label="规划模型" value={selected.id} onChange={e=>choose(e.target.value as Planner)}>{state.providers.map(pr=><option value={pr.id} key={pr.id}>{pr.name} · {pr.model}</option>)}</select>
+          <label className="ls-provider" title={selected?.model}><Cpu size={14}/><span>{selected?.id==='qwen'?selected.model:selected?.name??'选择规划方式'}</span><ChevronDown size={12}/>
+            <select aria-label="规划模型" disabled={!!busy} value={selected?.id??''} onChange={e=>choose(e.target.value as Planner)}>
+              {!selected&&<option disabled value="">上次的规划方式不可用</option>}
+              <option value="codex" disabled={!codex}>Codex · {codex?.model??'未检测到 CLI'}</option>
+              {state.providers.some(pr=>pr.id==='local')&&<option value="local">规则解析 · 无需模型</option>}
+              {!!advanced.length&&<optgroup label="高级选项">{advanced.map(pr=><option value={pr.id} key={pr.id}>{pr.name} · {pr.model}</option>)}</optgroup>}
+            </select>
           </label>
           <span className="ls-push"/>
           <button title="只生成计划，Ctrl + Enter" className="ls-inline" disabled={!ready} onClick={()=>plan(false)}>规划</button>
           <button title="规划并运行" aria-label="规划并运行" className="ls-send" disabled={!ready} onClick={()=>plan(true)}>{busy==='plan'?<LoaderCircle className="ls-spin"/>:<ArrowUp/>}</button>
         </div>
       </div>
-      <small className="ls-textInfo">{selected.local?'规划与点云处理均在本机完成':'模型仅接收任务文字和统筹指令，点云留在本机'}</small>
+      <small className="ls-textInfo">{!selected?'请选择可用的规划方式。':
+        selected.id==='codex'?'规划时向 Codex 发送任务文字和统筹指令。点云与工程文件留在本机。':
+        selected.id==='local'?(codex?'按关键词和尺寸解析任务，全程在本机处理。':'未检测到 Codex CLI。当前按本机规则解析任务。'):
+        selected.local?'规划与点云处理均在本机完成':'模型仅接收任务文字和统筹指令，点云留在本机'}</small>
     </div>
   </section>
 }
-export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,busy,planning,stage,refine,pick,controls}:{
+export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,busy,providers,stage,refine,pick,controls}:{
   controls:OptionControls
   refine?:Refine;pick:(key?:string)=>void
   r:Run; review:()=>void;operate:(v:string)=>void;copy:()=>void;downloads:()=>void
-  ask:(text:string,roles:string[])=>Promise<ReviewFailure[]>;focus?:string;viewFlow:()=>void;busy:string;planning:boolean;stage?:(changes:Record<string,Change>)=>void
+  ask:(text:string,roles:string[],target:StudioState['providers'][number])=>Promise<ReviewFailure[]>;focus?:string;viewFlow:()=>void;busy:string;providers:StudioState['providers'];stage?:(changes:Record<string,Change>)=>void
 }) {
   const [expanded,setExpanded]=useState<string>()
   const reviewer=r.graph.nodes.find(n=>n.type==='check')?.agent||'quality'
   const [roles,setRoles]=useState([reviewer])
   const [text,setText]=useState('')
   const bottom=useRef<HTMLDivElement>(null)
-  const [failures,setFailures]=useState<ReviewFailure[]>([])
+  const reviewers=providers.filter(p=>p.id==='codex'||p.id==='opencode')
+  const [engine,setEngine]=useState(()=>reviewers.find(p=>p.id==='codex')?.id??reviewers[0]?.id)
+  const target=reviewers.find(p=>p.id===engine)
+  const canConsult=!!target
+  const [failures,setFailures]=useState<(ReviewFailure & {destination:string})[]>([])
+  const destination=target?target.name+' · '+target.model:''
   const consult=async(prompt:string,ids:string[])=>{
-    const failed=await ask(prompt,ids)
-    setFailures(prev=>[...prev.filter(f=>!(ids.includes(f.agent)&&f.key===focus&&f.prompt===prompt)),...failed])
+    if(!target)return
+    const failed=(await ask(prompt,ids,target)).map(f=>({...f,destination}))
+    setFailures(prev=>[...prev.filter(f=>!(ids.includes(f.agent)&&f.key===focus&&f.prompt===prompt&&f.destination===destination)),...failed])
     if(failed.length)setTab('talk')
   }
   const submit=()=>{
     if(!text.trim()||busy)return
     if(local){preview();setText('');return}
-    if(!roles.length||!planning)return
+    if(!roles.length||!canConsult)return
     setTab('talk')
     void consult(text,roles)
     setText('')
@@ -166,7 +187,7 @@ export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,bus
           <Outcome r={r} pick={pick}/>}
           {!controls.active&&!slabFirst&&<Alternatives r={r} controls={controls} focus={focus}/>}
           {!current&&!controls.active&&<Cases r={r} pick={pick}/>}
-          {refine&&!controls.active&&<Refinement {...{r,refine,focus,busy}} remote={planning}/>}
+          {refine&&!controls.active&&<Refinement {...{r,refine,focus,busy,providers}}/>}
           {r.audit?.trials.length&&!current?<button className="ls-foldtitle" onClick={()=>setTab('work')}><RotateCcw size={14}/>查看 {r.audit.trials.length} 次试修<ChevronRight size={14} className="ls-push"/></button>:null}
           <AuditFiles r={r} downloads={downloads}/>
         </>:!running&&<p>{r.log.at(-1)?.text||'任务未生成草稿。'}</p>}
@@ -206,12 +227,13 @@ export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,bus
       </div>
       <div className="ls-stack ls-panePart" hidden={tab!=='talk'}>
         {!lastAnswer&&<div className="ls-stack"><div className="ls-line"><RoleMark agent={agent(reviewer)}/><b>团队会审</b></div>
-          <p>{running?'草稿完成后可以选择团队成员，围绕构件一起复核。':!planning?'未连接 OpenCode，可继续查看本机证据。':'选择构件或直接讨论整份草稿。审查成员能够读取复测依据并提出修订意见。'}</p>
+          <p>{running?'草稿完成后可以选择团队成员，围绕构件一起复核。':!canConsult?'请选择可用的会审模型，或继续查看本机证据。':'选择构件或直接讨论整份草稿。审查成员能够读取复测依据并提出修订意见。'}</p>
         </div>}
       {groups.map((g,index)=><div key={index} className="ls-messageGroup">
         <div className="ls-request">{g.selected.length?<b>{g.selected.join('、')} · </b>:null}{g.question}</div>
         {g.replies.map(d=><div key={d.time+'-'+d.agent} className="ls-stack">
-        <div className="ls-line"><RoleMark agent={agent(d.agent||reviewer)}/><b>{agent(d.agent||reviewer)?.name||'OpenCode'}</b><small>{clock(d.time)}</small></div>{d.selected?.length===1&&isSlabRequest(d.question,d.selected[0])&&/不支持|无法提交|只能.*墙体/.test(d.answer)
+        <div className="ls-line"><RoleMark agent={agent(d.agent||reviewer)}/><b>{agent(d.agent||reviewer)?.name||'审查员'}</b><small>{clock(d.time)}</small></div>
+        <small>{d.provider==='codex'?'Codex':'OpenCode'}{d.model&&' · '+d.model}</small>{d.selected?.length===1&&isSlabRequest(d.question,d.selected[0])&&/不支持|无法提交|只能.*墙体/.test(d.answer)
           ?<details className="ls-details"><summary>历史答复 · 当时尚未接入板边规整</summary><div className="ls-qa-text"><Markdown text={displayReply(d.answer)}/></div></details>
           :<div className="ls-qa-text"><Markdown text={displayReply(d.answer)}/></div>}
         <details className="ls-details ls-logTools"><summary>审查依据 · {d.trace.length} 次工具调用</summary>{d.trace.map((tool,i)=><div className="ls-line" key={i}><code>{i+1}</code><code>lapin_{tool}</code></div>)}</details>
@@ -224,9 +246,10 @@ export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,bus
       </div>)}
       {failures.map((f,i)=><div key={i} className="ls-reviewFailure" role="status">
         <b>{agent(f.agent)?.name} 暂未提交</b>
-        <small>{f.error}</small><small>{f.key||'整份草稿'} · {f.prompt}</small>
+        <small>{f.destination} · {f.error}</small><small>{f.key||'整份草稿'} · {f.prompt}</small>
         <div className="ls-line">
-        {f.key===focus?<button disabled={!!busy} className="ls-inline" onClick={()=>void consult(f.prompt,[f.agent])}><RotateCcw size={13}/>仅重试该成员</button>:
+        {f.key===focus?f.destination===destination?<button disabled={!!busy} className="ls-inline" onClick={()=>void consult(f.prompt,[f.agent])}><RotateCcw size={13}/>仅重试该成员</button>:
+          <small>切回原模型后可重试</small>:
           <button className="ls-inline" onClick={()=>pick(f.key)}>恢复原选区</button>}
         <button className="ls-inline ls-push" onClick={()=>setFailures(prev=>prev.filter(x=>x!==f))}>关闭</button></div>
       </div>)}
@@ -238,7 +261,7 @@ export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,bus
       </div>
     </div>
     <div className="ls-composeZone">
-      {!running&&r.draftHash&&(planning||allowSlab)&&<div className="ls-composer ls-consultBar">
+      {!running&&r.draftHash&&(reviewers.length>0||allowSlab)&&<div className="ls-composer ls-consultBar">
         <div className="ls-consultHead">
         <details className="ls-details ls-reviewers">
           <summary title="选择会审成员">{roles.map(id=>agent(id)?.name).join('、')||'选择会审成员'}</summary>
@@ -254,7 +277,15 @@ export function RunPanel({r,review,operate,copy,downloads,ask,focus,viewFlow,bus
         </div>
         <textarea aria-label="咨询审查员" rows={tab==='talk'?3:1} placeholder={focus?'讨论 '+focus+' 的证据或修法…':'询问复测结果或提出修改意见…'} value={text} onChange={e=>setText(e.target.value)}
           onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&text.trim()&&!busy){e.preventDefault();submit()}}}/>
-        <div className="ls-line"><small>{local?'本机试算 · 规整 '+focus+' 板边':planning?'OpenCode · 发送文字与复测摘要':'本机可试算方正板边'}</small><button title={local?'试算方正板边':'咨询审查员'} className="ls-send ls-push" disabled={!text.trim()||(!local&&(!roles.length||!planning))||!!busy} onClick={submit}>
+        {!local&&!!reviewers.length&&<div className="ls-line">
+          <label className="ls-provider"><Cpu size={13}/>{target?.name??'选择模型'}<ChevronDown size={12}/>
+            <select aria-label="会审模型" disabled={!!busy} value={target?.id??''} onChange={e=>setEngine(e.target.value as Planner)}>
+              {!target&&<option value="" disabled>上次的模型不可用</option>}
+              {reviewers.map(p=><option key={p.id} value={p.id}>{p.name} · {p.model}</option>)}
+            </select>
+          </label><small>{target?.model}</small>
+        </div>}
+        <div className="ls-line"><small>{local?'本机试算 · 规整 '+focus+' 板边':canConsult?'发送会审文字与相关复测摘要':reviewers.length?'请选择会审模型':'本机可试算方正板边'}</small><button title={local?'试算方正板边':'咨询审查员'} className="ls-send ls-push" disabled={!text.trim()||(!local&&(!roles.length||!canConsult))||!!busy} onClick={submit}>
           {busy==='ask'||busy==='slab'?<LoaderCircle className="ls-spin"/>:<ArrowUp/>}</button></div>
       </div>}
       {controls.active?.startsWith('slab-')&&controls.stageSlab&&focus&&

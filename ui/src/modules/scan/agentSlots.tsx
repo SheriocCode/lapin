@@ -1,10 +1,13 @@
 import { lazy, Suspense, useContext, useState, type ReactNode } from 'react';
 import { useUi } from '../../app/store';
-import { AgentContext, agentsEnabled, scanPage, type ScanPage } from './agentState';
+import { AgentContext, agentsEnabled, useAstraDock, useCodexDock, scanPage, type ScanPage } from './agentState';
 
 const Controller = agentsEnabled ? lazy(()=>import('./production/Controller')) : undefined;
 export function ScanWorkspace({children}:{children:ReactNode}) {
   return Controller ? <Suspense fallback={<div className="notice" role="status">正在载入工作区…</div>}><Controller>{children}</Controller></Suspense> : <>{children}</>;
+}
+export function AgentBar() {
+  return useContext(AgentContext)?.direct?.bar ?? null;
 }
 export function AgentStatus() {
   return useContext(AgentContext)?.status??null;
@@ -16,17 +19,27 @@ export function AgentDock({side,children}:{side:'browser'|'right';children:React
   const tool=useUi(s=>s.tool);
   const page=scanPage(view);
   const [manual,choose]=useState<{key:string;active:boolean}>();
-  if(!ctx||!ctx[side]||(!page && !ctx.canDiscuss && tab!=='scanAgent'))return <>{children}</>;
+  const show=useCodexDock(s=>s.open);
+  const direct=ctx?.direct;
+  const picked=useAstraDock(s=>side==='browser'?s.history:s.right);
+  const codex=side==='right'&&!!ctx?.codex&&show;
+  if(!ctx||!ctx[side]||(!codex&&!page && !ctx.canDiscuss && tab!=='scanAgent'))return <>{children}</>;
   const key=[ctx.revision,view,tool,tab].join('/');
-  const active=manual?.key===key?manual.active:!!page;
+  const active=direct?picked:manual?.key===key?manual.active:!!page;
+  const pick=(on:boolean)=>{
+    if(side==='right')useCodexDock.setState({open:false});
+    if(direct)useAstraDock.setState(side==='browser'?{history:on}:{right:on});
+    else choose({key,active:on});
+  };
   const native=side==='browser'?'项目浏览器':'属性';
-  const title=side==='browser'?(page==='review'?'构件审查':'点云任务'):(page==='review'?'复测结果':'Agent');
+  const title=direct?(side==='browser'?'任务与修订':'Astra'):side==='browser'?(page==='review'?'构件审查':'任务记录'):(page==='review'?'复测结果':'任务');
   return <div className="side-tabbed" data-agent-dock={side}>
     <div className="side-tabs" role="tablist">
-      <button type="button" role="tab" className={'browser-tab'+(active?'':' on')} aria-selected={!active} onClick={()=>choose({key,active:false})}>{native}</button>
-      <button type="button" role="tab" className={'browser-tab'+(active?' on':'')} aria-selected={active} onClick={()=>choose({key,active:true})}>{title}</button>
+      <button type="button" role="tab" className={'browser-tab'+(active||codex?'':' on')} aria-selected={!active&&!codex} onClick={()=>pick(false)}>{native}</button>
+      <button type="button" role="tab" className={'browser-tab'+(active&&!codex?' on':'')} aria-selected={active&&!codex} onClick={()=>pick(true)}>{title}</button>
+      {side==='right'&&ctx.codex&&<button type="button" role="tab" className={'browser-tab'+(codex?' on':'')} aria-selected={codex} onClick={()=>useCodexDock.setState({open:true})}>{direct?'快速问答':'Codex'}</button>}
     </div>
-    {active?<div className="panel ls-host" data-no-i18n>{ctx[side]}</div>:children}
+    {active||codex?<div className="panel ls-host" data-no-i18n>{codex?ctx.codex:direct?(side==='browser'?direct.history:direct.panel):ctx[side]}</div>:children}
   </div>;
 }
 export function ScanView({page}:{page:ScanPage}) {

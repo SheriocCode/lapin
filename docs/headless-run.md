@@ -8,6 +8,8 @@ dotnet Lapin.Host.dll --product product.json --modules-dir modules --run job.jso
 
 No port is opened, no recovery journal or project copy is kept, and nothing is written but what the job asks (`saveAs`); the run's temporary folder is removed after it. Exit code 0 when the job ran (each step says whether it went through), 1 when it could not (unreadable, a project that does not open, a save that failed). The code: `engine/src/Host/Lapin.Host/HeadlessRun.cs`, its tests `engine/tests/Lapin.Engine.Tests/HeadlessRunTests.cs`.
 
+When running with restricted filesystem permissions, set the child process's `TMP` and `TEMP` (`TMPDIR` on Unix) to a writable directory. If Lapin cannot create its temporary folder, it returns exit code 1 with `ok: false` before running any steps. If the `--out` destination itself cannot be written, the error goes to standard error and the process exits with code 1.
+
 ## The job
 
 ```json

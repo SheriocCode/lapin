@@ -8,7 +8,7 @@ import { createAudit, investigate, publishAudit } from './autonomy.ts'
 import { evaluate, verifyIdentity, type Built } from './quality.ts'
 import { validateOutline } from './slabs.ts'
 import { alternative } from './explore.ts'
-import type { AutonomyMode } from '../../ui/src/modules/scan/production/autonomy.ts'
+import { isPilot, pilotNames, type AutonomyMode } from '../../ui/src/modules/scan/production/autonomy.ts'
 import { digestFile, Store, writeJson } from './store.ts'
 import { insist, schedule, string, validateBox, validateChanges } from './policy.ts'
 
@@ -93,7 +93,7 @@ export class Runner {
     insist((p.versions.at(-1)?.number||0)===parent.base,'基底已有变化，请基于最新版本重新建模。',409)
     insist(!this.store.data.runs.some(r=>r.parent===parent.id && ['running','queued','paused'].includes(r.status)),
       '同一草稿已有修订在执行，请先查看该任务。',409)
-    insist(mode==='local'||mode==='opencode','请选择本地或 OpenCode 自查。')
+    insist(mode==='local'||isPilot(mode),'请选择有效的自查方式。')
     if(scope!==undefined)insist(Array.isArray(scope) && scope.length && scope.length<=96 &&
       new Set(scope).size===scope.length && scope.every(k=>parent.elements.some(e=>e.key===k)),'选择的自查目标无效。')
     const file=join(this.store.runDir(parent),'draft.lapin')
@@ -105,7 +105,7 @@ export class Runner {
     return this.submit({project:p.id,graph,box:parent.box,parent:parent.id,allowEvidence,
       title:'自查 · '+parent.title.replace(/^(自查 · )+/,'').slice(0,70),prompt:parent.prompt,changes:parent.changes,
       note:'保留原稿构件和标识。按原容差查找问题、在副本试修、逐轮复测并移交人工审查。',
-      planner:mode==='opencode'?'OpenCode · 自主复核':'Lapin · 本机自查'}, file,undefined,{parent,scope})
+      planner:isPilot(mode)?pilotNames[mode]+' · 自主复核':'Lapin · 本机自查'}, file,undefined,{parent,scope})
   }
 
   adoptOpening(parent:Run,hash:string,key:string,proposalHash:string,acceptConflict=false) {
@@ -132,6 +132,7 @@ export class Runner {
   submit(input: Job, editable?:string, existing?:{file:string;digest:string}, refinement?:Refine) {
     const store=this.store
     const p=store.project(input.project)
+    insist(!p.versions.at(-1)?.directId,'最新正式版是原生工程，请在正式版本中查看审查记录，从工程副本继续修订。',409)
     insist(p.scan && !p.error,'点云尚未就绪')
     store.source(p)
     const graph=structuredClone(input.graph)
@@ -140,7 +141,7 @@ export class Runner {
     const settings=queue.find(n=>n.type==='check')!.params
     const mode=(settings.autonomy??'local') as AutonomyMode|'off'
     const auto=(!editable || !!refinement) && mode!=='off'
-    if (auto && mode==='opencode')insist(input.allowEvidence===true,'请确认允许向 OpenCode 发送匿名构件摘要。')
+    if (auto && isPilot(mode))insist(input.allowEvidence===true,'请确认允许向 '+pilotNames[mode]+' 发送匿名构件摘要。')
     const prompt=string(input.prompt,2000,'任务描述')
     const changes=validateChanges(input.changes??{})
     if (input.parent) {
@@ -322,7 +323,7 @@ export class Runner {
       r.started=Date.now()
       const source=store.source(p)
       mkdirSync(dir,{recursive:true})
-      const base = r.base ? store.versionFile(p,r.base) : undefined
+      const base = r.base ? store.publishedFile(p,r.base) : undefined
       if (base) insist(p.versions[r.base-1].digest===digestFile(base),'基底文件与发布时不一致')
       native=new Native(signal)
       if (r.trace?.length) log('lead', 'OpenCode 已提交工作流提案',r.trace.map(x=>'lapin_'+x).join(' → '))

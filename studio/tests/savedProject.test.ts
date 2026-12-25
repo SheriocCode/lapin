@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
-// Exercise a real Lapin host with a private user directory and an empty model.
-// No scan, external service, or existing workspace is involved.
+// Exercise a real Lapin host with a private user directory and a synthetic
+// document. No real scan, external service, or existing workspace is involved.
 async function command(url: string, method: string, params: Record<string, unknown>) {
   const socket = new WebSocket(url)
   socket.binaryType = 'arraybuffer'
@@ -45,7 +45,8 @@ test('only the clean, local Lapin document in the current session can enter proj
   })
   const { home } = await import('../server/native.ts')
   assert.equal(home, scratch, 'Run this test in an isolated process')
-  const { digestFile } = await import('../server/store.ts')
+  const { digestFile, Store } = await import('../server/store.ts')
+  const { DirectService, directCopy } = await import('../server/direct.ts')
   const { Problem } = await import('../server/policy.ts')
   const { closeEditors, editorAvailable, engineAddress, savedProjectSnapshot } = await import('../editor/bridge.ts')
   const rejected = (message: RegExp) => assert.rejects(savedProjectSnapshot(), err =>
@@ -56,12 +57,41 @@ test('only the clean, local Lapin document in the current session can enter proj
     const { url } = await engineAddress()
     await command(url, 'project.new', {plain:true})
     await rejected(/保存/)
+    await command(url,'doc.execute',{command:'architecture.addWall',args:{x1:1,y1:0,x2:1,y2:6,height:3}})
     const file = '临时工程.lapin', path = join(scratch, file)
     await command(url, 'project.save', {path})
     const original = readFileSync(path)
     assert.deepEqual(await savedProjectSnapshot(), {path:realpathSync.native(path), file, digest:digestFile(path)})
+    const service=new DirectService()
+    const store=new Store(scratch)
+    const scan=join(scratch,'synthetic.laz')
+    writeFileSync(scan,'synthetic scan for hashing only')
+    const p=store.addSource(scan)
+    const attach=(options:Record<string,unknown>={})=>service.attach(store,p,{file,confirm:true,...options})
+    await assert.rejects(attach({confirm:false}),/扫描坐标/)
+    await assert.rejects(attach({file:path}),/文件名/)
+    await assert.rejects(attach({path}),/文件名/)
+    await assert.rejects(attach(),/索引/)
+    p.scan={bounds:[0,0,0,2,6,3],core:[0,0,0,2,6,3],box:[0,0,0,2,6,3],points:1,samples:1,hasColor:false,format:'LAZ'}
+    await assert.rejects(attach({file:'other.lapin'}),/已切换/)
+    assert.equal(p.direct,undefined)
+    const attached=await attach()
+    const imported=store.project(p.id).direct![0]
+    assert.equal(imported.id,attached)
+    assert.equal(imported.imported,true)
+    assert.equal(imported.hash,digestFile(path))
+    assert.equal(imported.sourceHash,digestFile(scan))
+    assert.equal(imported.status,'ready')
+    assert.ok(imported.elements!>0)
+    assert.equal(imported.commands,0)
+    assert.ok(!JSON.stringify(imported).includes(file))
+    assert.deepEqual(readFileSync(directCopy(store,p,attached)!),original)
+    assert.deepEqual(p.versions,[])
+    assert.equal(readFileSync(scan,'utf8'),'synthetic scan for hashing only')
     await command(url, 'doc.execute', {command:'project.setInfo',args:{name:'修改未保存'}})
     await rejected(/未保存/)
+    await assert.rejects(attach(),/未保存/)
+    assert.equal(store.project(p.id).direct!.length,1)
     assert.deepEqual(readFileSync(path), original)
     const project = join(scratch, 'projects', 'test')
     for (const [target, reason] of [

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CircleDashed, CircleSlash, Clock3, FileCheck2, LoaderCircle, OctagonX, Pause } from 'lucide-react'
 import type { RunStatus, StudioState } from './types'
 
-export async function api<T=void>(path:string,body?:unknown): Promise<T> {
-  const response=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{
+export async function api<T=void>(path:string,body?:unknown,signal?:AbortSignal): Promise<T> {
+  const response=await fetch('/api/'+path,body===undefined?{signal}:{signal,method:'POST',headers:{
     'X-Lapin-Studio':'1','Content-Type':'application/json'},body:JSON.stringify(body)})
   const data=await response.json()
+  if (response.status===404&&path.startsWith('direct/')&&data.error==='未找到操作')
+    throw Error('此开发服务尚未加载新版审查功能。保存工程后，请在该端口重启 pnpm dev。')
   if (!response.ok) throw Error(data.error||'点云任务请求失败')
   return data as T
 }

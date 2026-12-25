@@ -1,47 +1,86 @@
-import { useRef, useState } from 'react'
-import { ArrowUpRight, ChevronDown, CircleCheck, CloudUpload, Download, FileBox, Folder, FolderOpen, History, ListChecks, Pencil, Plus, RefreshCw, Save, Search, SquarePen, Trash2, UsersRound, Workflow, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileText, GitCompare, ArrowUpRight, ChevronDown, CircleCheck, CloudUpload, Download, Folder, FolderOpen, History, Pencil, RefreshCw, Save, Search, SquarePen, Trash2, UsersRound, Workflow, X } from 'lucide-react'
+import { useUi } from '@lapin/app/store'
+import { useSession } from '@lapin/engine/session'
+import { compareWith, options, usePair } from './revisionView'
+import { draftNumber, searchTasks, taskHistory, type TaskRow } from './taskHistory'
+import './taskHistory.css'
 import { Modal, Status } from './common'
 import { api, count, dateTime } from './runtime'
-import type { Project, Run, StudioState } from './types'
+import type { DirectDraft, Project, Run, StudioState } from './types'
 import type { ScanPage as Page } from '../agentState'
 
 interface SidebarProps {
   page:Page; state:StudioState; project?:Project; run?:Run
+  directId?:string; showDirect:(id:string)=>void; model?:DirectDraft; edit?:(id:string)=>void
   open:(id?:string,tab?:Page)=>void; move:(page:Page)=>void; sources:()=>void
 }
-export function Sidebar({state,project,run,page,open,move,sources}:SidebarProps) {
+export function Sidebar(props:SidebarProps) {
+  return <ProjectTasks key={props.project?.id} {...props}/>
+}
+function ProjectTasks({state,project,run,page,open,move,sources,directId,showDirect,model,edit}:SidebarProps) {
+  const is3d=useUi(s=>s.view==='3d')
+  const dirty=useSession(s=>s.doc?.dirty)
+  const before=usePair(s=>s.pair?.before)
+  const comparable=model&&project&&is3d&&!dirty?options(project,model).drafts:[]
   const [search,setSearch]=useState('')
   const [only,setOnly]=useState(false)
-  const tasks=state.runs.filter(r=>r.project===project?.id)
-  const pending=tasks.filter(r=>r.status==='review')
-  const match=(only?pending:tasks).filter(r=>!search||[r.title,r.prompt].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
-  return <aside className="ls-sidebar">
+  const history=useMemo(()=>taskHistory(project,state.runs),[project,state.runs])
+  const pending=history.filter(row=>row.status==='review')
+  const rows=searchTasks(only?pending:history,search)
+  const current=directId??run?.id
+  const selected=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{selected.current?.scrollIntoView({block:'nearest'})},[current,only,search,page])
+  function show(row:TaskRow,review:boolean) {
+    if(row.direct&&model&&edit&&project?.direct?.some(d=>d.id===row.id&&d.status==='ready'))edit(row.id)
+    else if(row.direct)showDirect(row.id)
+    else open(row.id,review?'review':'task')
+  }
+  return <aside className="ls-sidebar ls-tasks">
     <button className="ls-project" onClick={sources} title="切换或导入点云项目">
       <span className="ls-projectIcon"><Folder/></span><span className="ls-ell"><strong>{project?.name||'选择项目'}</strong>
         <small>{project?.scan?count(project.scan.points)+' 点':project?.file||'本地工作空间'}</small></span><ChevronDown size={15} className="ls-push"/>
     </button>
-    <button className="ls-new" onClick={()=>open()}><SquarePen/>新建任务</button>
-    <div className="ls-links">
-      <button onClick={()=>move('team')} className={page==='team'?'active':''}><UsersRound/>团队与工具<small className="ls-push">{state.agents.length}</small></button>
-      <button onClick={()=>move('versions')} className={page==='versions'?'active':''}><History/>正式版本<small className="ls-push">{project?.versions.length||0}</small></button>
-      <button onClick={()=>{setOnly(!only);setSearch('');if(!only&&pending.length)open(pending[0].id,'review')}} className={only?'active':''}>
-        <ListChecks/>待审查<span className={'ls-push '+(pending.length?'ls-counter':'')}>{pending.length}</span>
-      </button>
+    <button className="ls-new" onClick={()=>{setSearch('');setOnly(false);open()}}><SquarePen/>新建任务</button>
+    <div className="ls-search"><Search size={14}/><input value={search} onChange={e=>setSearch(e.target.value)}
+      aria-label="搜索任务" placeholder="搜索稿号、任务或意见" onKeyDown={e=>{
+        if(e.key==='Escape')setSearch('')
+        if(e.key==='Enter'&&!e.nativeEvent.isComposing&&rows.length)show(rows[0],only)
+      }}/>
+      {search&&<button className="ls-icon" onClick={()=>setSearch('')} title="清除搜索"><X/></button>}</div>
+    <div className="ls-taskFilters" role="group" aria-label="任务筛选">
+      <button aria-pressed={!only} onClick={()=>setOnly(false)}>全部 <span>{history.length}</span></button>
+      <button aria-pressed={only} onClick={()=>setOnly(true)}>待审查 <span>{pending.length}</span></button>
     </div>
-    <div className="ls-sideDivider"/>
-    <div className="ls-line ls-taskLabel">{only?'待审任务':'项目任务'}<span className="ls-push"/>
-      {only&&<button title="清除筛选" className="ls-icon" onClick={()=>setOnly(false)}><X/></button>}
-      <button title="搜索任务" className="ls-icon" onClick={()=>setSearch(search?'':' ')}><Search/></button>
-      <button title="新建任务" className="ls-icon" onClick={()=>open()}><Plus/></button>
-    </div>
-    {search&&<label className="ls-search"><Search size={14}/><input autoFocus value={search.trimStart()} onChange={e=>setSearch(e.target.value||' ')} placeholder="搜索任务"/><button className="ls-icon" onClick={()=>setSearch('')} title="清除搜索"><X/></button></label>}
     <div className="ls-taskList ls-scroll">
-      {match.map(t=><button key={t.id} className={run?.id===t.id&&['task','flow','review','editor'].includes(page)?'active':''} onClick={()=>open(t.id,only?'review':'task')} title={t.title}>
-        <Status status={t.status} mini/><span className="ls-ell">{t.title}<small>{dateTime(t.created)}{t.parent?' · 修订':''}</small></span>
-      </button>)}
-      {!match.length&&<p className="ls-sideText">{!tasks.length?'创建任务后，建模记录会保存在这里。':'没有符合条件的任务'}</p>}
+      {rows.map(row=>{
+        const active=current===row.id&&['task','flow','review','editor'].includes(page)
+        const editing=!!model&&row.direct&&model.id===row.id
+        const compare=row.direct&&comparable.some(d=>d.id===row.id)
+        const delivered=model&&row.direct&&project?.direct?.some(d=>d.id===row.id&&d.status==='ready')
+        return <div key={(row.direct?'draft/':'run/')+row.id} className="ls-taskEntry">
+          <button ref={active?selected:null} aria-current={active?'true':undefined}
+          className={(active?'active ':'')+(delivered?'astra-record':'')} onClick={()=>show(row,only)}
+          title={row.title+' · '+row.description}>
+          <span className="ls-taskHead"><b className="ls-ell">{row.title}</b>
+            <small>{dateTime(row.time)}</small></span>
+          <span className="ls-taskExcerpt ls-ell">{row.description}</span>
+          <span className="ls-taskState"><Status status={row.status} mini/>{editing?'当前副本':row.label}
+            {row.source&&!delivered&&<small className="ls-push">来自 {row.source}</small>}</span>
+        </button>
+        {delivered&&<div className="ls-rowTools">
+          <button aria-label={row.title+' 任务详情'} title="查看委托与执行说明" onClick={()=>showDirect(row.id)}><FileText size={12}/>详情</button>
+          {compare&&project&&<button aria-pressed={before===row.id} aria-label={draftNumber(project,row.id)+' 与当前稿对比'}
+            onClick={()=>void compareWith(project,model,row.id)}><GitCompare size={12}/>{before===row.id?'基准':'对比'}</button>}
+        </div>}
+        </div>
+      })}
+      {!rows.length&&<p className="ls-sideText">{!history.length?'新建任务后，建模记录会保存在这里。':search?'未找到匹配任务':'暂无待审查任务'}</p>}
     </div>
-    <button className="ls-dataSource" onClick={sources}><FileBox/><span className="ls-ell">{project?.file||'导入点云'}<small>{project?Math.round(project.bytes/1048576)+' MiB · 本机数据':'LAZ / LAS / E57'}</small></span><ArrowUpRight size={14}/></button>
+    <div className="ls-links">
+      <button onClick={()=>move('versions')} className={page==='versions'?'active':''}><History/>正式版本<small className="ls-push">{project?.versions.length||0}</small></button>
+      <button onClick={()=>move('team')} className={page==='team'?'active':''}><UsersRound/>团队与工具<small className="ls-push">{state.agents.length}</small></button>
+    </div>
   </aside>
 }
 export function Projects({state,select,close,refresh}:{state:StudioState;select:(id:string)=>void;close:()=>void;refresh:()=>Promise<void>}) {
@@ -91,18 +130,21 @@ export function Projects({state,select,close,refresh}:{state:StudioState;select:
     </div>
   </Modal>
 }
-export function Versions({p,state,open}:{p?:Project;state:StudioState;open:(id:string)=>void}) {
+export function Versions({p,state,open,showDirect}:{showDirect:(id:string)=>void;p?:Project;state:StudioState;open:(id:string)=>void}) {
   return <div className="ls-versions ls-scroll"><h2>正式版本</h2><p>{p?.name} · 经人工审查并批准的模型</p>
     {!p?.versions.length&&<div className="ls-empty"><History/><b>暂无正式版本</b><p>在审查视图中批准草稿后，首个版本会出现在这里。</p></div>}
     {p?.versions.slice().reverse().map(v=>{
       const r=state.runs.find(t=>t.id===v.runId)
+      const draft=v.directId?p.direct?.find(d=>d.id===v.directId):undefined
       return <article className="ls-version" key={v.number}>
-        <div className="ls-line"><h3>v{v.number} · {r?.title}</h3><span className="ls-push"/><CircleCheck size={15} className="ls-accent"/>已合入</div>
-        <p>{dateTime(v.time)} · {v.count} 个复测构件 · SHA-256 {v.digest.slice(0,14)}</p>
+        <div className="ls-line"><h3>v{v.number} · {v.directId?'Lapin 原生工程':r?.title}{draft&&' · '+draftNumber(p,draft.id)}</h3><span className="ls-push"/><CircleCheck size={15} className="ls-accent"/>已合入</div>
+        <p>{dateTime(v.time)} · {v.count} 个{v.directId?'模型对象':'复测构件'} · SHA-256 {v.digest.slice(0,14)}</p>
+        {draft&&<><p>审查意见 · {draft.review?.note}</p>
+          <details className="ls-taskDetail"><summary>查看委托要求</summary><p>{draft.goal}</p></details></>}
         {r?.decision&&<p>{r.decision}</p>}
-        <div className="ls-line"><button className="ls-btn" onClick={()=>open(v.runId)}>审查记录</button>
+        <div className="ls-line"><button className="ls-btn" disabled={!!v.directId&&!draft} onClick={()=>v.directId?showDirect(v.directId):open(v.runId)}>审查记录</button>
           <a className="ls-btn" href={'/api/projects/'+p.id+'/v'+v.number+'.lapin'} download><Download/>Lapin</a>
-          <a className="ls-btn" href={'/api/runs/'+v.runId+'/draft.ifc'} download><Download/>IFC</a></div>
+          {!v.directId&&<a className="ls-btn" href={'/api/runs/'+v.runId+'/draft.ifc'} download><Download/>IFC</a>}</div>
       </article>
     })}
   </div>

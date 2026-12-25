@@ -6,8 +6,15 @@ import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { pathToFileURL } from 'node:url'
+import { labFile, listLabs, runLab } from './labService.ts'
+import { directConfig } from './directWorkspace.ts'
+import { DirectService, directContext, directCopy } from './direct.ts'
+import { recoverDirect, recoveryBusy } from './directRecovery.ts'
+import { checkpointDirect, reviewBusy, reviewDirect, reviewState } from './directReview.ts'
+import { directCompare, directDiff } from './directDiff.ts'
 import { Store, digestFile } from './store.ts'
 import { root } from './native.ts'
+import { conversation, codexControl, codexBusy } from './codex.ts'
 import { plan, providers } from './planner.ts'
 import { builtin, insist, Problem, record, schedule, string, validateAgent } from './policy.ts'
 import { Runner } from './run.ts'
@@ -79,6 +86,7 @@ type DevUI = {
 export function createStudio(port:number, store=new Store(), dev?:DevUI) {
   const hostname='127.0.0.1:'+port
   const runner=new Runner(store)
+  const direct=new DirectService()
   const slabJobs=new Set<string>()
   const assets=new Map<string,string>()
   if (!dev && existsSync(dist)) for (const f of readdirSync(dist,{recursive:true,withFileTypes:true})) {
@@ -105,7 +113,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
         insist(req.headers['x-lapin-studio']==='1','请求无效',403)
         return json(res,await engineAddress())
       }
-      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers()})
+      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers(),directEnabled:!!directConfig()})
       if (key==='/api/events') {
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'})
         const push=(revision:number)=>res.write('data: '+revision+'\n\n')
@@ -123,7 +131,17 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
           return stream(res,join(store.projectDir(p),'cloud.bin'))
         }
         insist(p.versions.some(v=>v.number===Number(proj[3])),'未发布该版本',404)
-        return stream(res,store.versionFile(p,Number(proj[3])),p.name+'-'+proj[2])
+        return stream(res,store.publishedFile(p,Number(proj[3])),p.name+'-'+proj[2])
+      }
+      const experiment=key.match(/^\/api\/experiments\/([a-f0-9-]+)\/(review\.html|candidate\.lapin|candidate\.ifc)$/)
+      if(experiment){
+        const file=labFile(store,experiment[1],experiment[2])
+        if(experiment[2]==='review.html'){
+          // The offline report includes a stricter CSP with a hash of its renderer.
+          res.setHeader('Content-Security-Policy',"sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+          return stream(res,file)
+        }
+        return stream(res,file,experiment[2])
       }
       const progress=key.match(/^\/api\/runs\/([a-f0-9-]+)\/progress\/(0|[1-9][0-9]?)\/mesh\.json$/)
       if(progress) {
@@ -188,6 +206,43 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
     insist(req.method==='POST' && req.headers['x-lapin-studio']==='1','请求无效',403)
     if (key==='/api/upload') return json(res,{id:await upload(store,req,url)})
     const data=await body(req)
+    if(key.startsWith('/api/direct/')){
+      insist(req.headers.origin==='http://'+hostname,'请从本机 Lapin 发起请求。',403)
+      const project=store.project(data.project)
+      if(key==='/api/direct/review-state')return json(res,reviewState(store,project,data.id))
+      if(['/api/direct/recover','/api/direct/review','/api/direct/checkpoint'].includes(key)){
+        insist(!reviewBusy(store)&&(key==='/api/direct/recover'||!recoveryBusy(store)),'正在核验其他稿件，请稍候。',409)
+        if(key==='/api/direct/recover')return json(res,{id:await recoverDirect(store,project,data)})
+        if(key==='/api/direct/checkpoint')return json(res,{id:await checkpointDirect(store,project,data)})
+        return json(res,await reviewDirect(store,project,data))
+      }
+      if(key==='/api/direct/attach')return json(res,{id:await direct.attach(store,project,data)})
+      if(key==='/api/direct/start')return json(res,{id:direct.start(store,project,data)})
+      if(key==='/api/direct/cancel'){direct.cancel(project,data.id);return json(res,{ok:true})}
+      if(key==='/api/direct/working')return json(res,{path:directCopy(store,project,data.id)})
+      if(key==='/api/direct/context')return json(res,directContext(store,project,data.id))
+      if(key==='/api/direct/compare'){
+        insist(Object.keys(data).every(k=>['project','before','after'].includes(k)),'比对仅接收项目和两份稿件的编号。')
+        return json(res,await directCompare(store,project,data.before,data.after))
+      }
+      if(key==='/api/direct/source-diff')return json(res,await directDiff(store,project,data.id,'source'))
+      if(key==='/api/direct/diff')return json(res,await directDiff(store,project,data.id))
+      throw new Problem('未找到操作',404)
+    }
+    if(key==='/api/experiments/list')return json(res,listLabs(store,string(data.run,80),string(data.key,60)))
+    if(key==='/api/codex/turn'||key==='/api/experiments/start'){
+      const abort=new AbortController()
+      res.on('close',()=>abort.abort())
+      res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store'})
+      const emit=(value:object)=>{if(!res.destroyed)res.write(JSON.stringify(value)+'\n')}
+      try{
+        if(key==='/api/experiments/start')await runLab(store,data,abort.signal,emit)
+        else await conversation(data,emit,abort.signal)
+      }
+      catch(e){emit({error:e instanceof Problem?e.message:'Codex 会话中断，请检查本机服务。'})}
+      return res.end()
+    }
+    if(key.startsWith('/api/codex/'))return json(res,await codexControl(key.slice('/api/codex/'.length),data)??{ok:true})
     if (key==='/api/stop') {
       await prepareStop()
       json(res,{ok:true})
@@ -200,7 +255,9 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
       store.project(data.id).name=string(data.name,60,'项目名')
       store.persist()
     } else if (key==='/api/plan') {
-      const result=await plan(store.data.agents,{prompt:data.prompt,graph:data.graph,provider:data.provider,allowRemote:data.allowRemote})
+      const cancel=new AbortController()
+      res.once('close',()=>{if(!res.writableEnded)cancel.abort()})
+      const result=await plan(store.data.agents,{prompt:data.prompt,graph:data.graph,provider:data.provider,allowRemote:data.allowRemote,signal:cancel.signal})
       return json(res,result)
     } else if (key==='/api/run') {
       const r=runner.submit({prompt:data.prompt,title:data.title,project:data.project,graph:data.graph,box:data.box,
@@ -291,7 +348,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
     return json(res,{ok:true})
   }
   async function prepareStop() {
-    insist(!runner.control.size && !store.indexing.size && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
+    insist(!direct.active && !direct.attaching && !recoveryBusy(store) && !reviewBusy(store) && !codexBusy() && !runner.control.size && !store.indexing.size && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
     await closeEditors()
   }
   function shutdown() {
@@ -304,6 +361,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
     if (!(e instanceof Problem)) console.error(e)
     json(res,{error:(e as Error).message},e instanceof Problem ? e.status : 500)
   }))
+  server.on('close',()=>{direct.active?.stop.abort();direct.attaching?.abort()})
   server.requestTimeout=30*60*1000
   return {server,store,runner,prepareStop,shutdown}
 }

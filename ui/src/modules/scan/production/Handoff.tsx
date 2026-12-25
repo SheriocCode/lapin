@@ -2,17 +2,17 @@ import { useState } from 'react'
 import { ColumnSection } from './ColumnSection'
 import { ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, Crosshair, Download, History, ListChecks, LoaderCircle, RotateCcw, ScanSearch, ShieldCheck, SquareStack } from 'lucide-react'
 import type { Audit, AutonomyMode, Finding, Observation, Trial } from './autonomy'
-import { categoryNames, describeEdits, outcomeNames, stages } from './autonomy'
+import { categoryNames, describeEdits, isPilot, outcomeNames, pilotNames, stages } from './autonomy'
 import { kinds } from './flow/defaults'
 import { count, percent, seconds } from './runtime'
-import type { ReviewItem, Run } from './types'
+import type { ReviewItem, Run, StudioState } from './types'
 
 type PickItem=(key?:string)=>void
 export type Refine=(mode:AutonomyMode, limit:number, keys?:string[])=>void
 const mm=(v?:number)=>v==null?'—':Number((v*1000).toFixed(1))+' mm'
 const pending=(r:Run)=>r.elements.filter(e=>e.issues.length&&!r.inspections?.[e.key])
 
-export function Refinement({r,refine,focus,busy,remote}:{r:Run;refine:Refine;focus?:string;busy:string;remote:boolean}) {
+export function Refinement({r,refine,focus,busy,providers}:{r:Run;refine:Refine;focus?:string;busy:string;providers:StudioState['providers']}) {
   const [mode,setMode]=useState<AutonomyMode>('local')
   const [limit,setLimit]=useState(8)
   const [scoped,setScoped]=useState(false)
@@ -28,16 +28,16 @@ export function Refinement({r,refine,focus,busy,remote}:{r:Run;refine:Refine;foc
       <div className="ls-line">
         <select aria-label="自查方式" value={mode} onChange={e=>setMode(e.target.value as AutonomyMode)}>
           <option value="local">本机几何自查</option>
-          <option value="opencode" disabled={!remote}>OpenCode 协作</option>
+          {Object.entries(pilotNames).map(([id,name])=><option key={id} value={id} disabled={!providers.some(p=>p.id===id)}>{name} 协作</option>)}
         </select>
         <select aria-label="试修次数" value={limit} onChange={e=>setLimit(Number(e.target.value))}>
           {[1,3,5,8,12,16].map(n=><option key={n} value={n}>最多 {n} 次</option>)}
         </select>
       </div>
       {focus&&<label className="ls-line"><input type="checkbox" checked={selected} onChange={e=>setScoped(e.target.checked)}/>仅检查 {focus}{locked?' · 已人工保留':''}</label>}
-      {mode==='opencode'&&<p className="ls-subtle">将向本机配置的模型发送构件代号、复测摘要与试修选项。原始点云、模型与文件名留在本机。</p>}
-      <button className="ls-btn full" disabled={!!busy} onClick={()=>refine(mode,limit,selected?[focus]:undefined)}>
-        {busy==='refine'?<LoaderCircle className="ls-spin"/>:<ScanSearch/>}{mode==='opencode'?'允许发送摘要并自查':'自查并试修'}<ArrowRight/>
+      {isPilot(mode)&&<p className="ls-subtle">向 {pilotNames[mode]} 发送构件代号、复测摘要与试修选项，最多协作试修 {Math.min(limit,3)} 次。余项或服务中断时由本机继续。原始点云、工程与文件名留在本机。</p>}
+      <button className="ls-btn full" disabled={!!busy||isPilot(mode)&&!providers.some(p=>p.id===mode)} onClick={()=>refine(mode,limit,selected?[focus]:undefined)}>
+        {busy==='refine'?<LoaderCircle className="ls-spin"/>:<ScanSearch/>}{isPilot(mode)?'允许发送摘要并自查':'自查并试修'}<ArrowRight/>
       </button>
     </div>}
   </div>
@@ -54,7 +54,7 @@ export function Activity({r,operate}:{r:Run;operate:(op:string)=>void}) {
   return <div className="ls-activity" aria-live="polite">
     <div className="ls-line"><LoaderCircle className={'ls-accent '+(r.status==='running'?'ls-spin':'')} size={16}/>
       <b>{r.status==='paused'?'已暂停':probing?stages[a.phase]:node?.label??'等待开始'}</b>
-      <small className="ls-push">{a.mode==='opencode'?'OpenCode 协作':'本机自查'}</small></div>
+      <small className="ls-push">{isPilot(a.mode)?pilotNames[a.mode]+' 协作':'本机自查'}</small></div>
     <div className="ls-milestones">{parts.map(([label],i)=><span key={label} className={i===step?'now':i<step?'past':''}>{label}</span>)}</div>
     <p>{a.stopRequested?'结束试修后将验证保留稿。':probing?a.message:node&&r.steps[node.id].message||a.message}</p>
     {a.original&&<div className="ls-line"><small>探查 {a.observations.length} 项</small><small>试修 {a.trials.length} / {a.limit}</small>
@@ -176,7 +176,7 @@ function TrialRecord({t,pick,focus}:{t:Trial;pick:PickItem;focus?:string}){
         {paired&&<><div className="ls-line"><small>同点 P95</small><code className="ls-push">{mm(paired.before.p95)} → {mm(paired.after.p95)}</code></div>
           <small>{count(paired.count)} 个固定采样点 · 独立对照</small></>}
       </div>)}
-      <small>依据{t.parent?'第 '+t.parent+' 轮':'初检稿'} · {t.source==='local'?'本地规则':'OpenCode'}{t.ended?' · '+seconds(t.ended-t.started):''}</small>
+      <small>依据{t.parent?'第 '+t.parent+' 轮':'初检稿'} · {isPilot(t.source)?pilotNames[t.source]:'本地规则'}{t.ended?' · '+seconds(t.ended-t.started):''}</small>
     </div>
   </details>
 }
@@ -191,7 +191,7 @@ export function TrialList({a,pick,focus}:{a:Audit;pick:PickItem;focus?:string}){
       <summary>{v.key} · 证据不变，沿用上次撤回结论</summary>
       <p>{v.label} · {v.reasons.join('。')}</p><small>来源 {v.run.slice(0,8)} · 第 {v.trial} 轮</small>
     </details>)}
-    {!focus&&a.pilot&&<details className="ls-details ls-tooltrace"><summary>OpenCode · {a.pilot.trace.length} 次工具调用</summary>
+    {!focus&&a.pilot&&isPilot(a.mode)&&<details className="ls-details ls-tooltrace"><summary>{pilotNames[a.mode]} · {a.pilot.trace.length} 次工具调用</summary>
       {a.pilot.summary&&<p>{a.pilot.summary}</p>}
       {a.pilot.trace.map((name,i)=><div key={i}><code>{i+1} · lapin_{name}</code></div>)}
       {a.pilot.session&&<code>{a.pilot.session}</code>}

@@ -96,7 +96,7 @@ import { useDirect } from './sketch/direct';
 import { useFaceSketch } from './faceSketch';
 import { useAxisDrag } from './axisDrag';
 import { SectionBox3D } from './SectionBox3D';
-import { changed3d, key3d, recall3d, remember3d } from './viewState3d';
+import { captureCamera, changed3d, key3d, recall3d, remember3d, restoreCamera } from './viewState3d';
 import { RefPlanes3D, useRefPlaneDrag } from './RefPlanes3D';
 import { Location3D } from './Location3D';
 import { coreBounds, type Bounds } from './zoom';
@@ -1150,6 +1150,9 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       if (!shared.isEmpty()) own.push(shared);
       const cloudBox = cloudLayer.current?.box();
       if (!own.length && cloudBox && !cloudBox.isEmpty()) own.push(cloudBox.clone());
+      // An empty document can be displaying a temporary survey before its first delivery.
+      const survey = s.userData.lapinSurveyFit;
+      if (!own.length && survey instanceof THREE.Box3 && !survey.isEmpty()) own.push(survey.clone());
       const core = coreBounds(own.map((b) => [b.min.x, b.min.y, b.max.x, b.max.y] as Bounds));
       const box = new THREE.Box3();
       if (core) for (const b of own) { const mx = (b.min.x + b.max.x) / 2, my = (b.min.y + b.max.y) / 2; if (mx >= core.bounds[0] && mx <= core.bounds[2] && my >= core.bounds[1] && my <= core.bounds[3]) box.union(b); }
@@ -1177,9 +1180,14 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         publish();
         invalidate.current();
       },
-      setOrtho: (on) => {
+      setOrtho: (on, lens) => {
         const p = pose();
         if (cam === orthoCam && !on) { p.distance /= orthoCam.zoom; orthoCam.zoom = 1; }
+        if (on && lens?.zoom) orthoCam.zoom = lens.zoom;
+        if (lens?.fov) {
+          persp.fov = lens.fov * 180 / Math.PI;
+          persp.updateProjectionMatrix();
+        }
         cam = on ? orthoCam : persp;
         camRef.current = cam;
         controls.object = cam;
@@ -1233,10 +1241,9 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     };
     useCamera.setState({ api });
     // Back from another tab: the camera this 3D view had (forum topic 62); a camera moved is kept as it moves.
-    const kept = recall3d(keyRef.current);
-    if (kept?.pose) { api.setOrtho(Boolean(kept.ortho)); api.setTwoPoint?.(Boolean(kept.twoPoint)); api.orbitTo(kept.pose, false); }
+    restoreCamera(api, recall3d(keyRef.current));
     // A walk's eye is not the camera the tab keeps: when the walk ends the camera there was comes back (and is what a returning viewport recalls).
-    const unkeep = useCamera.subscribe((c) => { if (useWalk.getState().start) return; remember3d(keyRef.current, { pose: { azimuth: c.azimuth, pitch: c.pitch, distance: c.distance, target: c.target }, ortho: c.ortho, twoPoint: Boolean(c.twoPoint) }); });
+    const unkeep = useCamera.subscribe((c) => { if (useWalk.getState().start) return; remember3d(keyRef.current, captureCamera(c)); });
     s.add(new THREE.HemisphereLight(0xffffff, 0xd6cebf, 2.2));
     const hemi = s.children[s.children.length - 1] as THREE.HemisphereLight;
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -3294,8 +3301,8 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   useEffect(() => {
     if (!view3dId) return;
     // What this view had in this session (the viewport was away, or another 3D view was in front) comes before the saved camera.
-    const mine = recall3d(key3d(view3dId))?.pose;
-    if (mine) { const a = useCamera.getState().api; const k = recall3d(key3d(view3dId)); a?.setOrtho(Boolean(k?.ortho)); a?.setTwoPoint?.(Boolean(k?.twoPoint)); a?.orbitTo(mine, false); return; }
+    const mine = recall3d(key3d(view3dId));
+    if (mine?.pose) { restoreCamera(useCamera.getState().api, mine); return; }
     const cam = useSession.getState().nodes.get(view3dId)?.props.camera as { azimuth?: number; pitch?: number; distance?: number; target?: number[]; ortho?: boolean; twoPoint?: boolean } | undefined;
     const api = useCamera.getState().api;
     if (!cam || !api) return;

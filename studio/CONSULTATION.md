@@ -1,4 +1,6 @@
-# OpenCode 会审
+# Codex 与 OpenCode 会审
+
+「会审」优先使用已安装的 Codex。切换模型后，已有讨论保留原模型标识。重试失败成员需切回原模型。服务端按模型、角色和选择隔离最近问答。Codex 通过 app-server 的动态工具调用，OpenCode 使用 MCP。两者复用 `server/consultationTools.mjs` 内的取证和提交校验。
 
 会审按角色独立执行。同一次会审中，测绘工程师可以说明点云依据，建筑建模师与质量审查员还可以建议修订。具体权限取自任务内保存的角色和工具配置。服务端收到答复后只追加会审记录。试算、修订草稿与批准版本仍由各自的本地入口处理。
 
@@ -32,6 +34,8 @@
 
 ## 漏交与恢复
 
+Codex 的每个角色使用独立临时线程，必须通过提交工具交接。漏交时面板提供单角色重试。以下自动重试规则适用于 OpenCode。
+
 同一角色的尝试共享 150 秒时限，各自使用独立工具进程和目录。工具调用记录保存时间、工具名、是否成功及固定的校验失败原因。会话目录还含本地请求、工具配置和成功提交的内容，应按工程资料管理。
 
 - 仅当本机进程正常结束，已读取任务和证据、没有校验失败、未提交且剩余至少 15 秒时，自动对该角色重试一次。重试使用相同的问题、角色和证据范围，须重新读取证据。使用外部模型时这可能增加一次模型请求。其余角色不重跑。
@@ -42,7 +46,7 @@
 
 在仓库根目录运行以下命令。测试在临时目录内使用合成数据和真实的本地标准输入输出工具进程，模型调用由测试函数模拟，不需要提供密钥或连接外部服务。
 
-```powershell
-node --experimental-strip-types --test studio/tests/agents.test.ts studio/tests/consultation.test.ts
+```bash
+node --experimental-strip-types --test studio/tests/agents.test.ts studio/tests/consultation.test.ts studio/tests/codexReview.test.ts
 node studio/build.mjs check
 ```

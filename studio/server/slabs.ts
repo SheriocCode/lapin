@@ -35,15 +35,19 @@ export function validateOutline(before:Candidate,after:Candidate) {
   insist(Math.abs(next.area/old.area-1)<=.08,'板边调整后面积变化超过 8%')
   insist(after.outline!.length<before.outline!.length||old.maxCos>.001,'轮廓已为方正板边')
 }
-type Input={dir:string;source:string;base?:string;run:Run;key:string;signal:AbortSignal}
-export async function trySlab({dir,source,base,run:r,key,signal}:Input):Promise<OutlineTrial>{
+type Input={dir:string;source:string;base?:string;run:Run;key:string;signal:AbortSignal
+  experiment?:{folder:string;outline:number[][]}}
+export async function trySlab({dir,source,base,run:r,key,signal,experiment}:Input):Promise<OutlineTrial>{
   const input=join(dir,'draft.lapin')
   const hash=digestFile(input)
   if(r.draftHash)insist(hash===r.draftHash,'原稿与记录不一致。',409)
   const target=r.elements.find(e=>e.key===key)
   insist(target?.kind==='slab'&&!r.inspections?.[key],'请选择未锁定的楼板。',409)
-  const folder=slabFolder(dir,key)
-  mkdirSync(folder,{recursive:true})
+  const folder=experiment?.folder??slabFolder(dir,key)
+  if(experiment){
+    insist(!r.audit?.locked?.includes(key),'楼板已锁定。')
+    mkdirSync(folder)
+  }else mkdirSync(folder,{recursive:true})
   const step=r.graph.nodes.find(n=>n.type==='check')!
   const tolerance=Number(step.params.tolerance)
   const worker=new Native(signal)
@@ -56,10 +60,15 @@ export async function trySlab({dir,source,base,run:r,key,signal}:Input):Promise<
     insist(before?.outline&&before.id===target.modelId,'原生文件缺少指定的楼板轮廓')
     draft.before=before.outline
     draft.areaBefore=before.area??shapeStats(before.outline).area
-    const revised=await worker.call<{candidates:Candidate[]}>({op:'revise',changes:{[key]:{regularize:true}}})
+    const revised=await worker.call<{candidates:Candidate[]}>(experiment?
+      {op:'outline',key,outline:experiment.outline}:{op:'revise',changes:{[key]:{regularize:true}}})
     const after=revised.candidates.find(c=>c.key===key)
     insist(after?.outline,'未生成规整轮廓')
-    validateOutline(before,after)
+    if(experiment){
+      insist(before.id===after.id&&before.kind==='slab'&&after.kind==='slab'&&before.top===after.top&&
+        before.thickness===after.thickness&&before.assumedThickness===after.assumedThickness,'标识、板顶或厚度信息发生变化')
+      insist(after.outline.length===experiment.outline.length,'轮廓回读不一致')
+    }else validateOutline(before,after)
     draft.after=after.outline
     draft.areaAfter=after.area??shapeStats(after.outline).area
     writeJson(join(folder,'build.json'),revised)
@@ -72,6 +81,7 @@ export async function trySlab({dir,source,base,run:r,key,signal}:Input):Promise<
     })
     verifyIdentity(r.elements,next)
     const item=next.find(e=>e.key===key)!
+    if(experiment)writeJson(join(folder,'review.json'),next)
     draft.p95After=item.p95
     draft.coverageAfter=item.coverage
     const saved=await worker.call<{verified:boolean}>({op:'save'})
@@ -86,6 +96,7 @@ export async function trySlab({dir,source,base,run:r,key,signal}:Input):Promise<
     const measured=assess(r.elements,next,subset,pairs,new Set(r.audit?.locked))
     draft.hash=digestFile(join(folder,'draft.lapin'))
     insist(!measured.regressions.length,measured.regressions.join('。'))
+    if(experiment)insist(item.p95!=null&&item.p95<=tolerance&&item.coverage!=null&&item.coverage>=Number(step.params.minCoverage),'未达到复测阈值')
     draft.status='ready'
     const [x0,y0,,x1,y1]=r.box
     const outside=draft.after.reduce((d,[x,y])=>Math.max(d,x0-x,x-x1,y0-y,y-y1),0)

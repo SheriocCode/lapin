@@ -7,7 +7,7 @@ import { useSectionBox, type SectionBox } from '../../viewport/sectionBox';
 import { fitSectionBoxToSelection, toggleSectionBox } from '../../viewport/sectionBoxTools';
 import { view3dNode } from '../../viewport/storeys3d';
 import { checkSelection, hasCloud, selectedElements, useScan } from './scan';
-import { currentWorkCopy } from './workCopy';
+import { currentDirectCopy, currentWorkCopy, sameDirectProject } from './workCopy';
 
 /** ScanSurface needs triangles. Lines, empty openings, cloud links and sub-elements have no surface to check. */
 function solidSelection(): boolean {
@@ -23,7 +23,7 @@ function solidSelection(): boolean {
 
 function defaultView(): boolean {
   const { view, view3dId } = useUi.getState();
-  return view === '3d' && (view3dId === null || view3dId === '3d') && !!currentWorkCopy();
+  return view === '3d' && (view3dId === null || view3dId === '3d') && (!!currentWorkCopy() || !!currentDirectCopy());
 }
 
 // Only undo this button's own temporary box. A box replaced by the native tools belongs to the user.
@@ -81,7 +81,8 @@ export function watchSelectionTools(): () => void {
     }),
     useSession.subscribe((s, was) => {
       if (s.doc?.path !== was.doc?.path) {
-        temporary = null;
+        // A same-project draft swap can retain the exact temporary section box.
+        if (!sameDirectProject(was.doc?.path ?? '', s.doc?.path ?? '')) temporary = null;
         refreshRibbon();
       }
     }),

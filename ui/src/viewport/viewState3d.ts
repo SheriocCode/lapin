@@ -6,12 +6,14 @@
  * view's own camera and box (the project's) are used only when nothing was kept for it this session.
  */
 
-import type { CameraPose } from './camera';
+import type { CameraApi, CameraPose, CameraState } from './camera';
 import type { SectionBox } from './sectionBox';
 
 export interface Kept3d {
   pose?: CameraPose;
   ortho?: boolean;
+  zoom?: number;
+  fov?: number;
   /** Two-point perspective (decision 3132). */
   twoPoint?: boolean;
   /** The section box; null: switched off (kept as off). */
@@ -27,6 +29,20 @@ export const key3d = (view3dId: string | null | undefined): string => view3dId ?
 export function remember3d(key: string, patch: Kept3d): void { kept.set(key, { ...kept.get(key), ...patch }); }
 export function recall3d(key: string): Kept3d | undefined { return kept.get(key); }
 export function forget3d(): void { kept.clear(); current = undefined; }
+
+export function captureCamera(c: CameraState): Kept3d {
+  return {
+    pose: { azimuth: c.azimuth, pitch: c.pitch, distance: c.distance, target: { ...c.target } },
+    ortho: c.ortho, twoPoint: Boolean(c.twoPoint), zoom: c.zoom, fov: c.fov,
+  };
+}
+
+export function restoreCamera(api: CameraApi | null, kept?: Kept3d): void {
+  if (!api || !kept?.pose) return;
+  api.setOrtho(Boolean(kept.ortho), { zoom: kept.zoom, fov: kept.fov });
+  api.setTwoPoint?.(Boolean(kept.twoPoint));
+  api.orbitTo(kept.pose, false);
+}
 
 /** Whether `key` is not the 3D view the viewport showed last (also true for the first mount of a project); remembers it. */
 export function changed3d(key: string): boolean {
@@ -56,6 +72,6 @@ export function forgetPose(key: string): void {
   const k = kept.get(key);
   if (!k) return;
   const rest: Kept3d = { ...k };
-  delete rest.pose; delete rest.ortho; delete rest.twoPoint;
+  delete rest.pose; delete rest.ortho; delete rest.twoPoint; delete rest.zoom; delete rest.fov;
   kept.set(key, rest);
 }

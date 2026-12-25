@@ -7,6 +7,8 @@ import { makeGraph, kinds, newNode } from '../../ui/src/modules/scan/production/
 import { arrange } from '../../ui/src/modules/scan/production/flow/graph.ts'
 import { insist, kindsParam, record, schedule, string } from './policy.ts'
 import { root } from './native.ts'
+import { codexModel, codexPlan } from './codex.ts'
+import { codexAvailable } from './codexClient.ts'
 import { codeModel, findOpenCode, consult } from './opencode.ts'
 
 const inference = process.env.STUDIO_INFERENCE_DIR || join(root,'.artifacts/studio/inference')
@@ -14,8 +16,12 @@ const weights = join(inference,'Qwen3-4B-Q4_K_M.gguf')
 const runtime = join(inference,'node_modules/node-llama-cpp/dist/index.js')
 const openai = process.env.STUDIO_OPENAI_URL
 const ollama = process.env.STUDIO_OLLAMA_MODEL
-export function providers() {
+const codex = { available:codexAvailable, plan:codexPlan }
+export function providers(client=codex) {
   const choices: StudioState['providers']=[]
+  if (client.available()) choices.push({id:'codex',name:'Codex',model:codexModel,local:false})
+  // An unconfigured installation must never send a new task to another remote model by default.
+  choices.push({id:'local',name:'规则解析',model:'无需模型',local:true})
   if (findOpenCode()) choices.push({id:'opencode', name:'OpenCode',model:codeModel,local:false})
   if (existsSync(weights) && existsSync(runtime)) choices.push({id:'qwen', name:'本机推理',model:'Qwen3 · 4B',local:true})
   if (ollama) choices.push({id:'ollama', name:'Ollama',model:ollama,local:true})
@@ -23,7 +29,6 @@ export function providers() {
     const host = new URL(openai)
     choices.push({id:'openai',name:'OpenAI 兼容接口',model:process.env.STUDIO_OPENAI_MODEL,local:['127.0.0.1','localhost','[::1]'].includes(host.hostname)})
   }
-  choices.push({id:'local', name:'本地规则',model:'几何规则',local:true})
   return choices
 }
 
@@ -74,8 +79,25 @@ function serialized(prompt: string) {
   queue=result.then(()=>{},()=>{})
   return result
 }
-async function interpret(provider:Planner, prompt:string) {
+async function interpret(provider:Planner, prompt:string, client:typeof codex, signal?:AbortSignal) {
   if (provider==='local') return {}
+  if (provider==='codex') {
+    const fields=Object.keys(schema.properties)
+    const proposal=await client.plan(system+'\n请通过规划工具提交所有字段。未要求分组或正交时相应布尔值填 false。\n'+prompt,{
+      type:'object',additionalProperties:false,required:fields,
+      properties:{...schema.properties,kinds:{...schema.properties.kinds,items:{type:'string',enum:Object.keys(kinds)}}},
+    },signal)
+    // Reject malformed tool results before keyword parsing could turn them into an apparent success.
+    insist(record(proposal) && Object.keys(proposal).length===fields.length &&
+      Object.entries(schema.properties).every(([key,field])=>{
+        const value=proposal[key]
+        if (field.type==='array') return Array.isArray(value) && (!value.length || kindsParam(value).length===value.length)
+        if (field.type==='number') return typeof value==='number' && Number.isFinite(value) && (value===-1 || value>=0)
+        return typeof value===field.type
+      }) && typeof proposal.title==='string' && proposal.title.trim(),
+      'Codex 提交的规划参数无效，请重新规划。',502)
+    return proposal
+  }
   if (provider==='opencode') return await consult('plan',{assignment:prompt,
     guidance:'Explicitly include slab for 楼板, column for 柱 and beam for 梁. Only change requested options. Leave other numbers unset.'})
   if (provider==='qwen') return await serialized(prompt)
@@ -108,15 +130,17 @@ function percent(text: string, pattern: string) {
   return Number(match[1]) * (!match[2] && Number(match[1])<=1 ? 100 : 1)
 }
 
-export async function plan(agents:Agent[],input:{prompt:string;graph?:Graph;provider:Planner;allowRemote?:boolean}) {
+export async function plan(agents:Agent[],input:{prompt:string;graph?:Graph;provider:Planner;allowRemote?:boolean;signal?:AbortSignal},client=codex) {
+  input.signal?.throwIfAborted()
   const prompt=string(input.prompt,2000,'任务描述')
-  const engine=providers().find(p=>p.id===input.provider)
+  const engine=providers(client).find(p=>p.id===input.provider)
   insist(engine,'所选推理服务未配置')
   insist(engine.local || input.allowRemote===true,'使用远程接口前请确认允许发送任务文字。')
   const graph=input.graph ? structuredClone(input.graph) : makeGraph(agents)
   schedule(graph,agents)
   const lead=agents.find(a=>a.id==='lead')
-  const model=await interpret(engine.id, (lead?.instructions?'统筹指令：'+lead.instructions+'\n':'')+'用户任务：'+prompt)
+  const model=await interpret(engine.id, (lead?.instructions?'统筹指令：'+lead.instructions+'\n':'')+'用户任务：'+prompt,client,input.signal)
+  input.signal?.throwIfAborted()
   insist(record(model),'模型返回内容不符合工作流格式，请切换本地规则重试')
   const numeric=(v:unknown)=>typeof v==='number' && v>=0 ? v : undefined
   const types=Object.keys(selectors) as Kind[]
@@ -196,5 +220,6 @@ export async function plan(agents:Agent[],input:{prompt:string;graph?:Graph;prov
   const session=engine.id==='opencode'?model.session:undefined
   const trace=engine.id==='opencode'?model.trace:undefined
   const comment=engine.id==='opencode' && typeof model.comment==='string' ? model.comment.slice(0,250) : undefined
-  return {title,graph:output,note,comment,trace,session,planner:engine.id==='opencode'?'OpenCode · '+engine.model:engine.model}
+  const planner=engine.id==='codex'||engine.id==='opencode'?engine.name+' · '+engine.model:engine.id==='local'?engine.name:engine.model
+  return {title,graph:output,note,comment,trace,session,planner}
 }

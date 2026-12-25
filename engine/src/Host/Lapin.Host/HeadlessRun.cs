@@ -161,8 +161,24 @@ public static class HeadlessRun
         {
             answer = new JsonObject { ["ok"] = false, ["error"] = ex.Message };
         }
+        return await WriteAnswer(answer, outPath);
+    }
+
+    internal static Task<int> StartupFailure(string message, string? outPath) =>
+        WriteAnswer(new JsonObject { ["ok"] = false, ["error"] = message }, outPath);
+
+    static async Task<int> WriteAnswer(JsonObject answer, string? outPath)
+    {
         var json = answer.ToJsonString();
-        if (outPath != null) await File.WriteAllTextAsync(outPath, json);
+        if (outPath != null)
+        {
+            try { await File.WriteAllTextAsync(outPath, json); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine("lapin: error: Cannot write the --out file. Check its directory and permissions.");
+                return 1;
+            }
+        }
         else { Console.Out.Write(json); Console.Out.Flush(); }
         return answer["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var b) && b ? 0 : 1;
     }

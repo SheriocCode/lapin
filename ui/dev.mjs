@@ -6,12 +6,16 @@ import { join, resolve } from 'node:path'
 import { createServer as createVite } from 'vite'
 
 const root = resolve(import.meta.dirname, '..')
+const port = Number(process.env.STUDIO_PORT || 5190)
+// An editor holds its DLLs on Windows. A second dev server must never rebuild
+// the first one's module directory, even if both use the same checkout.
+const slot = port === 5190 ? '' : String(port)
 process.env.LAPIN_STUDIO_DEV = '1'
-process.env.LAPIN_STUDIO_WORKER ??= join(root, 'studio/worker/bin/StudioDev/net10.0/Studio.Worker.dll')
+process.env.LAPIN_DEV_SLOT = slot
+process.env.LAPIN_STUDIO_WORKER ??= join(root, 'studio/worker/bin/StudioDev' + slot, 'net10.0/Studio.Worker.dll')
 const { createStudio } = await import('../studio/server/main.ts')
 const { closeEditors, engineAddress } = await import('../studio/editor/bridge.ts')
 
-const port = Number(process.env.STUDIO_PORT || 5190)
 const host = '127.0.0.1'
 const origin = 'http://' + host + ':' + port
 const nonce = randomBytes(24).toString('base64')
@@ -20,7 +24,7 @@ let vite
 async function dev() {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid STUDIO_PORT')
   process.env.VITE_LAPIN_AGENTS = '1'
-  process.env.LAPIN_PRODUCT_FILE = join(root, '.artifacts/dev-engine/product.json')
+  process.env.LAPIN_PRODUCT_FILE = join(root, '.artifacts/dev-engine' + slot, 'product.json')
   const ui = {
     ready: false,
     nonce,

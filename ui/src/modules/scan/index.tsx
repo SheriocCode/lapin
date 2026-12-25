@@ -15,6 +15,9 @@ import { Detect3D, DetectPlan } from './DetectGhost';
 import { scanAssistant } from './assistantEnv';
 import { agentsEnabled, pages, labels, type ScanPage } from './agentState';
 import { ScanView } from './agentSlots';
+import { CodexWallGhost3D } from './codexWall';
+import { Revision3D } from './production/revisionView';
+import { DirectCloud3D } from './production/DirectCloud';
 import { agentRibbon } from './agentRibbon';
 import { addPhrases } from '../../i18n';
 
@@ -58,7 +61,7 @@ const scan: LapinModule = {
   }],
   dialogs: { scanDeviation: ScanDialog, scanDetect: DetectPanel },
   overlays: [ScanMapCard],
-  overlays3d: [ScanMap3D, Detect3D],
+  overlays3d: [ScanMap3D, Detect3D, ...(agentsEnabled ? [CodexWallGhost3D, DirectCloud3D, Revision3D] : [])],
   planOverlays: [DetectPlan],
   // The model assistant's scan tools (S3): the desktop's only, left out of the web build with the assistant.
   assistant: import.meta.env.VITE_ENGINE !== 'worker' ? scanAssistant : undefined,
