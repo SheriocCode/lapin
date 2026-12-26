@@ -35,7 +35,7 @@ test('Lapin 本地规划、工具授权、分支连线、模板复用、运行�
       assert.ok(reply.ok(), result.error)
       return result
     }
-    const res = await page.goto(origin + '/?view=task&project=' + project.id, { waitUntil: 'domcontentloaded' })
+    const res = await page.goto(origin + '/?view=task&workflow=1&project=' + project.id, { waitUntil: 'domcontentloaded' })
     assert.ok(res.ok(), 'Build Lapin with Scan2BIM enabled before running this test')
     await page.locator('[data-scan-view="task"]').waitFor({ timeout: 90000 })
     const prompt = '只建模墙体，墙厚 210 mm，置信度 0%，容差 25 mm。'

@@ -54,6 +54,20 @@ test('only the clean, local Lapin document in the current session can enter proj
   await rejected(/打开/)
   if (!editorAvailable()) return t.skip('Lapin.Host not built')
   try {
+    await t.test('stopping Studio discards unsaved edits without overwriting the saved file', async () => {
+      const {createStudio}=await import('../server/main.ts')
+      const app=createStudio(0)
+      const {url}=await engineAddress()
+      const path=join(scratch,'stop-test.lapin')
+      await command(url,'project.new',{plain:true})
+      await command(url,'project.save',{path})
+      const before=readFileSync(path)
+      await command(url,'doc.execute',{command:'project.setInfo',args:{name:'未保存'}})
+      await rejected(/未保存/)
+      await app.prepareStop()
+      await rejected(/打开/)
+      assert.deepEqual(readFileSync(path),before)
+    })
     const { url } = await engineAddress()
     await command(url, 'project.new', {plain:true})
     await rejected(/保存/)
@@ -127,6 +141,6 @@ test('only the clean, local Lapin document in the current session can enter proj
     }
     await rejected(/独立本地文件/)
   } finally {
-    await closeEditors(true)
+    await closeEditors()
   }
 })

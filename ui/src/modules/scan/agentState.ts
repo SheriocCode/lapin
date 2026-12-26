@@ -13,6 +13,10 @@ export const labels: Record<ScanPage, string> = { task: '流程预览', flow: '�
 export function scanPage(view:string):ScanPage|undefined {
   return (Object.keys(pages) as ScanPage[]).find(key=>pages[key]===view);
 }
+export function workflowView(view:string) {
+  const page=scanPage(view)
+  return !!page && page!=='versions'
+}
 export const useCodexDock=create<{open:boolean}>(()=>({open:false}));
 export function showCodex(){
   usePanels.setState({propsOpen:true,overlay:null});
@@ -29,7 +33,7 @@ export function showScan(page:ScanPage, workflowPreview=false) {
     // Keep the existing pane (including a saved camera) when opening a dock.
     useUi.setState({
       ...(state.view==='3d'?{}:emptyPane('3d')),tab:'scanAgent',
-      viewTabs:state.viewTabs.filter(t=>t.view!==pages.task),
+      viewTabs:state.viewTabs.filter(t=>!workflowView(t.view)),
     })
   }else useUi.setState({ ...emptyPane(pages[page]), tab: 'scanAgent', tool: null });
   if (page==='review' || page==='task') {
@@ -65,10 +69,12 @@ export function showHistory() {
 export interface ScanSlots {
   direct?: { bar: ReactNode; history: ReactNode; panel: ReactNode };
   views:Record<ScanPage,ReactNode>;
+  clouds?:ReactNode;
   browser:ReactNode;
   right:ReactNode;
   status:ReactNode;
   revision:string;
+  workflow:boolean;
   canDiscuss:boolean;
   codex?:ReactNode;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, CircleDot, CloudUpload, Copy, Download, FolderOpen, GitBranch, Layers, ListChecks, Play, ScanLine, Workflow } from 'lucide-react'
 import { refreshRibbon } from '@lapin/platform/ribbonTick'
-import { useAstraDock, AgentContext, pages, scanPage, showAstra, showCodex, showScan, useAgentCommand, type AgentCommand, type ScanPage as Page } from '../agentState'
+import { workflowView, useAstraDock, AgentContext, pages, scanPage, showAstra, showCodex, showScan, useAgentCommand, type AgentCommand, type ScanPage as Page } from '../agentState'
 import { liveScanEnv } from '../assistantEnv'
 import { watchSelectionTools } from '../agentSelection'
 import { currentDirectCopy, currentWorkCopy, openWorkCopy, saveWorkCopy } from '../workCopy'
@@ -14,6 +14,8 @@ import { CodexPanel } from './CodexPanel'
 import { Sidebar, Templates, Projects, Versions } from './Workspace'
 import { Direct, draftKind, draftNumber } from './Direct'
 import { AstraPanel, ModelBar } from './AstraWorkspace'
+import { summaryOf, sourcesOf } from './scanSources'
+import { CloudTree } from './CloudTree'
 import { SurveyCloud } from './DirectCloud'
 import { endPair } from './revisionView'
 import { Downloads, Pending, RunPanel } from './Production'
@@ -35,15 +37,28 @@ export default function Controller({children}:{children:ReactNode}) {
   // Subscribe after module initialization. The ribbon also loads through the scan store.
   useEffect(watchSelectionTools,[])
   const {state,offline,refresh}=useStudio()
+  const [importInto,setImport]=useState<{id:string;manage?:boolean}>()
+  const openProjects=(id?:string,manage=false)=>setImport(id===undefined?undefined:{id,manage})
   const [project,setProject]=useState(()=>new URLSearchParams(location.search).get('project')||localStorage.getItem('lapin.studio.project')||'')
   const [target,setTarget]=useState(()=>new URLSearchParams(location.search).get('run')||'')
   if(!state) return offline?<><div className="notice" role="alert">点云服务未连接 <button className="btn" onClick={refresh}>重新连接</button></div>{children}</>:<div className="notice" role="status">正在载入本机项目…</div>
   const source=state.runs.find(r=>r.id===target)?.project||project
   const p=state.projects.find(p=>p.id===source)??state.projects.find(p=>p.available)??state.projects[0]
-  return <Desk key={p?.id||'start'} p={p} state={state} offline={offline} refresh={refresh} initial={target}
-    choose={(id,run='')=>{setProject(id);setTarget(run);localStorage.setItem('lapin.studio.project',id)}}>
+  function choose(id:string,run='') {setProject(id);setTarget(run);localStorage.setItem('lapin.studio.project',id)}
+  return <><Desk key={p?.id||'start'} openProjects={openProjects} p={p} state={state} offline={offline} refresh={refresh} initial={target}
+    choose={choose}>
     {children}
   </Desk>
+    {importInto!==undefined&&<div data-no-i18n className="ls-dialog-host">
+      <Projects state={state} initial={importInto.id} manage={importInto.manage?importInto.id:undefined} refresh={refresh} close={()=>openProjects(undefined)} select={(id,imported)=>{
+        openProjects(undefined)
+        if(id!==p?.id) choose(id)
+        const sameCopy=currentDirectCopy(useSession.getState().doc?.path??'')?.project===id
+        if(!imported||id!==p?.id||(!useAstraDock.getState().directTask&&!sameCopy)) showScan('task')
+        if(imported) useAstraDock.setState({history:false})
+      }}/>
+    </div>}
+  </>
 }
 
 type Revisions=Record<string,Change>
@@ -61,18 +76,17 @@ function combine(base:Revisions,edits:Revisions) {
   return next
 }
 
-function Desk({p,state,offline,refresh,choose,children,initial}:{
+function Desk({p,state,offline,refresh,choose,children,initial,openProjects}:{
+  openProjects:(project:string,manage?:boolean)=>void
   p?:Project;state:StudioState;offline:boolean;refresh:()=>Promise<void>;choose:(id:string,run?:string)=>void
   children:ReactNode;initial:string
 }) {
-  const recent=state.runs.find(r=>r.project===p?.id)
   const latest=p?.direct?.[0]
   const linked=p?.direct?.find(d=>d.id===initial)
-  const first=initial==='new'||linked?undefined:state.runs.find(r=>r.project===p?.id&&r.id===initial)
-    ??(latest && latest.started>(recent?.created??0)?undefined:recent)
+  // Only a link to a specific historical job can restore its workflow.
+  const first=initial&&initial!=='new'&&!linked?state.runs.find(r=>r.project===p?.id&&r.id===initial):undefined
   const [directId,setDirectId]=useState(initial==='new'?'':linked?.id??latest?.id??'')
   const [id,setId]=useState(first?.id||'')
-  const [astra,setAstra]=useState(!p||!!p.direct?.length||/\.laz$/i.test(p.file))
   const r=useMemo(()=>withSlabHistory(state.runs.find(r=>r.project===p?.id&&r.id===id),state.runs),[state.runs,p?.id,id])
   const view=useUi(s=>s.view)
   const native=useUi(s=>s.selection)
@@ -92,17 +106,18 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
   const [commission,setCommission]=useState('')
   const [notes,setNotes]=useState<Record<string,string>>({})
   const tasks=useAstraDock(s=>s.tasks)
-  const directView=!!tasks&&view==='3d'&&astra&&!r
+  const directView=!!tasks&&view==='3d'&&!r
+  const workflow=workflowView(view)||(!page&&!!current&&!directView)
   // Legacy links also name workflow jobs. Only those jobs need their ROI
   // editor, progress meshes and workflow-specific preview controls.
   useEffect(()=>{
-    if(tasks&&view==='3d'&&(!astra||r))showScan('task',true)
-  },[tasks,view,astra,r])
+    if(tasks&&view==='3d'&&r)showScan('task',true)
+  },[tasks,view,r])
   useEffect(()=>{
     useAstraDock.setState({directTask:directView})
     refreshRibbon()
     return ()=>{useAstraDock.setState({directTask:false});refreshRibbon()}
-  },[directView])
+  },[directView,workflow])
   const draft=directView?p?.direct?.find(d=>d.id===directId):undefined
   const [modal,setModal]=useState('')
   const [busy,setBusy]=useState('')
@@ -165,12 +180,15 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
       search.set('run',model.id)
     }else if(id||page) search.set('run',id||'new');else search.delete('run')
     if(page||model||directView) search.set('view',page??'task');else search.delete('view')
+    if(page==='task'&&!id)search.set('workflow','1');else search.delete('workflow')
     if(selected&&page)search.set('element',selected);else search.delete('element')
     history.replaceState(null,'',location.pathname+(search.size?'?'+search:'')+location.hash)
   },[id,page,p?.id,selected,directView,directId,attached?.project,model?.id])
   useEffect(()=>{
-    if(p?.available&&!p.scan&&!p.error) void api('index',{project:p.id}).catch(e=>tell(e.message,true))
-  },[p?.id,p?.available,p?.scan,p?.error])
+    if (!p) return
+    for (const s of sourcesOf(p)) if(s.available&&!s.scan&&!s.error&&s.progress==null)
+      void api('index',{project:p.id,source:s.id}).catch(e=>tell(e.message,true))
+  },[p])
   useEffect(()=>{
     if(page||!native||!current||current.id!==id)return
     const key=current.elements.find(e=>e.modelId===native)?.key
@@ -185,11 +203,11 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
 
   function move(tab:Page) {
     if(tab==='task')endPair()
-    showScan(tab,tab==='task'&&(!astra||!!r))
+    showScan(tab,tab==='task'&&(workflow||!!r))
   }
   function showDirect(key:string){
     if(lock.current)return
-    setAstra(true);setDirectId(key);setId('');setSelected(undefined);setFocus(undefined)
+    setDirectId(key);setId('');setSelected(undefined);setFocus(undefined)
     setCompareRun('');setFollow(false);endPair()
     showScan('task')
   }
@@ -204,12 +222,8 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
   }
   function open(target='',tab:Page='task',copy?:LocalDraft) {
     if(lock.current){tell('请等待当前操作完成。');return}
-    if(!target) {
-      setPlan(copy??blank())
-      setDirectId('')
-      if(copy)setAstra(false)
-    }
-    if(!target&&tab==='task'&&!copy&&(!p||p.direct?.length||/\.laz$/i.test(p.file)))showDirect('')
+    if(copy)setPlan(copy)
+    if(!target&&tab==='task'&&!copy)showDirect('')
     else if(!target&&tab==='task'){setId('');showScan('task',true)}
     else if(id!==target) switchTo(target,tab)
     else move(tab)
@@ -399,7 +413,7 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
       else {choose(current.project,res.id);move('task')}
     })
   }
-  const sources=()=>setModal('sources')
+  const sources=()=>openProjects('')
   const downloads=()=>ready?setModal('downloads'):tell('任务完成后可以导出草稿。')
   const toTask=()=>move('task')
   const toFlow=()=>move('flow')
@@ -412,13 +426,13 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
   async function loadEditor(draft?:string,modelId?:string,project=p){
       if(draft&&project){
         await openWorkCopy(draft,modelId,project.id)
-        if(p?.id===project.id){setId('');setAstra(true);setDirectId(draft)}
+        if(p?.id===project.id){setId('');setDirectId(draft)}
         showAstra()
       }
       else await openWorkCopy(id,r?.elements.find(e=>e.key===selected)?.modelId)
       // The task list stays in the native docks. Only legacy graph jobs
       // have a dedicated mesh preview, workflow and element review tab.
-      useUi.setState(s=>({tab:'scanAgent',viewTabs:draft?s.viewTabs.filter(t=>t.view!==pages.task):[...s.viewTabs,...(['task','flow','review'] as const)
+      useUi.setState(s=>({tab:'scanAgent',viewTabs:draft?s.viewTabs.filter(t=>!workflowView(t.view)):[...s.viewTabs,...(['task','flow','review'] as const)
         .filter(t=>!s.viewTabs.some(v=>v.view===pages[t]))
         .map(t=>({view:pages[t],storeyId:null,drawingViewId:null,sheetId:null,scheduleId:null,planViewId:null,view3dId:null}))]}))
       if(!draft)tell('正在编辑工作副本。完成后使用「保存并复测」提交新草稿。')
@@ -430,7 +444,7 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
       try {
         const result=await api<{id:string}>('direct/attach',{project:p.id,file:snapshotName,confirm:true})
         await refresh()
-        setAstra(true);setDirectId(result.id);setId('');setModal('')
+        setDirectId(result.id);setId('');setModal('')
         const doc=useSession.getState().doc
         if(doc?.path!==snapshotPath||doc.dirty){tell('副本已建立，当前文档有变化，请从任务记录打开。');return}
         await loadEditor(result.id,undefined,p)
@@ -465,6 +479,7 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
     tell(mode==='section'?'已读取三维剖切框的世界坐标范围。':'已使用所选构件范围，水平外扩 350 mm，竖向外扩 150 mm。')
   }
   function respond(command:AgentCommand) {
+    if(command==='task'&&!workflow&&!model){showDirect(directId);return}
     if(command==='task'&&model&&source){
       if(source.id!==p?.id)choose(source.id,model.id)
       showDirect(model.id)
@@ -486,7 +501,7 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
       case 'templates':setModal('templates');break
       case 'copy':if(r)duplicate('flow');else tell('请先选择已提交的任务。');break
       case 'run':if(r)tell('已提交的流程保留原始记录。请点击「复制任务」调整后再运行。')
-        else if(directView)tell('请在任务面板确认 Astra 委托，或切换到工作流。')
+        else if(!workflow)tell('请在右侧 Astra 确认本次委托。')
         else if(p?.scan)direct();else sources()
         break
       case 'selection':case 'section':fromModel(command);break
@@ -511,8 +526,8 @@ function Desk({p,state,offline,refresh,choose,children,initial}:{
     commandHandler.current(command)
   },[received])
 
-  const unavailable=!p||!p.scan||p.error?<div className="ls-empty">
-            {!p?<><CloudUpload/><h2>导入点云，开始建模</h2><p>选择一份本机点云，或把文件拖入项目窗口。</p>
+  const unavailable=!p||!p.available||!p.scan||p.error?<div className="ls-empty">
+            {!p?<><CloudUpload/><h2>导入点云，开始建模</h2><p>选择一份或多份本机点云，也可直接拖入项目窗口。</p>
               <button className="ls-btn primary" onClick={sources}><FolderOpen/>点云项目</button></>:
             !p.available||p.error?<><AlertCircle/><h3>{p.name}</h3><p>{p.error||'项目源文件已移动。'}</p>
               <div className="ls-line"><button className="ls-btn" onClick={sources}>点云项目</button>{p.available&&<button className="ls-btn" onClick={()=>void act('index',()=>api('index',{project:p.id}))}>重新索引</button>}</div></>:
@@ -541,10 +556,7 @@ null
       </>:ready?<><button className="ls-btn flat" onClick={downloads}><Download/>导出</button>
         {view==='review'?<button className="ls-btn" disabled={!!busy} onClick={()=>goEditor()}>编辑副本<ArrowRight/></button>:
           <button className="ls-btn" onClick={goReview}>{selected?'审查 '+selected:'检查模型'}<ArrowRight/></button>}</>:
-          !r&&view==='task'&&/\.laz$/i.test(p?.file||'')?<div className="ls-diffToggle" role="group" aria-label="建模方式">
-            <button aria-pressed={false} disabled={!!busy} onClick={()=>showDirect('')}>Astra 直建</button>
-            <button aria-pressed={true} disabled={!!busy} onClick={()=>setAstra(false)}>工作流</button>
-          </div>:!r&&<button className="ls-btn" disabled={!!busy||!p?.available} onClick={direct}><Play/>运行{plan.working?'当前':'默认'}流程</button>}
+          !r&&<button className="ls-btn" disabled={!!busy||!p?.available} onClick={direct}><Play/>运行{plan.working?'当前':'默认'}流程</button>}
     </div>
   }
   function scene(reviewing:boolean) {
@@ -587,16 +599,17 @@ null
       showDirect={showDirect}/>,
   }
   const browser=reviewing&&r?<ReviewList key={id} run={r} changes={changes} selected={selected} select={pick} downloads={downloads}/>:
-    <Sidebar state={state} page={page??'task'} project={p} run={r} open={open} move={move} sources={sources}
+    <Sidebar workflow={workflow} state={state} page={page??'task'} project={p} run={r} open={open} move={move} sources={sources}
       directId={directView?directId:model?.id} showDirect={showDirect}
       model={source?.id===p?.id?model:undefined} edit={key=>openEditor(key)}/>
   const right=directView&&unavailable?unavailable:!p?.scan?<div className="ls-empty"><CloudUpload/>选择点云开始建模
     <button className="ls-btn" onClick={sources}>点云项目</button></div>:
     reviewing&&r?<ReviewPanel key={id} {...{r,p,selected,changes,setChanges,busy,controls}} comparing={!!alternative||columns||baseline||!!slab} select={pick} edit={goEditor} submit={decide} ask={state.providers.some(x=>x.id==='codex')?showCodex:toTask} inspect={inspect} open={run=>open(run,'review')}/>:
-    r?<RunPanel key={id} {...{r,busy,ask,downloads,controls}} focus={selected} providers={state.providers}
+    r&&workflow?<RunPanel key={id} {...{r,busy,ask,downloads,controls}} focus={selected} providers={state.providers}
       pick={pick} refine={canRevise?refine:undefined} stage={canRevise?stage:undefined} viewFlow={toFlow} operate={decide} review={goReview} copy={()=>duplicate('task')}/>:
-      directView?<Direct p={p} current={source?.id===p.id?model?.id:undefined} refresh={refresh} goal={commission} setGoal={setCommission}
-        workflow={()=>{setAstra(false);showScan('task',true)}} selected={directId} select={setDirectId} enabled={!!state.directEnabled&&!offline} busy={!!busy} open={openEditor}/>:
+      directView?<Direct key={p.id+'/'+directId} hasInputs={!!state.inputLibrary} p={p} current={source?.id===p.id?model?.id:undefined} refresh={refresh} goal={commission} setGoal={setCommission}
+        selected={directId} select={setDirectId} enabled={!!state.directEnabled&&!offline} busy={!!busy} open={openEditor}/>:
+      !workflow?<div className="ls-empty"><button className="ls-btn" onClick={()=>showDirect(directId)}>在三维中查看任务</button></div>:
       <Pending {...{p,box,graph,state,busy,provider}} proposal={plan.proposal} prompt={plan.prompt} working={plan.working}
         setPrompt={prompt=>setPlan(prev=>({...prev,prompt,proposal:undefined}))}
         setBox={box=>setPlan(prev=>({...prev,box}))} run={direct} plan={generate} edit={toFlow}
@@ -619,10 +632,11 @@ null
     notify('已切回来源副本。请重新选择相关对象，核对要求后再委托。')
   })
   const sameModel=source&&model&&path&&(!directView||source.id===p?.id)
+  const displayed=sameModel?source:directView?p:undefined
   const taskBar=<div className="astra-bar" data-no-i18n>
     <button className="ls-survey-project" onClick={sources} title="切换点云项目"><FolderOpen size={15}/><span className="ls-ell">{p?.name??'选择点云'}</span></button>
-    <span>{p?.scan?count(p.scan.points)+' 点':status}</span>
-    {p&&p.scan&&p.available&&!p.error&&<SurveyCloud project={p}/>}
+    <span>{p?summaryOf(p):status}</span>
+    {p&&<SurveyCloud project={p}/>}
   </div>
   const workspace=directView||sameModel?{
     bar:sameModel?<ModelBar key={path} p={source} draft={model}/>:taskBar,
@@ -634,16 +648,13 @@ null
       enabled={!!state.directEnabled&&!offline} goal={notes[path]??''}
       setGoal={value=>setNotes(s=>({...s,[path]:value}))}/>:right,
   }:undefined
-  return <AgentContext.Provider value={{views,browser,right,direct:workspace,status:page||current?summary:null,
-    codex:<CodexPanel project={directView?p:source??p} page={page} run={model?undefined:r} selected={model?undefined:selected} box={(directView?p:source)?.scan?.bounds??box} comparing={!!compareRun}
+  return <AgentContext.Provider value={{views,browser,right,direct:workspace,
+    clouds:displayed&&<CloudTree key={displayed.id} project={displayed} manage={()=>openProjects(displayed.id,true)} append={()=>openProjects(displayed.id)}/>,status:page||current?summary:null,
+    codex:<CodexPanel project={directView?p:source??p} page={workflow?page:undefined} run={workflow?r:undefined} selected={workflow?selected:undefined} box={(directView?p:source)?.scan?.bounds??box} comparing={!!compareRun}
       controls={controls} refresh={refresh} edit={goEditor} model={state.providers.find(x=>x.id==='codex')?.model}/>,
-    revision:id+':'+received,canDiscuss:!!current||!!workspace}}>
+    workflow,revision:id+':'+received,canDiscuss:!!current||!!workspace}}>
     {children}
     <div data-no-i18n className="ls-dialog-host">
-      {modal==='sources'&&<Projects state={state} refresh={refresh} close={()=>setModal('')} select={target=>{
-        if(target!==p?.id) choose(target)
-        setModal('');showScan('task')
-      }}/>}
       {modal==='templates'&&<Templates state={state} close={()=>setModal('')} show={!!r}
         save={async name=>{await api('template',{name,graph});await refresh();tell('工作流已保存。')}}
         remove={async id=>{await api('template',{id,remove:true});await refresh()}}
@@ -664,11 +675,11 @@ null
             <label className="ls-line"><input type="checkbox" checked={aligned} onChange={e=>setAligned(e.target.checked)}/>确认工程与点云使用相同原点、朝向与米制坐标</label>
             <button className="ls-btn primary full" disabled={!!busy||!aligned||dirty||path!==snapshotPath} onClick={attach}>
               {busy==='attach'?'正在重开验证…':'关联点云并打开副本'}<ArrowRight/></button>
-          </>:<p>可以对已有模型运行同坐标的点云复测。Astra 修订目前需要 LAZ 项目。</p>}
+          </>:<p>Astra 修订需要关联已索引的 LAZ 点云。{(workflow||r)&&'也可以在当前任务中复测已有工程。'}</p>}
           {(dirty||snapshotPath!==path)&&<p className="ls-warning">工程已改变，请保存后重新接入。</p>}
           {attachError&&<p role="alert">{attachError}</p>}
           <div className="ls-line">
-            {!p.versions.length&&<button className="ls-btn" disabled={!!busy||dirty||snapshotPath!==path} onClick={reviewSaved}>复制并复测</button>}
+            {(workflow||r)&&!p.versions.length&&<button className="ls-btn" disabled={!!busy||dirty||snapshotPath!==path} onClick={reviewSaved}>复制并复测</button>}
             <button className="ls-btn ls-push" disabled={!!busy} onClick={()=>setModal('')}>取消</button></div>
         </div>
       </Modal>}

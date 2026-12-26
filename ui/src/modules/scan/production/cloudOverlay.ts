@@ -2,14 +2,24 @@ import { create } from 'zustand';
 import { Box3, Vector3, type Scene } from 'three';
 import type { SessionState } from '@lapin/engine/session';
 import { decodeCloud, SurveyPoints, type Cloud, type Display } from './viewer/cloud';
+import { budgets, sourcesOf } from './scanSources';
+import type { Stream } from './scanStream';
+import type { Project, ScanSource } from './types';
 import { checkDirectPath } from '../workCopy';
 
-export type Preview = { project: string; path: string | null; cloud: Cloud };
+export type Layers = { project: string; hidden: string[]; solo?: string };
+export function visibleSources(project: Project, layers?: Layers) {
+  return sourcesOf(project).filter(s => s.available && s.scan?.samples && !s.error &&
+    (layers?.project !== project.id || (layers.solo && sourcesOf(project).some(x=>x.id===layers.solo&&x.scan&&x.available) ? layers.solo === s.id : !layers.hidden.includes(s.id))));
+}
+export type Preview = { project: string; path: string | null; cloud: Cloud | Stream };
 export type Appearance = Pick<Display, 'size' | 'color' | 'opacity'> & { through: boolean };
 
 export const useCloudOverlay = create<{
   visibility?: { project: string; on: boolean };
+  layers?: Layers;
   framed?: string;
+  drawn?: number;
   preview?: Preview;
   style: Appearance;
 }>(() => ({
@@ -34,16 +44,59 @@ export async function readPreview(project: string, id: string, samples: number, 
 }
 
 export async function readSurvey(project: string, samples: number, signal: AbortSignal): Promise<Cloud> {
+  return decodeCloud(await readSamples(project, project, samples, signal));
+}
+
+async function readSamples(project: string, source: string, samples: number, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (!/^[a-f0-9]+$/.test(project)) throw new Error('点云项目编号无效。');
-  const res = await fetch('/api/projects/' + project + '/cloud.bin', {
+  if (![project, source].every(v => /^[a-f0-9]+$/.test(v))) throw new Error('点云项目编号无效。');
+  const part = source === project ? '' : '/scans/' + source;
+  const res = await fetch('/api/projects/' + project + part + '/cloud.bin', {
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   });
   if (!res.ok) throw new Error('点云预览读取失败，请检查项目索引。');
   const data = await res.arrayBuffer();
   signal.throwIfAborted();
   if (data.byteLength !== samples * 16) throw new Error('点云预览与索引不一致，请重新索引。');
-  return decodeCloud(data);
+  return data;
+}
+
+// Keep each XYZ + packed RGBA record intact. Only one additional source
+// buffer is needed at a time, irrespective of the number of references.
+export async function readLayers(project: string, draft: string | undefined, sources: ScanSource[],
+  signal: AbortSignal, report: (message: string) => void) {
+  if (draft) await checkDirectPath(project, draft);
+  if (sources.length === 1) {
+    const s = sources[0];
+    return decodeCloud(await readSamples(project, s.id, s.scan!.samples, signal));
+  }
+  const counts = budgets(sources.map(s => s.scan!.samples));
+  const out = new Uint32Array(4 * counts.reduce((a,b) => a+b, 0));
+  let offset = 0;
+  for (const [i, s] of sources.entries()) {
+    const n = s.scan!.samples, take = counts[i];
+    try {
+      const data = new Uint32Array(await readSamples(project, s.id, n, signal));
+      if (take === n) out.set(data, offset);
+      else for (let j = 0; j < take; j++) {
+        const from = 4 * Math.floor(j * n / take);
+        out.set(data.subarray(from, from + 4), offset + j * 4);
+      }
+      offset += 4 * take;
+    } catch {
+      signal.throwIfAborted();
+      report(s.file + ' 预览不可用，请刷新目录或重建索引。');
+    }
+  }
+  const cloud = decodeCloud(offset === out.length ? out.buffer : out.buffer.slice(0, offset * 4));
+  // A small, distant scan may be outside the aggregate percentiles.
+  if (offset === out.length && sources.every(s => s.scan!.core?.length === 6)) {
+    for (let i = 0; i < 6; i++) {
+      const values = sources.map(s => s.scan!.core[i]);
+      cloud.dense[i] = i < 3 ? Math.min(...values) : Math.max(...values);
+    }
+  }
+  return cloud;
 }
 
 /** A screen-only layer for one native viewport. Navigation, picking, snapping,

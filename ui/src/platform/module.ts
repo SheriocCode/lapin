@@ -128,6 +128,8 @@ export interface ToolContext {
 
 export interface ToolDef {
   id: string;
+  /** Optional context for discovery in Commands. Shortcuts remain registered. */
+  inPalette?: () => boolean;
   label: string;
   /** A lucide icon, or one of Lapin's own (`ui/src/icons`). */
   icon: Icon;

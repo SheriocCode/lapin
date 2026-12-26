@@ -46,7 +46,7 @@ if (isGuest()) {
       if (localStorage.getItem('lapin.interface') == null)
         useInterface.setState({ ...withPreset('comfortable'), workspace: 'architecture' });
       enter();
-      showScan(view as ScanPage);
+      showScan(view as ScanPage, view === 'task' && new URLSearchParams(location.search).get('workflow') === '1');
     } else void openStartupFile();
   });
   if (!detached) void guardWindowClose();

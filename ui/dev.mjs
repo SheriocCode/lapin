@@ -77,7 +77,7 @@ async function dev() {
     process.on('SIGTERM', stop)
   } catch (error) {
     if (server.listening) app.shutdown()
-    await closeEditors(true).catch(() => {})
+    await closeEditors().catch(() => {})
     throw error
   }
 }

@@ -33,7 +33,7 @@ async function launch() {
   const match=await probe()
   if(action==='status') return console.log(match?(match.dev?'Lapin · Vite HMR + Scan2BIM  ':'Lapin · Scan2BIM  ')+url+'/?view=task':'Lapin is not running on '+port+'.')
   if(action==='check') {
-    if(match)throw Error('Save active documents and stop Lapin before rebuilding. Use pnpm studio:stop.')
+    if(match)throw Error('Stop Lapin before rebuilding with pnpm studio:stop. Unsaved edits will be lost.')
     return
   }
   if(action==='stop') {

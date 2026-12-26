@@ -35,7 +35,7 @@ pnpm install --frozen-lockfile   # 首次检出或锁文件变化时
 pnpm dev
 ```
 
-等待终端打印 [Lapin 和 Agent 工作区](http://127.0.0.1:5190/?view=task)。[开发入口](../ui/dev.mjs) 使用 Vite 中间件，同一端口处理 React Fast Refresh、CSS 热更新、Agent API、点云上传与进度事件。原生编辑器通过独立的本机 WebSocket 与页面通信。开发服务前台运行，保存工程并结束任务后按 Ctrl+C，或从另一 Git Bash 终端执行 `pnpm studio:stop`。Windows 上 pnpm 可能询问 `Terminate batch job (Y/N)?`，确认退出时输入 `Y`。有未保存的编辑或任务时，请先完成保存和任务处理，避免直接关闭终端。
+等待终端打印 [Lapin 和 Agent 工作区](http://127.0.0.1:5190/?view=task)。[开发入口](../ui/dev.mjs) 使用 Vite 中间件，同一端口处理 React Fast Refresh、CSS 热更新、Agent API、点云上传与进度事件。原生编辑器通过独立的本机 WebSocket 与页面通信。开发服务前台运行，按 Ctrl+C 可停止服务，或从另一 Git Bash 终端执行 `pnpm studio:stop`。Windows 上 pnpm 可能询问 `Terminate batch job (Y/N)?`，确认退出时输入 `Y`。停止服务会丢弃未保存的模型编辑，不会自动覆盖磁盘文件。运行中的任务仍需先结束或取消。
 
 | 修改位置 | 如何查看结果 |
 | --- | --- |
@@ -55,7 +55,7 @@ pnpm studio
 ```
 
 - [打开点云任务](http://127.0.0.1:5190/?view=task) 后可以切换到平面、三维等普通工作视图。[打开 Lapin 开始页](http://127.0.0.1:5190/) 可以先打开普通工程。首次启动会为没有偏好设置的用户预选简体中文与石墨主题。
-- `node studio/launch.mjs status` 查询状态。结束建模任务、保存工作副本后运行 `pnpm studio:stop`。遇到未保存的文档或仍在运行的建模任务，服务会拒绝停止。
+- `node studio/launch.mjs status` 查询状态。运行 `pnpm studio:stop` 停止服务。未保存的文档不会阻止停服，未保存的编辑会丢失。运行中的任务仍会阻止停服。
 - 仅在更新静态版时需要停止服务，重新运行 `pnpm studio:build` 和 `pnpm studio`。启动新服务时若缺少构建产物，会完整构建。若仅本机原生 Worker 源文件较新，则重新编译该进程。此配置使用标准入口 `ui/src/main.tsx`，通过 `VITE_LAPIN_AGENTS=1` 挂载 [scan 模块](../ui/src/modules/scan/index.tsx)。普通上游构建保持原来的启动逻辑。当前已验证运行方式是本机浏览器加原生 .NET 引擎，未打包为 Tauri 安装程序。
 
 ## 从点云开始

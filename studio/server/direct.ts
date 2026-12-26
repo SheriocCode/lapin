@@ -9,6 +9,7 @@ import type { DirectDraft, Project } from '../../ui/src/modules/scan/production/
 import { getWorkingFile, savedProjectSnapshot } from '../editor/bridge.ts'
 import { directConfig, localEngine, prepare, reopen, sha256 } from './directWorkspace.ts'
 import { insist, Problem, record, string } from './policy.ts'
+import { commissionInput } from './scanInputs.ts'
 import { digestFile, type Store } from './store.ts'
 
 const instructions='独立建模环境。只允许读取当前工作目录、../input/scan.laz 和 ../tools，以及运行所需的标准软件与依赖。只写当前工作目录。不得访问其他目录、历史项目、外部服务、凭据或环境变量内容。原始点云和工程文件只在本机处理，终端反馈仅可含局部坐标、尺寸、统计、投影与剖面图、脚本和必要运行结果，禁止输出原始点记录、二进制文件内容、敏感路径或密钥。软件环境含 Python (laspy、lazrs、numpy、scipy、cv2、shapely、skimage、matplotlib)、.NET 和 Lapin。../tools 中有 host/Lapin.Host.dll、product.json、modules、headless-run.md、catalogue.json 与引擎源码。使用相对路径。运行子进程时将 TMP、TEMP 指向当前工作目录。请独立完成委托并真实保存工程为当前目录的 draft.lapin。'
@@ -253,7 +254,8 @@ export class DirectService {
     insist(/\.laz$/i.test(source),'本轮直建仅支持 LAZ 文件。')
     const goal=string(data.goal,1500,'建模目标')
     insist(!/(?:[a-z]:[\\/]|https?:|\\\\|\/(?:home|users|mnt|var|tmp)\/|sk-\w{10,})/i.test(goal),'请移除路径、网址或密钥。')
-    const d:DirectDraft={id:randomUUID(),started:Date.now(),goal,status:'preparing',commands:0}
+    const scanInput=commissionInput(store,p,data,config.digest)
+    const d:DirectDraft={id:randomUUID(),started:Date.now(),goal,status:'preparing',commands:0,scanInput}
     const input=data.revision===undefined?undefined:revisionInput(store,p,data.revision,config.digest)
     if(input)d.revision=input.revision
     if(data.context!==undefined){

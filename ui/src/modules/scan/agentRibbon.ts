@@ -1,18 +1,19 @@
 import { GitBranch, MessagesSquare, Bot, Archive, Box, BoxSelect, Copy, Crosshair, Cuboid, Ruler, Download, FileCheck2, FilePlus2, FolderOpen, History, ListChecks, Play, RotateCw, ScanLine, ScanSearch, UsersRound, Workflow } from 'lucide-react';
 import type { RibbonTabDef, ToolDef } from '../../platform/module';
 import { canMeasure, canSectionSelection, measureSelection, sectionActive, toggleSelectionSection } from './agentSelection';
-import { useAstraDock, showAstra, showHistory, showCodex, commandScan, scanPage, type AgentCommand } from './agentState';
+import { workflowView, useAstraDock, showAstra, showHistory, showCodex, commandScan, scanPage, type AgentCommand } from './agentState';
 import { useUi } from '../../app/store';
-import { currentDirectCopy } from './workCopy';
+import { currentDirectCopy, currentWorkCopy } from './workCopy';
 
 const inModel = () => !scanPage(useUi.getState().view) && !!currentDirectCopy();
 const inTasks = () => !inModel();
-const workflowTools = () => inTasks() && !useAstraDock.getState().directTask;
+const workflowTools = () => workflowView(useUi.getState().view) ||
+  (!!currentWorkCopy() && !useAstraDock.getState().directTask && !scanPage(useUi.getState().view));
 
 const button=(id:AgentCommand,label:string,icon:ToolDef['icon'],tooltip:string):ToolDef=>({
   id:'scanAgent.'+id, label, icon, tooltip, run:()=>commandScan(id),
 });
-export const agentRibbon:RibbonTabDef = {
+const ribbon:RibbonTabDef = {
   id:'scanAgent',label:'Scan2BIM',order:9,groups:[
     {label:'工程协作',shown:inModel,tools:[
       {id:'scanAgent.revise',label:'Astra 修订',icon:Bot,tooltip:'结合当前工程、点云与选中构件提出修改',run:showAstra},
@@ -26,7 +27,7 @@ export const agentRibbon:RibbonTabDef = {
     ]},
     {label:'点云',tools:[
       button('sources','点云项目',FolderOpen,'导入、切换点云与管理本机索引'),
-      button('new','新建任务',FilePlus2,'指定建模范围和要求，提交给 Agent'),
+      button('new','新建任务',FilePlus2,'在三维视口中向 Astra 描述建模目标'),
       button('task','任务详情',ScanLine,'在右侧查看当前任务的委托要求、进度和交付说明'),
       button('versions','正式版本',History,'查看经人工确认的正式版本与审查记录'),
     ]},
@@ -55,6 +56,18 @@ export const agentRibbon:RibbonTabDef = {
     {label:'交付',shown:workflowTools,tools:[
       button('export','导出草稿',Download,'导出 Lapin、IFC 与复测报告'),
     ]},
-    {label:'智能体',shown:inTasks,tools:[button('team','团队与工具',UsersRound,'管理角色与建模工具权限')]},
+    {label:'智能体',shown:workflowTools,tools:[button('team','团队与工具',UsersRound,'管理角色与建模工具权限')]},
   ],
+};
+
+// The command registry also lists tools from hidden groups (shortcuts and Ctrl+K).
+export const agentRibbon: RibbonTabDef = {
+  ...ribbon,
+  groups: ribbon.groups.map(group => group.shown !== workflowTools ? group : {
+    ...group,
+    tools: group.tools.map(tool => ({
+      ...tool, inPalette: workflowTools,
+      enabled: () => workflowTools() && (tool.enabled?.() ?? true),
+    })),
+  }),
 };

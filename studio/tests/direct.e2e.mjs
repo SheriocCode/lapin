@@ -32,7 +32,12 @@ test('Astra delivery survives reload and opens an independent working file throu
     // Simulate an enabled developer machine without invoking an account or a provider.
     await page.route('**/api/state',async route=>{
       const res=await route.fetch()
-      await route.fulfill({response:res,json:{...await res.json(),directEnabled:true}})
+      const state=await res.json()
+      // Emulate a LAZ project where the latest activity was a legacy node job.
+      const entry=state.projects.find(p=>p.id===project.id)
+      entry.file='survey.laz'
+      state.runs.find(r=>r.id===run.id).created=draft.started+1000
+      await route.fulfill({response:res,json:{...state,directEnabled:true}})
     })
     await page.route('**/api/direct/start',route=>{
       submissions.push(route.request().postDataJSON())
@@ -49,7 +54,32 @@ test('Astra delivery survives reload and opens an independent working file throu
     await page.goto(origin+'/?view=task',{waitUntil:'domcontentloaded'})
     const row=page.locator('.ls-taskList button').filter({hasText:draft.goal})
     await row.waitFor({timeout:45000})
-    await page.locator('.ls-taskList button').filter({hasText:run.title}).click()
+    const nativeTasks=async()=>{
+      await page.getByTestId('view3d').waitFor()
+      await page.locator('[data-native-tasks]').waitFor()
+      assert.equal(await page.locator('[data-scan-view=task],.sv-canvas,[aria-label="建模方式"]').count(),0)
+      for(const tool of ['flow','templates','run','team','selection','export','review']){
+        assert.equal(await page.locator('[data-tip-tool="scanAgent.'+tool+'"]:visible').count(),0,tool)
+      }
+      assert.equal(await page.getByText('团队与工具',{exact:true}).count(),0)
+    }
+    await nativeTasks()
+    await page.keyboard.press('Control+k')
+    await page.locator('.palette-input input').fill('工作流')
+    assert.equal(await page.locator('.palette-list [role=option]').filter({hasText:'Scan2BIM'}).count(),0)
+    await page.keyboard.press('Escape')
+    const legacy=page.locator('.ls-taskList button').filter({hasText:run.title})
+    await legacy.click()
+    await page.locator('[data-scan-view=task]').waitFor()
+    await page.locator('.ls-new').click()
+    await page.getByRole('textbox',{name:'建模目标'}).waitFor()
+    await nativeTasks()
+    assert.equal(new URL(page.url()).searchParams.get('run'),'new')
+    await page.reload({waitUntil:'domcontentloaded'})
+    await page.getByRole('textbox',{name:'建模目标'}).waitFor()
+    await nativeTasks()
+    await legacy.click()
+    await page.locator('[data-scan-view=task]').waitFor()
     await row.click()
     await page.getByText(draft.message).waitFor()
     await page.reload({waitUntil:'domcontentloaded'})

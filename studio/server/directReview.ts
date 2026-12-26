@@ -140,7 +140,7 @@ export async function checkpointDirect(store:Store,p:Project,data:Record<string,
       checkFile(join(dir,'draft.lapin'),hash)
       const result:DirectDraft={
         id,status:'ready',started,ended:Date.now(),checkpoint:true,commands:0,goal:note,
-        hash,elements,sourceHash:d.sourceHash,context:d.context,
+        hash,elements,sourceHash:d.sourceHash,context:d.context,scanInput:d.scanInput,
         revision:{id:d.id,hash:d.hash,view:'3d',selection:[]}
       }
       p.direct!.unshift(result)

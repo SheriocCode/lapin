@@ -92,7 +92,7 @@ async function restore(store:Store,p:Project,attempt:DirectDraft) {
     insist(store.project(p.id)===p && drafts && drafts.includes(attempt) && attempt.status==='failed',
       '委托状态已变化，请刷新。',409)
     const restored:DirectDraft={
-      id,started,ended:Date.now(),commands:0,status:'ready',elements,hash,sourceHash,
+      id,started,ended:Date.now(),commands:0,status:'ready',elements,hash,sourceHash,scanInput:attempt.scanInput,
       recoveredFrom:attempt.id,goal:attempt.goal,context:attempt.context,revision:structuredClone(revision),
       message:'本机已核验点云与工程，并用 Lapin 重新打开。原执行记录与人工编辑均保留，请审查恢复稿。'
     }

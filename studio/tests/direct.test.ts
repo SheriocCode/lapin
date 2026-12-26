@@ -236,6 +236,8 @@ for(const corrupt of [false,true])test(corrupt?'a modified model input invalidat
   })
   draft.review={decision:'rejected',note:'未授权发送的意见',hash:draft.hash!,time:1}
   const data={goal:'修订',confirm:true,revision:request,context:'保留已核对的入口'}
+  assert.throws(()=>service.start(store,p,{...data,inputSet:'missing'}),/没有这份清单/)
+  assert.throws(()=>service.start(store,p,{...data,selection:[]}),/直接提交/)
   for(const context of ['https://example.com','C:/project/file','a'.repeat(2001),true])
     assert.throws(()=>service.start(store,p,{...data,context}),/沿用约束/)
   assert.throws(()=>service.start(store,p,{...data,confirm:false}),/授权/)
@@ -244,6 +246,9 @@ for(const corrupt of [false,true])test(corrupt?'a modified model input invalidat
   const id=service.start(store,p,data)
   const child=p.direct![0]
   assert.equal(child.id,id)
+  assert.equal(child.scanInput?.id,p.id)
+  assert.equal(child.scanInput?.scope,'primary')
+  assert.equal(child.scanInput?.file,p.file)
   while(!child.ended)await once(store,'changed')
   assert.equal(service.active,undefined)
   assert.equal(child.status,corrupt?'failed':'ready',child.message)

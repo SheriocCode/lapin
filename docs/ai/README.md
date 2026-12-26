@@ -7,6 +7,7 @@
 | 学海楼实验实际做到了什么？ | [B0 历史证据](../../benchmarks/B0.md) |
 | 独立直建的对照是什么？ | [B1 单层直建](../../benchmarks/B1.md) |
 | 如何从 Lapin 发起同等委托？ | [直建使用和边界](development/DIRECT.md) · [B2 接入实测](../../benchmarks/B2.md) |
+| 怎样管理多份扫描、恢复文件和核验委托清单？ | [点云项目与多源工程](development/POINT-CLOUD-PROJECTS.md) |
 | 怎样在原生工程中与 Astra 协作？ | [原生工作区设计、实现与验证](development/NATIVE.md) |
 | 交付失败如何恢复，后续手工修改如何进入正式版？ | [本机核验、续改与审查合入](development/DELIVERY.md) |
 | 怎样核对局部修订与原有构件的变化？ | [大厅两侧梯间复核 B2R](../../benchmarks/B2R.md) |

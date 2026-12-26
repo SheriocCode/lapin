@@ -7,7 +7,7 @@ export async function api<T=void>(path:string,body?:unknown,signal?:AbortSignal)
     'X-Lapin-Studio':'1','Content-Type':'application/json'},body:JSON.stringify(body)})
   const data=await response.json()
   if (response.status===404&&path.startsWith('direct/')&&data.error==='未找到操作')
-    throw Error('此开发服务尚未加载新版审查功能。保存工程后，请在该端口重启 pnpm dev。')
+    throw Error('此开发服务尚未加载新版审查功能。请在该端口重启 pnpm dev，未保存的改动会丢失。')
   if (!response.ok) throw Error(data.error||'点云任务请求失败')
   return data as T
 }

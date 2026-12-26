@@ -6,9 +6,12 @@ import { useSession } from '@lapin/engine/session';
 import { poseKey, useCamera } from '@lapin/viewport/camera';
 import { placePopover } from '@lapin/shell/framePickerState';
 import type { Overlay3DProps } from '@lapin/platform/module';
+import { sourcesOf } from './scanSources';
+import { ProjectClouds } from '../agentSlots';
 import { currentDirectCopy } from '../workCopy';
 import { colors } from './viewer/cloud';
-import { emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay, type Appearance } from './cloudOverlay';
+import { mountStream, readDisplay } from './scanStream';
+import { emptySurveyView, mountPreview, visibleSources, useCloudOverlay, type Appearance } from './cloudOverlay';
 import type { Project, Scan as ScanInfo } from './types';
 import './directCloud.css';
 
@@ -23,6 +26,11 @@ export function DirectCloud3D({ canvas, scene, invalidate }: Overlay3DProps) {
     const attach = () => {
       if (!scene.current) { frame = requestAnimationFrame(attach); return; }
       const host = canvas.current;
+      if ('resources' in preview.cloud) {
+        const dispose = mountStream(scene.current, host, preview.cloud, preview.path === null, () => invalidate?.current?.());
+        release = () => { if (host) delete host.dataset.directCloud; dispose(); };
+        return;
+      }
       const dispose = mountPreview(scene.current, preview.cloud, Math.min(window.devicePixelRatio || 1, 2),
         () => invalidate?.current?.(), preview.path === null);
       if (host) host.dataset.directCloud = String(preview.cloud.count);
@@ -41,9 +49,9 @@ export function DirectCloud({ project }: { project: Project }) {
   const path = useSession(s => s.doc?.path);
   const view = useUi(s => s.view);
   const copy = path && currentDirectCopy(path);
-  if (view !== '3d' || !path || !copy || copy.project !== project.id || !project.scan?.samples ||
+  if (view !== '3d' || !path || !copy || copy.project !== project.id || !visibleSources(project).length ||
       !project.direct?.some(d => d.id === copy.id && d.status === 'ready')) return null;
-  return <CloudControls key={path} path={path} project={project.id} id={copy.id} scan={project.scan} />;
+  return <CloudControls key={path} path={path} input={project} id={copy.id} />;
 }
 
 /** Use the same native renderer before the first model has been delivered. */
@@ -51,44 +59,58 @@ export function SurveyCloud({ project }: { project: Project }) {
   const path = useSession(s => s.doc?.path);
   const empty = useSession(emptySurveyView);
   const view = useUi(s => s.view);
-  if (view !== '3d' || !project.scan?.samples) return null;
+  if (view !== '3d' || !visibleSources(project).length) return null;
   const copy = path && currentDirectCopy(path);
   if (copy && copy.project === project.id && project.direct?.some(d => d.id === copy.id && d.status === 'ready'))
     return <DirectCloud project={project}/>;
   if (!empty) return <small className="astra-cloud-warning" role="status" title="打开此项目的工作副本或新建空白工程后即可查看点云。">当前工程未关联此点云</small>;
-  return <CloudControls key={project.id} path={null} project={project.id} scan={project.scan} />;
+  return <CloudControls key={project.id} path={null} input={project} />;
 }
 
-function CloudControls({ path, project, id, scan }: { path: string | null; project: string; id?: string; scan: ScanInfo }) {
+function CloudControls({ path, input, id }: { path: string | null; input: Project; id?: string }) {
+  const project = input.id;
+  const layers = useCloudOverlay(s => s.layers);
+  const sources = visibleSources(input, layers);
+  const indexing = sourcesOf(input).some(s => s.available && !s.scan && !s.error);
+  const key = sources.map(s => s.id + '/' + s.scan!.samples).join(',');
+  const samples = Math.min(2_000_000, sources.reduce((n,s) => n+s.scan!.samples, 0));
+  const scan = { samples, points: sources.reduce((n,s) => n+s.scan!.points, 0), hasColor: sources.some(s => s.scan!.hasColor) };
   const on = useCloudOverlay(s => s.visibility?.project === project ? s.visibility.on : !path);
-  const setOn = (on: boolean) => useCloudOverlay.setState({ visibility: { project, on } });
+  const setOn = (on: boolean) => useCloudOverlay.setState({ visibility: { project, on }, ...(on && !sources.length ? { layers: undefined } : {}) });
+  const [fallback, useSamples] = useState('');
+  const previewOnly = fallback === key;
   const [settings, setSettings] = useState(false);
   const loaded = useCloudOverlay(s => s.preview?.path === path && s.preview.project === project ? s.preview.cloud : undefined);
   const api = useCamera(s => s.api);
   const button = useRef<HTMLButtonElement>(null);
-  const { samples } = scan;
+
   // Frame the survey once, before any delivery. Tabs and layer switches keep
   // their working viewpoint. A camera moved during download also wins.
   const initial = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (path || !on || !api || useCloudOverlay.getState().framed === project) return;
-    if (!loaded) { initial.current = poseKey(); return; }
+    if (!loaded || indexing) { initial.current ??= poseKey(); return; }
     const frame = requestAnimationFrame(() => {
       if (useCloudOverlay.getState().preview?.cloud !== loaded || !emptySurveyView(useSession.getState())) return;
       if (initial.current === undefined || initial.current === poseKey()) api.fit(false);
       useCloudOverlay.setState({ framed: project });
     });
     return () => cancelAnimationFrame(frame);
-  }, [api, path, project, on, loaded]);
+  }, [api, path, project, on, loaded, indexing]);
   useEffect(() => {
-    if (!on) return;
+    if (!on || !key) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const request = id ? readPreview(project, id, samples, signal) : readSurvey(project, samples, signal);
+    const request = readDisplay(project, id, sources, signal, notifyProblem, () => {
+      if (!signal.aborted) {
+        notifyProblem('读取点云分块失败，正在恢复抽样预览。');
+        useSamples(key);
+      }
+    }, previewOnly);
     void request.then(cloud => {
       const state = useSession.getState();
       if (!signal.aborted && (path ? state.doc?.path === path : emptySurveyView(state)))
-        useCloudOverlay.setState({ preview: { project, path, cloud }, visibility: { project, on: true } });
+        useCloudOverlay.setState({ preview: { project, path, cloud }, drawn: undefined, visibility: { project, on: true } });
     }).catch(error => {
       if (signal.aborted) return;
       setOn(false);
@@ -99,14 +121,16 @@ function CloudControls({ path, project, id, scan }: { path: string | null; proje
       const active = useCloudOverlay.getState().preview;
       if (active?.project === project && active.path === path) useCloudOverlay.setState({ preview: undefined });
     };
-  }, [project, id, path, samples, on]);
-  const loading = on && !loaded;
-  const total = samples.toLocaleString('zh-CN');
+    // The source objects are refreshed on every status event. Reload only for
+    // a different immutable source list, never for unrelated job progress.
+  }, [project, id, path, key, on, previewOnly]);
+  const loading = on && !!key && !loaded;
+  const total = scan.points.toLocaleString('zh-CN');
   return <div className="astra-cloud" data-no-i18n>
     <button type="button" aria-label="叠加点云" aria-pressed={on} aria-busy={loading}
-      title={on ? '关闭点云预览' : '在三维中叠加 ' + total + ' 个点云样本'} onClick={() => setOn(!on)}>
+      title={on ? '关闭点云预览' : '在三维中叠加 ' + total + ' 个点'} onClick={() => setOn(!on)}>
       {loading ? <LoaderCircle size={14} className="ls-spin" /> : <Scan size={14} />}
-      {loading ? '读取中' : '叠加点云'}
+      {loading ? '读取中' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+1) : ''}
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
@@ -114,9 +138,10 @@ function CloudControls({ path, project, id, scan }: { path: string | null; proje
   </div>;
 }
 
-function CloudSettings({ anchor, scan, close }: { anchor: HTMLElement | null; scan: ScanInfo; close: () => void }) {
+function CloudSettings({ anchor, scan, close }: { anchor: HTMLElement | null; scan: Pick<ScanInfo,'points'|'samples'|'hasColor'>; close: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const style = useCloudOverlay(s => s.style);
+  const streamed = useCloudOverlay(s => s.preview && 'resources' in s.preview.cloud ? s.drawn ?? 0 : undefined);
   const change = (patch: Partial<Appearance>) => useCloudOverlay.setState({ style: { ...style, ...patch } });
   useLayoutEffect(() => {
     const el = box.current;
@@ -144,8 +169,9 @@ function CloudSettings({ anchor, scan, close }: { anchor: HTMLElement | null; sc
     };
   }, [anchor, close]);
   return createPortal(<div className="astra-cloud-options" data-no-i18n ref={box} role="dialog" aria-label="点云显示设置">
+    <ProjectClouds />
     <strong>点云预览</strong>
-    <span>已抽样 {scan.samples.toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>
+    <span>{streamed === undefined ? '抽样预览' : '按需加载'} {(streamed ?? scan.samples).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>
     <label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
       {Object.entries(colors).map(([key, label]) => <option key={key} value={key} disabled={key === 'rgb' && !scan.hasColor}>{label}</option>)}
     </select></label>

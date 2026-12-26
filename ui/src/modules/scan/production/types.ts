@@ -67,6 +67,8 @@ export interface FlowProps {
 }
 export type Kind = 'wall' | 'door' | 'window' | 'opening' | 'slab' | 'column' | 'beam'
 export interface Scan {
+  sourceUnits?: string|null
+  crs?: string|null
   bounds: Box
   core: Box
   box: Box
@@ -76,7 +78,15 @@ export interface Scan {
   format: string
 }
 export type Version = { number: number; runId: string; directId?: string; time: number; digest: string; count: number }
+export type ScanIdentity = {
+  id:string; revision:number; file:string; label?:string; group?:string; bytes:number; points?:number
+}
+export type InputSet = {
+  id:string; name:string; created:number; scope:'local'
+  items:(ScanIdentity & {digest:string; role:'primary'|'reference'})[]
+}
 export type DirectDraft = {
+  scanInput?: ScanIdentity & {scope:'primary'; setId?:string; setName?:string}
   id: string
   imported?: boolean
   /** Separate locally verified copy of a failed attempt. Never grants access to the failed draft. */
@@ -106,10 +116,19 @@ export type DirectDraft = {
   hash?: string
   sourceHash?: string
 }
-export type Project = {
-  direct?: DirectDraft[]
-  id: string; name: string; file: string; bytes: number; scan?: Scan; versions: Version[]
+export type ScanSource = {
+  label?: string
+  group?: string
+  revision?: number
+  id: string; file: string; bytes: number; scan?: Scan
   progress?: number; message?: string; error?: string; available: boolean
+}
+// The original input keeps its historic fields and preview URL. Additional
+// references are local display resources, never implicit modeling inputs.
+export type Project = ScanSource & {
+  name: string; versions: Version[]; direct?: DirectDraft[]
+  references?: ScanSource[]
+  detached?: ScanSource[]
 }
 export type Planner = 'codex' | 'opencode' | 'local' | 'qwen' | 'ollama' | 'openai'
 export type OutlineTrial = {
@@ -182,6 +201,7 @@ export interface Run {
 }
 export type Template = { id: string; name: string; graph: Graph }
 export interface StudioState {
+  inputLibrary?: boolean
   directEnabled?: boolean
   projects: Project[]
   agents: Agent[]

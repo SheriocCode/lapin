@@ -14,7 +14,7 @@ import { openDetect } from './detect';
 import { Detect3D, DetectPlan } from './DetectGhost';
 import { scanAssistant } from './assistantEnv';
 import { agentsEnabled, pages, labels, type ScanPage } from './agentState';
-import { ScanView } from './agentSlots';
+import { ScanView, ProjectClouds } from './agentSlots';
 import { CodexWallGhost3D } from './codexWall';
 import { Revision3D } from './production/revisionView';
 import { DirectCloud3D } from './production/DirectCloud';
@@ -40,6 +40,7 @@ const scan: LapinModule = {
   id: 'scan',
   name: 'Scan to BIM',
   summary: 'Checks elements against the linked point clouds: their distances to the scan, the share within the tolerance, the coverage, and a colour map in 3D; finds walls, slabs, doors and windows in them as candidates to accept.',
+  browserSections: agentsEnabled ? [ProjectClouds] : undefined,
   views: agentsEnabled ? agentViews : undefined,
   tabs: [...(agentsEnabled ? [agentRibbon] : []), {
     // Beside Links on the Manage tab, where the point clouds are linked, placed and cropped.

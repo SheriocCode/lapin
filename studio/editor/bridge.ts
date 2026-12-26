@@ -192,13 +192,12 @@ export async function verifyOpenWorkingCopy(file:string):Promise<void> {
   }
 }
 
-export async function closeEditors(force=false) {
-  if(!session)return
-  const active=await session
-  if(!force) {
-    const {state}=await rpc<{state:{dirty:boolean}}>(active.url,'doc.snapshot')
-    if(!state||state.dirty!==false) throw new Problem('当前 Lapin 模型有未保存的改动。请先保存。',409)
-  }
-  session=undefined
+// Explicit service shutdown discards unsaved in-memory changes. Saving and
+// reviewing a working copy still require the checks above.
+export async function closeEditors() {
+  const current=session
+  if(!current)return
+  const active=await current
+  if(session===current)session=undefined
   active.process.kill()
 }

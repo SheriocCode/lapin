@@ -60,7 +60,7 @@
 .astra-diff .astra-mark[aria-pressed=true] { color:var(--accent) }
 .astra-panel .ls-modal .ls-stack { padding:16px }
 .astra-bar,.astra-bar * { box-sizing:border-box }
-.astra-bar { flex:none; gap:6px }
+.astra-bar { flex:none; gap:6px; flex-wrap:wrap }
 .astra-bar>*:not(span) { flex-shrink:0 }
 .astra-bar select,.astra-bar .astra-compare {
   border-radius:4px; color:var(--ink); background:var(--wash); border:1px solid var(--rule-strong);
@@ -95,10 +95,9 @@
 .astra-panel .astra-compose textarea { min-height:36px; resize:none }
 .panel.ls-host:has(>.astra-panel),.panel.ls-host:has(>.astra-tasks) { min-height:0; overflow:hidden; display:flex; flex-direction:column }
 .astra-panel,.astra-tasks { box-sizing:border-box; max-height:100% }
-@container astra-bar (max-width:540px) {
+@container astra-bar (max-width:680px) {
   .astra-bar select { max-width:95px }
   .astra-bar .astra-switch { margin-left:0 }
   .astra-switch button { padding-inline:6px }
-  .astra-bar { flex-wrap:wrap }
   .astra-bar>span { flex:0 }
 }

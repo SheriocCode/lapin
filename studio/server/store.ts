@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
 import { basename, join, extname } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import type { Project, Run, Scan, StudioState } from '../../ui/src/modules/scan/production/types.ts'
+import type { Project, Run, Scan, ScanSource, StudioState, InputSet } from '../../ui/src/modules/scan/production/types.ts'
 import { builtin, insist, Problem } from './policy.ts'
 import { home, dataDir, Native } from './native.ts'
 
@@ -29,12 +29,19 @@ export function fingerprint(path: string) {
   const info = statSync(path)
   return createHash('sha256').update(path + ':' + info.size + ':' + info.mtimeMs).digest('hex').slice(0,20)
 }
-export type Data = Omit<StudioState, 'providers'> & { files: Record<string,string> }
+export type Data = Omit<StudioState, 'providers'> & {
+  files: Record<string,string>
+  fingerprints?: Record<string,string>
+  hashes?: Record<string,string>
+  inputSets?: Record<string,InputSet[]>
+}
+function newId() { return randomUUID().replaceAll('-','').slice(0,20) }
 export class Store extends EventEmitter {
   path: string
   dir: string
   data: Data
   indexing = new Map<string, AbortController>()
+  private indexTail = Promise.resolve()
   constructor(dir = home) {
     super()
     this.dir = dir
@@ -42,6 +49,9 @@ export class Store extends EventEmitter {
     mkdirSync(dir,{recursive:true})
     this.data = existsSync(this.path) ? JSON.parse(readFileSync(this.path,'utf8')) : {
       projects: [], runs: [], agents: structuredClone(builtin), files: {}, revision: 0, templates: [],
+    }
+    for (const project of this.data.projects) for (const source of [project,...project.references??[]]) {
+      if (!source.scan) { delete source.progress; delete source.message }
     }
     for(const preset of builtin) if(!this.data.agents.some(a=>a.id===preset.id))
       this.data.agents.push(structuredClone(preset))
@@ -116,65 +126,194 @@ export class Store extends EventEmitter {
     this.checkVersionFile(p,n,hash)
     return n
   }
-  source(p: Project) {
-    const path = this.data.files[p.id]
-    insist(path && existsSync(path) && fingerprint(path)===p.id,'源文件已经变化或不可用，请刷新数据源后重新建模。',409)
+  source(s: ScanSource) {
+    const path = this.data.files[s.id]
+    // Pre-multiple-source workspaces used the path fingerprint as project ID.
+    const expected = this.data.fingerprints?.[s.id] ?? s.id
+    insist(path && existsSync(path) && fingerprint(path)===expected,'源文件已经变化或不可用，请刷新数据源后重新建模。',409)
     return path
   }
-  addSource(input: string, name?: string) {
-    const file=realpathSync(input)
-    const id=fingerprint(file)
-    const existing = this.data.projects.find(x => x.id===id)
-    if (existing) { existing.available=true; return existing }
-    const info = statSync(file)
-    const base=basename(file)
-    const p: Project={ id, name: name || base.slice(0,-extname(base).length).slice(0,60),
-      file:base, bytes:info.size,versions:[],available:true }
-    this.data.projects.push(p)
+  scanSource(p: Project, id: string): ScanSource {
+    const source = p.id===id ? p : p.references?.find(s=>s.id===id)
+    insist(source,'此项目中找不到该点云。',404)
+    return source
+  }
+  scanDir(p: Project, s: ScanSource) {
+    return p.id===s.id ? this.projectDir(p) : join(this.projectDir(p),'scans',s.id)
+  }
+  private register(input: string, hash?: string): ScanSource {
+    const file=realpathSync.native(input), id=newId()
+    const source={id,file:basename(file),bytes:statSync(file).size,available:true}
+    ;(this.data.fingerprints??={})[id]=fingerprint(file)
+    if (hash) (this.data.hashes??={})[id]=hash
     this.data.files[id]=file
+    return source
+  }
+  addSource(input: string, name?: string, hash?: string) {
+    const file=realpathSync(input), key=fingerprint(file)
+    const canonical=fingerprint(realpathSync.native(input))
+    const existing=this.data.projects.find(p=>[key,canonical].includes(this.data.fingerprints?.[p.id]??p.id))
+    if (existing) { existing.available=true; return existing }
+    const source=this.register(file,hash)
+    const p: Project={ ...source, name:name||basename(file,extname(file)).slice(0,60), versions:[] }
+    this.data.projects.push(p)
     return p
   }
+  expectedHash(p: Project,s: ScanSource) {
+    const hash=this.data.hashes?.[s.id]
+    if (hash || p!==s) return hash
+    const trusted=new Set(p.direct?.filter(d=>d.status==='ready'&&d.sourceHash).map(d=>d.sourceHash))
+    return trusted.size===1?[...trusted][0]:undefined
+  }
+  // All project edits compare the exact resource revision the user saw.
+  editScan(p:Project, data:Record<string,unknown>) {
+    const restore=data.action==='restore'
+    const s=restore?p.detached?.find(x=>x.id===data.source):this.scanSource(p,String(data.source))
+    insist(s,'找不到解除关联的参照。',404)
+    const version=s.revision??0
+    insist(data.revision===version,'资料已更新，请刷新后再试。',409)
+    const prior={...s}, refs=p.references, detached=p.detached
+    if(data.action==='detach'||restore) {
+      insist(s!==p,'主点云不能解除关联。',409)
+      insist(!this.indexing.has(s.id),'正在索引此点云，请稍后再试。',409)
+      if (restore) {
+        const hash=this.expectedHash(p,s)
+        insist(!hash||![p,...refs??[]].some(x=>this.expectedHash(p,x)===hash),'已存在相同点云。',409)
+        p.detached=detached!.filter(x=>x!==s)
+        p.references=[...refs??[],s]
+        try { this.source(s); s.available=true } catch { s.available=false }
+      } else {
+        p.references=refs!.filter(x=>x!==s)
+        p.detached=[...detached??[],s]
+      }
+    } else if(data.action==='edit') {
+      const text=(v:unknown,limit:number)=>{
+        insist(typeof v==='string'&&v.length<=limit&&!/[\x00-\x1f]/.test(v),'名称或分组无效。')
+        return v.trim()||undefined
+      }
+      const label=text(data.label,80), group=text(data.group,48)
+      Object.assign(s,{label,group})
+    } else throw new Problem('未知的点云操作。')
+    s.revision=version+1
+    try { this.persist() } catch(e) {
+      Object.assign(s,{label:undefined,group:undefined,revision:undefined},prior)
+      p.references=refs
+      p.detached=detached
+      throw e
+    }
+  }
+  relink(p:Project,id:string,version:number,file:string,hash:string) {
+    const s=this.scanSource(p,id)
+    insist((s.revision??0)===version&&!this.indexing.has(id),'资料已更新或正在索引。',409)
+    const expected=this.expectedHash(p,s)
+    insist(expected,'旧记录缺少原始摘要，无法安全重连。请保留旧稿并另建项目。',409)
+    insist(hash===expected && extname(file).toLowerCase()===extname(s.file).toLowerCase(),'文件内容或格式与原记录不同，未替换。',409)
+    let valid=false
+    try { this.source(s); valid=true } catch { /* missing or changed */ }
+    insist(!valid,'原资料仍然可用，请刷新目录。',409)
+    // The .NET indexer expands Windows 8.3 paths before deriving the cache key.
+    file=realpathSync.native(file)
+    const before={...s}, old=this.data.files[id], fingerprints=this.data.fingerprints??={}, hashes=this.data.hashes??={}
+    const stamp=fingerprints[id], previous=hashes[id]
+    fingerprints[id]=fingerprint(file)
+    hashes[id]=hash
+    this.data.files[id]=file
+    Object.assign(s,{available:true,revision:version+1,file:basename(file),error:undefined})
+    try { this.persist() } catch(e) {
+      Object.assign(s,{revision:undefined},before)
+      fingerprints[id]=stamp
+      hashes[id]=previous
+      this.data.files[id]=old
+      throw e
+    }
+    void this.index(p,s,true)
+    return {id:p.id,source:id}
+  }
+  async importScan(file:string, hash:string, project?:Project, name?:string) {
+    if (project) {
+      // Only hash legacy files on a possible size match. The final duplicate
+      // check and registration are synchronous, even for parallel uploads.
+      const size=statSync(file).size
+      for (const s of [project,...project.references??[]]) {
+        if (s.bytes!==size || this.data.hashes?.[s.id] || !s.available) continue
+        const digest=createHash('sha256')
+        for await (const chunk of createReadStream(this.source(s))) digest.update(chunk)
+        this.source(s)
+        ;(this.data.hashes??={})[s.id]=digest.digest('hex')
+      }
+      insist(![project,...project.references??[]].some(s=>this.data.hashes?.[s.id]===hash),'项目中已有内容相同的点云。',409)
+    }
+    const p=project??this.addSource(file,name,hash)
+    const s=project?this.register(file,hash):p
+    if (project) (project.references??=[]).push(s)
+    try { this.persist() } catch(error) {
+      if (project) project.references!.pop()
+      else this.data.projects.pop()
+      delete this.data.files[s.id]
+      delete this.data.hashes?.[s.id]
+      delete this.data.fingerprints?.[s.id]
+      throw error
+    }
+    void this.index(p,s)
+    return {id:p.id,source:s.id}
+  }
   discover() {
-    for (const p of this.data.projects) {
-      try { this.source(p); p.available=true } catch { p.available=false }
+    for (const p of this.data.projects) for (const s of [p,...p.references??[]]) {
+      try { this.source(s); s.available=true } catch { s.available=false }
     }
     if (existsSync(dataDir)) for (const entry of readdirSync(dataDir, {withFileTypes:true})) {
       if (entry.isFile() && /\.(laz|las|e57|ply|xyz|pts)$/i.test(entry.name)) this.addSource(join(dataDir,entry.name))
     }
     this.persist()
   }
-  async index(p: Project) {
-    if (this.indexing.has(p.id)) return
-    const dir = this.projectDir(p)
-    if (p.scan && existsSync(join(dir,'cloud.bin'))) return
-    const cancel = new AbortController()
-    this.indexing.set(p.id,cancel)
+  async index(p: Project, s: ScanSource=p, rebuild=false) {
+    if (this.indexing.has(s.id)) return
+    const dir=this.scanDir(p,s)
+    if (!rebuild && s.scan && statSync(join(dir,'cloud.bin'),{throwIfNoEntry:false})?.size===s.scan.samples*16) return
+    const cancel=new AbortController()
+    this.indexing.set(s.id,cancel)
+    const previous=this.indexTail
+    let release!:()=>void
+    this.indexTail=new Promise<void>(resolve=>{release=resolve})
     let engine: Native | undefined
     try {
-      const source=this.source(p)
-      mkdirSync(dir,{recursive:true})
-      p.error=undefined
-      p.progress=0
-      p.message='正在构建空间索引'
+      Object.assign(s,{error:undefined,scan:undefined,progress:0,message:'等待索引'})
       this.persist()
-      engine = new Native(cancel.signal)
-      let last = 0
-      const scan = await engine.call<Scan>({op:'open',source,dir},(progress,message)=>{
+      await previous
+      cancel.signal.throwIfAborted()
+      const source=this.source(s)
+      if (!this.data.hashes?.[s.id]) {
+        const digest=createHash('sha256')
+        for await (const chunk of createReadStream(source,{signal:cancel.signal})) digest.update(chunk)
+        this.source(s)
+        const hash=digest.digest('hex')
+        const expected=this.expectedHash(p,s)
+        insist(!expected||expected===hash,'点云与历史来源摘要不一致。',409)
+        ;(this.data.hashes??={})[s.id]=hash
+      }
+      mkdirSync(dir,{recursive:true})
+      s.message='正在构建空间索引'
+      this.persist()
+      engine=new Native(cancel.signal)
+      let last=0
+      const scan=await engine.call<Scan>({op:'open',source,dir},(progress,message)=>{
         if (Date.now()-last<500) return
         last=Date.now()
-        Object.assign(p,{progress,message})
+        Object.assign(s,{progress,message})
         this.persist()
       })
-      insist(scan.points && scan.samples && scan.bounds?.length === 6 && scan.box?.length === 6 &&
-        statSync(join(dir,'cloud.bin')).size === scan.samples*16,'点云预览数据不完整')
-      this.source(p)
-      p.scan=scan
-      p.message=undefined
-      p.progress=1
-    } catch(e) { p.error=(e as Error).message; p.progress=undefined }
-    finally {
+      insist(scan.points && scan.samples && scan.bounds?.length===6 && scan.box?.length===6 &&
+        statSync(join(dir,'cloud.bin')).size===scan.samples*16,'点云预览数据不完整')
+      this.source(s)
+      Object.assign(s,{scan,message:undefined,progress:1,revision:(s.revision??0)+1})
+    } catch(e) {
+      s.error=e instanceof Problem?e.message:'索引失败，请检查文件内容、格式与本机点云服务。'
+      s.progress=undefined
+      s.message=undefined
+    } finally {
+      release()
       engine?.close()
-      this.indexing.delete(p.id)
+      this.indexing.delete(s.id)
       this.persist()
     }
   }

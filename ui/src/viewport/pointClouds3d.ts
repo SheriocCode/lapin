@@ -38,6 +38,8 @@ export interface CloudSpec {
   halftone: boolean;
   colorMode: ColorMode;
   pointSize: number;
+  /** Read-only survey overlays use the same octree and clipping as linked clouds. */
+  overlay?: { opacity: number; through: boolean; mono: boolean };
   /** The ASPRS classes hidden (0–31; above 31 counts as 31). */
   hiddenClasses: readonly number[];
   /**
@@ -144,6 +146,7 @@ void main() {
   if (mode == 0) col = rgb;
   else if (mode == 1) { float t = (intensity * 65535.0 - iRange.x) / max(iRange.y - iRange.x, 1.0); col = vec3(pow(clamp(t, 0.0, 1.0), 0.6)); }
   else if (mode == 2) col = ramp((position.z - zRange.x) / max(zRange.y - zRange.x, 1e-3));
+  else if (mode == 4) col = vec3(0.55, 0.75, 0.84);
   else col = classColors[k];
   vColor = mix(col, vec3(0.62), halftone);
   gl_PointSize = size;
@@ -274,7 +277,12 @@ export class PointCloudLayer {
 
   private style(c: Cloud): void {
     const u = c.mat.uniforms;
-    u.mode.value = MODE[c.spec.colorMode] ?? 0;
+    const overlay = c.spec.overlay;
+    u.mode.value = overlay?.mono ? 4 : MODE[c.spec.colorMode] ?? 0;
+    u.opacity.value = overlay?.opacity ?? 1;
+    c.mat.transparent = !!overlay;
+    c.mat.depthWrite = !overlay;
+    c.mat.depthTest = !overlay?.through;
     u.size.value = Math.max(1, c.spec.pointSize) * this.pixelRatio;
     u.halftone.value = c.spec.halftone ? 0.6 : 0;
     const shown = new Array(32).fill(1);
@@ -362,7 +370,7 @@ export class PointCloudLayer {
       }
       const missing = choice.names.filter((n) => !c.tiles.has(n) && !c.loading.has(n));
       this.fetch(c, missing);
-      this.evict(c);
+      this.evict(c, c.spec.overlay ? share : this.budget);
       this.onStatus(c.spec.id, { state: 'ready', drawn });
     }
   }
@@ -391,13 +399,13 @@ export class PointCloudLayer {
   }
 
   /** Tiles beyond twice the budget let go, the least recently drawn first. */
-  private evict(c: Cloud): void {
+  private evict(c: Cloud, budget: number): void {
     let total = 0;
     for (const t of c.tiles.values()) total += t.object.geometry.getAttribute('position').count;
-    if (total <= this.budget * 2) return;
+    if (total <= budget * 2) return;
     const old = [...c.tiles.entries()].filter(([, t]) => !t.object.visible).sort((a, b) => a[1].used - b[1].used);
     for (const [name, t] of old) {
-      if (total <= this.budget * 2) break;
+      if (total <= budget * 2) break;
       total -= t.object.geometry.getAttribute('position').count;
       t.object.geometry.dispose();
       c.group.remove(t.object);

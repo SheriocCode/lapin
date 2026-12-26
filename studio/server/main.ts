@@ -2,16 +2,19 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, extname, join, resolve } from 'node:path'
 import { createReadStream, createWriteStream, existsSync, readdirSync, statSync, renameSync, unlinkSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { labFile, listLabs, runLab } from './labService.ts'
+import { checkInputs } from './scanPreparation.ts'
+import { saveInputs } from './scanInputs.ts'
 import { directConfig } from './directWorkspace.ts'
 import { DirectService, directContext, directCopy } from './direct.ts'
 import { recoverDirect, recoveryBusy } from './directRecovery.ts'
 import { checkpointDirect, reviewBusy, reviewDirect, reviewState } from './directReview.ts'
 import { directCompare, directDiff } from './directDiff.ts'
+import { serveScanTiles } from './scanTiles.ts'
 import { Store, digestFile } from './store.ts'
 import { root } from './native.ts'
 import { conversation, codexControl, codexBusy } from './codex.ts'
@@ -62,19 +65,29 @@ async function upload(store: Store, req: IncomingMessage, url: URL) {
     /\.(laz|las|ply|e57|pts|xyz)$/i.test(name),'请选择 LAZ、LAS、E57、PLY、XYZ 或 PTS 文件')
   const limit=16*1024**3
   insist(Number(req.headers['content-length'])>0 && Number(req.headers['content-length'])<=limit,'请选择 16 GiB 以内的点云',413)
+  const id=url.searchParams.get('project')
+  const project=id===null?undefined:store.project(id)
+  const relink=url.searchParams.get('relink')
+  if (relink!==null) insist(project&&url.searchParams.has('revision'),'请指定原项目和点云。')
+  const title=url.searchParams.get('title')
+  const label=title===null?undefined:string(title,60,'项目名')
+  const hash=createHash('sha256')
   const file=store.makeImport(name)
   let count=0
   try {
     await pipeline(req,new Transform({transform(chunk,_,cb) {
+      hash.update(chunk)
       count+=chunk.length
       cb(count>limit ? new Problem('点云文件过大',413):null,chunk)
     }}),createWriteStream(file+'.part',{flags:'wx'}))
     renameSync(file+'.part',file)
-  } catch(e) { if (existsSync(file+'.part')) unlinkSync(file+'.part'); throw e }
-  const p=store.addSource(file)
-  store.persist()
-  void store.index(p)
-  return p.id
+    if (relink!==null) return store.relink(project!,relink,Number(url.searchParams.get('revision')),file,hash.digest('hex'))
+    return await store.importScan(file,hash.digest('hex'),project,label)
+  } catch(e) {
+    // Only this request's new private copy is eligible for cleanup.
+    for (const path of [file+'.part',file]) if (existsSync(path)) unlinkSync(path)
+    throw e instanceof Problem ? e : new Problem('点云导入失败，请检查文件和工作区空间。',500)
+  }
 }
 
 type DevUI = {
@@ -87,6 +100,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
   const hostname='127.0.0.1:'+port
   const runner=new Runner(store)
   const direct=new DirectService()
+  let inputCheck:AbortController|undefined
   const slabJobs=new Set<string>()
   const assets=new Map<string,string>()
   if (!dev && existsSync(dist)) for (const f of readdirSync(dist,{recursive:true,withFileTypes:true})) {
@@ -108,12 +122,12 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
       return
     }
     if (req.method==='GET' || req.method==='HEAD') {
-      if (key==='/api/health') return json(res,{service:'lapin-studio',pid:process.pid,...(dev?{dev:true}:{})})
+      if (key==='/api/health') return json(res,{service:'lapin-studio',pid:process.pid,scanLibrary:1,...(dev?{dev:true}:{})})
       if (key==='/api/engine') {
         insist(req.headers['x-lapin-studio']==='1','请求无效',403)
         return json(res,await engineAddress())
       }
-      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers(),directEnabled:!!directConfig()})
+      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers(),directEnabled:!!directConfig(),inputLibrary:true})
       if (key==='/api/events') {
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'})
         const push=(revision:number)=>res.write('data: '+revision+'\n\n')
@@ -122,6 +136,15 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
         const keep=setInterval(()=>res.write(': ping\n\n'),15000)
         res.once('close',()=>{clearInterval(keep);store.off('changed',push)})
         return
+      }
+      const tiles=key.match(/^\/api\/projects\/([a-f0-9]+)\/scans\/([a-f0-9]+)\/tiles$/)
+      if (tiles) return serveScanTiles(store,res,tiles[1],tiles[2],url.searchParams.get('nodes'))
+      const reference=key.match(/^\/api\/projects\/([a-f0-9]+)\/scans\/([a-f0-9]+)\/cloud\.bin$/)
+      if (reference) {
+        const p=store.project(reference[1]), s=store.scanSource(p,reference[2])
+        insist(s.available&&s.scan,'点云不可用或尚未就绪',404)
+        store.source(s)
+        return stream(res,join(store.scanDir(p,s),'cloud.bin'))
       }
       const proj=key.match(/^\/api\/projects\/([a-f0-9]+)\/(cloud.bin|v(\d+)\.lapin)$/)
       if (proj) {
@@ -204,11 +227,31 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
       return stream(res,asset)
     }
     insist(req.method==='POST' && req.headers['x-lapin-studio']==='1','请求无效',403)
-    if (key==='/api/upload') return json(res,{id:await upload(store,req,url)})
+    if (key==='/api/upload'||key==='/api/scans') return json(res,await upload(store,req,url))
     const data=await body(req)
     if(key.startsWith('/api/direct/')){
       insist(req.headers.origin==='http://'+hostname,'请从本机 Lapin 发起请求。',403)
       const project=store.project(data.project)
+      if(key==='/api/direct/inputs'){
+        const digest=store.expectedHash(project,project)
+        return json(res,{canCheck:true,sets:store.data.inputSets?.[project.id]??[],trusted:digest?directConfig()?.digest===digest:undefined})
+      }
+      if(key==='/api/direct/inputs/save')return json(res,await saveInputs(store,project,data))
+      if(key==='/api/direct/inputs/check'){
+        insist(!inputCheck,'已有清单正在核验，请稍后重试。',409)
+        const controller=inputCheck=new AbortController()
+        const interrupt=()=>controller.abort()
+        res.once('close',interrupt)
+        if(res.destroyed)interrupt()
+        try {
+          const result=await checkInputs(store,project,data,controller.signal)
+          if(!res.destroyed)return json(res,result)
+          return
+        } finally {
+          res.off('close',interrupt)
+          inputCheck=undefined
+        }
+      }
       if(key==='/api/direct/review-state')return json(res,reviewState(store,project,data.id))
       if(['/api/direct/recover','/api/direct/review','/api/direct/checkpoint'].includes(key)){
         insist(!reviewBusy(store)&&(key==='/api/direct/recover'||!recoveryBusy(store)),'正在核验其他稿件，请稍候。',409)
@@ -250,7 +293,11 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
       return
     }
     if (key==='/api/refresh') store.discover()
-    else if (key==='/api/index') void store.index(store.project(data.project))
+    else if (key==='/api/scans/edit') store.editScan(store.project(data.project),data)
+    else if (key==='/api/index') {
+      const p=store.project(data.project)
+      void store.index(p,store.scanSource(p,data.source??p.id),data.rebuild===true)
+    }
     else if (key==='/api/project') {
       store.project(data.id).name=string(data.name,60,'项目名')
       store.persist()
@@ -348,16 +395,17 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
     return json(res,{ok:true})
   }
   async function prepareStop() {
-    insist(!direct.active && !direct.attaching && !recoveryBusy(store) && !reviewBusy(store) && !codexBusy() && !runner.control.size && !store.indexing.size && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
+    insist(!inputCheck && !direct.active && !direct.attaching && !recoveryBusy(store) && !reviewBusy(store) && !codexBusy() && !runner.control.size && !store.indexing.size && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
     await closeEditors()
   }
   function shutdown() {
+    inputCheck?.abort()
     server.close()
     server.closeAllConnections()
     void dev?.close()
   }
   const server=createServer((req,res)=>void handle(req,res).catch(e=>{
-    if (res.headersSent) return res.destroy()
+    if (res.destroyed || res.headersSent) return res.destroy()
     if (!(e instanceof Problem)) console.error(e)
     json(res,{error:(e as Error).message},e instanceof Problem ? e.status : 500)
   }))

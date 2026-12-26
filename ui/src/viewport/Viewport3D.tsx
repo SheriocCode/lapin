@@ -2075,6 +2075,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       // far element come or gone casts its shadow as it did meanwhile) and drawn again on the still frame.
       if (levelShadows) { levelShadows = false; if (fxMoving) shadowsOwed = true; else shadowsStale = true; }
       if (shadowsOwed && !camMoving) { shadowsOwed = false; shadowsStale = true; }
+      s.userData.lapinSurveyUpdate?.(cam, lodCamera(), qualityRef.current, renderer.getPixelRatio());
       clouds.update(cam, lodCamera(), qualityRef.current, engineInBrowser); splats.update(cam, renderer, qualityRef.current, engineInBrowser); fitShadow(fxMoving); placeLights();
       // A few faces of the rooms' probes, before the frame that reads them (not while the path tracer draws).
       const eye = (cam as THREE.PerspectiveCamera).isPerspectiveCamera ? cam.position : controls.target;

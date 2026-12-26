@@ -3,6 +3,7 @@ import { ArrowRight, Box, CircleAlert, GitBranch, LoaderCircle, Square, WandSpar
 import { Markdown } from '@lapin/assistant/Markdown'
 import { draftNumber, draftKind } from './taskHistory'
 export { draftNumber, draftKind } from './taskHistory'
+import { useCommissionInputs, CommissionInputs, DraftInput } from './CommissionInputs'
 import { Recovery } from './DirectActions'
 import { api, count, dateTime } from './runtime'
 import type { DirectDraft, Project } from './types'
@@ -24,12 +25,13 @@ function Elapsed({start}:{start:number}){
   return <small>{Math.floor(secs/60)} 分 {secs%60} 秒</small>
 }
 
-export function Direct({p,enabled,busy,open,selected,select,refresh,goal,setGoal,workflow,current}:{
-  current?:string
-  goal:string;setGoal:(text:string)=>void;workflow:()=>void
+export function Direct({p,hasInputs,enabled,busy,open,selected,select,refresh,goal,setGoal,current}:{
+  hasInputs:boolean;current?:string
+  goal:string;setGoal:(text:string)=>void
   refresh:()=>Promise<void>;p:Project;enabled:boolean;busy:boolean;open:(id:string)=>void;selected:string;select:(id:string)=>void
 }){
   const draft=p.direct?.find(d=>d.id===selected)
+  const inputs=useCommissionInputs(p,!draft,hasInputs)
   const active=!!draft&&!draft.ended
   const [confirm,setConfirm]=useState(false)
   const [pending,setPending]=useState(false)
@@ -41,7 +43,7 @@ export function Direct({p,enabled,busy,open,selected,select,refresh,goal,setGoal
     setError('')
     try {
       const result=await api<{id?:string}>('direct/'+(cancel?'cancel':'start'),cancel?
-        {project:p.id,id:draft?.id}:{project:p.id,goal,confirm})
+        {project:p.id,id:draft?.id}:{project:p.id,goal,confirm,inputSet:inputs.current?.id})
       if(result.id){select(result.id);setGoal('')}
       setConfirm(false)
     } catch(e){ setError((e as Error).message) }
@@ -53,10 +55,7 @@ export function Direct({p,enabled,busy,open,selected,select,refresh,goal,setGoal
       <span className="ls-ell">{draft?draftKind(draft):'Astra 直建'}</span>
       <small className="ls-push">{draft?.checkpoint||draft?.imported||draft?.recoveredFrom?'本机副本':'Codex CLI · High'}</small></header>
     <div key={selected} className="ls-scroll ls-stack">
-      {!draft&&<div className="ls-summary">
-        <div className="ls-line"><Box size={16}/><b className="ls-ell" title={p.file}>{p.file}</b></div>
-        <small>完整文件 · {count(p.scan!.points)} 点 · 独立工程</small>
-      </div>}
+      {!draft&&<CommissionInputs p={p} inputs={inputs} reset={()=>{setConfirm(false);setError('')}}/>}
       {draft?<><div className="ls-line" role="status">{active&&<LoaderCircle className="ls-spin" size={16}/>}
         <b>{draftLabel(draft)}</b><span className="ls-push"/>{active?<Elapsed start={draft.started}/>:<small>{dateTime(draft.started)}</small>}</div>
         <div className="ls-taskMeta">
@@ -65,6 +64,7 @@ export function Direct({p,enabled,busy,open,selected,select,refresh,goal,setGoal
             <GitBranch size={13}/>来自 {source}<ArrowRight size={13}/></button>}
           <small>{draft.checkpoint?'已保存的人工修改':draft.recoveredFrom?'本机核验，未调用模型':draft.imported?'本地接入':draft.commands+' 次命令执行'}</small>
         </div>
+        <DraftInput p={p} draft={draft}/>
         {draft.review&&<div className="ls-taskReport"><b>审查意见</b><p>{draft.review.note}</p></div>}
         {!draft.imported&&<details className="ls-taskDetail" open={draft.goal.length<90&&!draft.context}>
           <summary>{draft.checkpoint?'人工改动说明':'委托要求'}{draft.context?'与沿用约束':''}</summary>
@@ -80,12 +80,8 @@ export function Direct({p,enabled,busy,open,selected,select,refresh,goal,setGoal
           <b>{active?'执行进展':draft.status==='failed'?'未交付原因':draft.status==='cancelled'?'执行记录':draft.recoveredFrom?'恢复说明':draft.imported?'接入说明':'交付说明'}</b>
           <Markdown text={draft.message.replace(/!?\[([^\]\n]{1,250})\]\([^)\n]*\)/g,'$1')}/>
         </div>}
-      </>:<>
-        <div role="group" aria-label="建模方式" className="ls-diffToggle">
-          <button aria-pressed={true}>Astra 直建</button>
-          <button aria-pressed={false} disabled={busy} onClick={workflow}>工作流</button>
-        </div>
-        <p>Astra 会探索整份点云、编写并运行脚本，交付可编辑的 Lapin 草稿。建模过程可能持续数十分钟，使用当前 Codex 账号额度。</p>
+      </>:inputs.blocked?<p>{!inputs.error&&inputs.blocked}</p>:<>
+        <p>Astra 会探索主点云「{p.file}」、编写并运行脚本，交付可编辑的 Lapin 草稿。建模过程可能持续数十分钟，使用当前 Codex 账号额度。</p>
         {enabled?<><div className="ls-line"><CircleAlert size={16}/><b>仅限受信任的开发机</b></div>
           <p>允许 Codex 看到目标、局部坐标、尺寸、统计、投影与剖面图、脚本和运行反馈。要求原始点云、工程和密钥留在本机。系统无法保证脚本读不到工作目录外的文件。</p>
           <label className="ls-line"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/>我了解限制并授权本次整份文件建模</label></>:
@@ -102,7 +98,7 @@ export function Direct({p,enabled,busy,open,selected,select,refresh,goal,setGoal
           {draft.status==='ready'&&draft.id!==current&&<button className="ls-btn primary ls-push" disabled={busy} onClick={()=>open(draft.id)}>打开工作副本<ArrowRight/></button>}</div>:
         <><div className="ls-composer"><textarea placeholder="描述空间用途、建模目标和需要核实的地方…" aria-label="建模目标" rows={4}
           value={goal} maxLength={1500} onChange={e=>setGoal(e.target.value)}/></div>
-        <button className="ls-btn primary full" disabled={!enabled||!!running||busy||pending||!goal.trim()||!confirm||!p.available} onClick={()=>void submit()}>委托 Astra 建模<ArrowRight/></button></>}
+        <button className="ls-btn primary full" disabled={!!inputs.blocked||!enabled||!!running||busy||pending||!goal.trim()||!confirm||!p.available} onClick={()=>void submit()}>委托 Astra 建模<ArrowRight/></button></>}
     </div>
   </section>
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, ArrowUp, Box, ChevronRight, CircleAlert, Crosshair, FileCheck2, FileSearch, GitBranch, GitCompare, LoaderCircle, Save, Square, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ArrowUp, Box, ChevronRight, CircleAlert, Crosshair, FileCheck2, FileSearch, GitBranch, GitCompare, LoaderCircle, Save, Square, X } from 'lucide-react'
 import { useUi, notify } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
 import { saveProject } from '@lapin/engine/files'
@@ -12,6 +12,7 @@ import { Modal } from './common'
 import { compareWith, baseline, delivery, forgetDelivery, endPair, frameChanges, options, updatePair, useComparisonLooks, usePair, type Diff, type Pair } from './revisionView'
 import { draftLabel, draftKind, draftNumber } from './Direct'
 import { Recovery, ReviewActions } from './DirectActions'
+import { DraftInput } from './CommissionInputs'
 import { DirectCloud } from './DirectCloud'
 import type { DirectDraft, Project } from './types'
 import './astra.css'
@@ -28,15 +29,25 @@ const fileState=(project:string,id:string,signal?:AbortSignal)=>api<FileState>('
 const reply=(d:DirectDraft)=>d.message?.replace(/!?\[([^\]\n]{1,250})\]\([^)\n]*\)/g,'$1')??''
 
 function CompareBar({p,draft,pair}:Address&{pair:Pair}){
-  const {drafts,frozen}=options(p,draft)
-  const {diff,mode}=pair
+  const target=p.direct?.find(d=>d.id===pair.after)??draft
+  const {drafts,frozen}=options(p,target)
+  const {diff,mode,before,after}=pair
   const mesh=!!diff?.preview
+  const choose=(left:string,right:string)=>void compareWith(p,draft,left,right)
+  const row=(d:DirectDraft)=><option key={d.id} value={d.id}>{numberOf(p,d)} · {draftKind(d)}</option>
   return <>
-    <select aria-label="比较基准" value={pair.before} onChange={e=>void compareWith(p,draft,e.target.value)}>
+    <select aria-label="比较基准" title="改前" value={before} onChange={e=>choose(e.target.value,after)}>
       {frozen&&<option value={baseline}>委托基线</option>}
-      {drafts.map(d=><option key={d.id} value={d.id}>{numberOf(p,d)} · {draftKind(d)}</option>)}
+      {drafts.map(row)}
     </select>
-    <ArrowRight size={14}/><b>{numberOf(p,draft)}</b>
+    <button aria-label="交换前后稿" title="交换前后稿" disabled={before===baseline}
+      onClick={()=>choose(after,before)}><ArrowLeftRight size={14}/></button>
+    <select aria-label="比较目标" title="改后" value={after} onChange={e=>{
+      const next=e.target.value
+      choose(before===next||before===baseline?after:before,next)
+    }}>
+      {[target,...drafts].sort((a,b)=>a.started-b.started).map(row)}
+    </select>
     <div className="astra-switch" role="group" aria-label="同视角比较">
       {(['before','delta','after'] as const).map((side,i)=>
         <button key={side} aria-pressed={mode===side} disabled={!diff||side==='before'&&!mesh}
@@ -49,18 +60,19 @@ function CompareBar({p,draft,pair}:Address&{pair:Pair}){
 
 function PairPanel({p,draft,pair,open}:Address&{pair:Pair;open:Open}){
   const {diff,mode,only,error}=pair
+  const target=p.direct?.find(d=>d.id===pair.after)??draft
   const from=pair.before===baseline?'委托基线':draftNumber(p,pair.before)
   const changed=!!diff&&(diff.added.length+diff.changed.length+diff.removed.length)>0
   return <section className="ls-panel astra-panel">
-    <header className="ls-panelHead"><GitCompare size={15}/><b>版本对比</b><span className="ls-push"/>{from}<ArrowRight size={13}/>{numberOf(p,draft)}</header>
+    <header className="ls-panelHead"><GitCompare size={15}/><b>版本对比</b><span className="ls-push"/>{from}<ArrowRight size={13}/>{numberOf(p,target)}</header>
     <div className="ls-scroll astra-body">
-      {error?<p role="alert">{error}</p>:!diff?<div className="ls-line" role="status"><LoaderCircle size={15} className="ls-spin"/>正在核对两份工程…</div>:<>
+      {error?<><p role="alert">{error}</p><button className="ls-btn" onClick={()=>void compareWith(p,draft,pair.before,pair.after)}>重新对比</button></>:!diff?<div className="ls-line" role="status"><LoaderCircle size={15} className="ls-spin"/>正在核对两份工程…</div>:<>
         {changed&&<div className="astra-pairTools">
           <button aria-pressed={only} onClick={()=>updatePair({only:!only})}>仅看变化</button>
           <button onClick={()=>frameChanges(diff)} title="缩放到所有变化的范围"><Crosshair size={13}/>定位变化</button>
         </div>}
-        {changed&&<small>{mode==='before'?from+' · 原几何参考，不能直接选取':mode==='after'?numberOf(p,draft)+' · 当前模型':diff.preview?'红色轮廓为改前几何，青色为新增，橙色为修改。':'当前仅显示本稿高亮。旧稿几何不可用。'}</small>}
-        <Changes key={pair.before} {...{p,draft,open,pair}}/>
+        {changed&&<small>{mode==='before'?from+' · 原几何参考，不能直接选取':mode==='after'?numberOf(p,target)+' · 改后模型':diff.preview?'红色轮廓为改前几何，青色为新增，橙色为修改。':'当前仅显示本稿高亮。旧稿几何不可用。'}</small>}
+        <Changes key={pair.before+'/'+pair.after} {...{p,draft:target,open,pair}}/>
         {changed&&mode!=='after'&&<small>对比仅用于查看。退出后可编辑或做出审查决定。</small>}
       </>}
     </div>
@@ -72,7 +84,7 @@ export function ModelBar({p,draft}:Address) {
   const dirty=useSession(s=>s.doc?.dirty)
   const is3d=useUi(s=>s.view==='3d')
   const child=childrenOf({p,draft})[0]
-  const pair=usePair(s=>s.pair?.after===draft.id?s.pair:undefined)
+  const pair=usePair(s=>s.pair?.mounted===draft.id?s.pair:undefined)
   const {suggested}=options(p,draft)
   useEffect(()=>()=>{endPair();forgetDelivery()},[p.id,draft.id])
   useEffect(()=>{if(dirty||!is3d)endPair()},[dirty,is3d])
@@ -172,11 +184,12 @@ function Changes({p,draft,open,edited,onCompared,source=false,pair}:Address&{ope
     </div>}
     {!pair&&!source&&group==='removed'&&!!diff.removed.length&&<small>已移除的构件可在来源副本中查找。</small>}
     {diff[group].slice(0,limit).map(part=>
-      <button key={part.id} aria-current={!source&&group!=='removed'&&selected.includes(part.id)} className="astra-part" disabled={group==='removed'&&!previous}
+      <button key={part.id} aria-current={!source&&group!=='removed'&&selected.includes(part.id)} className="astra-part" disabled={group==='removed'&&!previous&&!pair?.diff?.preview}
         title={(group==='removed'?'打开来源副本并定位':'在三维中定位')+' · '+part.id}
         onClick={()=>{
-          if(pair&&group==='removed'&&diff.preview){
-            if(pair.mode==='after')updatePair({mode:'delta'})
+          if(pair&&(diff.replacement||group==='removed'&&diff.preview)){
+            if(group!=='removed'&&pair.mode==='before')updatePair({mode:'delta'})
+            if(group==='removed'&&pair.mode==='after')updatePair({mode:'delta'})
             frameChanges(diff,part.id)
             return
           }
@@ -295,7 +308,7 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
     await refresh()
     notify('已从当前副本发起修订。可继续编辑，新稿会单独保留。')
   }
-  const pair=usePair(s=>s.pair?.after===draft.id?s.pair:undefined)
+  const pair=usePair(s=>s.pair?.mounted===draft.id?s.pair:undefined)
   if(pair)return <PairPanel {...{p,draft,pair,open}}/>
   return <section className="ls-panel astra-panel">
     <header className="ls-panelHead"><GitBranch size={15}/><b>{numberOf(p,draft)}</b>
@@ -308,6 +321,7 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
           {requested.length>0&&' · 选中 '+requested.length+' 项'}
         </summary>
         <p>{draft.goal}</p>
+        <DraftInput p={p} draft={draft} inline/>
         {draft.context&&<p>沿用约束 · {draft.context}</p>}
         {requested.length>0&&<div className="astra-targets" role="group" aria-label="委托时的选择">
           <small>按委托时的编号在当前副本中定位</small>
@@ -372,7 +386,7 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
           </div>
           <small>以上约束会与本轮要求一起发送。可修改或清空，其他历史内容留在本机。</small>
         </div>
-        <p>在独立副本上结合完整点云修订。选择用于指明位置，Astra 可以检查和调整相关构件。新稿不会覆盖当前工程。</p>
+        <p>在独立副本上结合主点云「{p.file}」修订。{!!p.references?.length&&'另有本机参照，不参与修订。'}选择用于指明位置，Astra 可以检查和调整相关构件。新稿不会覆盖当前工程。</p>
         <p>允许已登录的 Codex 使用本次要求、视图和构件编号、局部坐标、尺寸、统计、投影与剖面图、脚本及反馈。原始点云与工程留在本机。仅限可信开发机，无法保证脚本读不到其他目录。使用当前账号额度。</p>
         {error&&<p role="alert"><CircleAlert size={14}/> {error}</p>}
         <div className="ls-line"><button className="ls-btn ls-push" disabled={busy} onClick={()=>{setStage(undefined);setError('')}}>返回</button>

@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import { Clock, Search } from 'lucide-react';
 import { useUi } from '../app/store';
 import { bindingText, commands, runCommand, useBindings } from '../app/commands';
-import { findTool } from '../platform/modules';
+import { allTools, findTool } from '../platform/modules';
 import { t } from '../i18n';
 import { ALIAS_PROGRAM, aliasesOf, matchedAlias, programAliasMatches } from '../app/commandAliases';
 import { usePrefs } from '../app/prefs';
@@ -53,7 +53,10 @@ export function matchScore(text: string, words: readonly string[]): number {
 
 export function CommandPalette() {
   useBindings();
-  const all = useMemo(() => commands().filter((c) => c.id !== 'app.palette' && !c.id.startsWith('hotbar.')), []);
+  const all = useMemo(() => {
+    const hidden = new Set(allTools().filter((t) => t.inPalette && !t.inPalette()).map((t) => t.id));
+    return commands().filter((c) => c.id !== 'app.palette' && !c.id.startsWith('hotbar.') && !hidden.has(c.id));
+  }, []);
   const recent = useMemo(() => readRecent(), []);
   const recentRank = useMemo(() => new Map(recent.map((id, i) => [id, i])), [recent]);
   const [q, setQ] = useState('');

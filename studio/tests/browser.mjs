@@ -97,7 +97,7 @@ export async function withStudio(callback) {
         server.close()
         // The host belongs to this isolated scratch project, including after
         // an assertion failure with unsaved test changes.
-        await closeEditors(true)
+        await closeEditors()
         for (let tries = 0; tries < 40 && (runner.control.size || store.indexing.size); tries++) await delay(50)
       }
     } finally {

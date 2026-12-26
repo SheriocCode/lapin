@@ -28,6 +28,24 @@ describe('review in the native viewport',()=>{
     expect(marked.a.color).not.toEqual(marked.b.color)
     expect(comparisonLooks(diff,ids,'after',false)).toEqual({})
   })
+  it('projects a different target onto the open model and isolates only changes in the chosen pair',()=>{
+    const mesh=(id:string)=>({id,positions:[0,0,0,0,1,0,1,0,0],indices:[0,1,2]})
+    const projection={...diff,replacement:{hidden:['b','unrelated'],meshes:[mesh('a'),mesh('b'),mesh('same')]}}
+    const nodes=['b','same','unrelated']
+    expect(comparisonLooks(projection,nodes,'after',false)).toEqual({b:{hidden:true},unrelated:{hidden:true}})
+    expect(comparisonLooks(projection,nodes,'delta',true).b).toEqual({hidden:true})
+    const scene=new Scene()
+    const layer=originals(scene,[mesh('c')],projection)
+    const visible=()=>scene.children[0].children.filter((_,i)=>i%2===0).map(m=>m.visible)
+    layer.display('before')
+    expect(visible()).toEqual([true,false,false,true])
+    layer.display('delta',true)
+    expect(visible()).toEqual([true,true,true,false])
+    layer.display('after')
+    expect(visible()).toEqual([false,true,true,true])
+    layer.dispose()
+    expect(scene.children).toHaveLength(0)
+  })
   it('switches the old geometry without rebuilding it, intercepting picks or leaving layers behind',()=>{
     const scene=new Scene()
     const layer=originals(scene,[{id:'c',positions:[0,0,0,0,1,0,1,0,0],indices:[0,1,2]}])

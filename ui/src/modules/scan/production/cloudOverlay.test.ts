@@ -4,7 +4,9 @@ import type { Points, ShaderMaterial } from 'three';
 import type { SessionState } from '@lapin/engine/session';
 import { checkDirectPath } from '../workCopy';
 import { decodeCloud } from './viewer/cloud';
-import { emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay } from './cloudOverlay';
+import { budgets } from './scanSources';
+import type { Project } from './types';
+import { readLayers, visibleSources, emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay } from './cloudOverlay';
 
 vi.mock('../workCopy', () => ({ checkDirectPath: vi.fn(async () => {}) }));
 
@@ -16,6 +18,27 @@ describe('native Astra preview', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     useCloudOverlay.setState(useCloudOverlay.getInitialState(), true);
+  });
+
+  it('keeps shared coordinates, capacity and a failed reference independent', async () => {
+    const project = { id:'abc', available:true, scan:{samples:2}, references:[
+      {id:'de',available:true,scan:{samples:1}}, {id:'fe',file:'missing',available:true,scan:{samples:1}},
+    ] } as Project;
+    expect(budgets([1000000,100,1000000,1000000])).toEqual([666633,100,666633,666634]);
+    const layers={project:'abc',hidden:['abc']};
+    expect(visibleSources(project,layers).map(s=>s.id)).toEqual(['de','fe']);
+    expect(visibleSources(project,{...layers,solo:'abc'})).toEqual([project]);
+    expect(visibleSources(project,{...layers,project:'other'})).toHaveLength(3);
+    const fetch=vi.fn(async (url:string)=>url.includes('/fe/')?new Response('',{status:404})
+      :new Response(url.includes('/de/')?new Float32Array([-10,3,0,0]).buffer:sample()));
+    vi.stubGlobal('fetch',fetch);
+    const report=vi.fn();
+    const cloud=await readLayers(project.id,'working',visibleSources(project),new AbortController().signal,report);
+    expect(checkDirectPath).toHaveBeenCalledWith('abc','working');
+    expect(fetch.mock.calls[1][0]).toBe('/api/projects/abc/scans/de/cloud.bin');
+    expect(cloud.count).toBe(3);
+    expect(Array.from(cloud.xyz)).toEqual([813,-20.5,1.5,0,811,-23,2,0,-10,3,0,0]);
+    expect(report).toHaveBeenCalledOnce();
   });
 
   it('loads an unbound survey directly from its project and frames only the dense range', async () => {
