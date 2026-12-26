@@ -16,8 +16,8 @@ export function indexKey(file:string) {
 }
 
 type Entry={offset:number;count:number}
-function readIndex(key:string,length:number,points:number) {
-  const root=realpathSync.native(cloudCache), dir=join(root,key)
+export function readIndex(key:string,length:number,points:number,cacheDir=cloudCache) {
+  const root=realpathSync.native(cacheDir), dir=join(root,key)
   const meta=join(dir,'meta.json'), file=join(dir,'points.bin')
   insist([meta,file].every(path=>realpathSync.native(path)===path),'索引路径无效',409)
   const bytes=statSync(file).size
