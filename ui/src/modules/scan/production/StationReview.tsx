@@ -40,7 +40,7 @@ function Directory({p,projects,sources,visit,busy,refresh}:Explorer){
     .sort((a,b)=>Number(b.project.id===p.id)-Number(a.project.id===p.id)||(b.latest?.started??0)-(a.latest?.started??0))
   return <>
     <div className="field-filter">
-      <div><b>本机项目 · {projects.length}</b><button title="刷新目录" disabled={!!edit||saving} onClick={()=>void update()}><RefreshCw size={13}/></button><button disabled={saving} onClick={sources}><Plus size={14}/>新建项目</button></div>
+      <div><b>本机项目 · {projects.length}</b><button title="刷新目录" aria-label="刷新目录" disabled={!!edit||saving} onClick={()=>void update()}><RefreshCw size={13}/></button><button disabled={saving} onClick={sources}><Plus size={14}/>新建项目</button></div>
       <input autoFocus type="search" className="ls-field" aria-label="搜索项目" placeholder="搜索项目、文件或分组" value={query} onChange={e=>search(e.target.value)}/>
     </div>
     {error&&<p role="alert">{error}</p>}
@@ -48,15 +48,15 @@ function Directory({p,projects,sources,visit,busy,refresh}:Explorer){
       {rows.map(({project,scans,pending,issues,latest})=><div key={project.id} aria-current={project.id===p.id}>
         {project.id===edit?<form className="ls-line ls-flex" onSubmit={e=>{e.preventDefault();void update()}}>
           <input autoFocus aria-label="项目名称" className="ls-field ls-flex" value={name} maxLength={60} onChange={e=>setName(e.target.value)}/>
-          <button title="保存名称" disabled={!name.trim()||saving}><Check size={15}/></button>
-          <button title="取消" type="button" disabled={saving} onClick={()=>rename('')}><X size={15}/></button>
+          <button title="保存名称" aria-label="保存名称" disabled={!name.trim()||saving}><Check size={15}/></button>
+          <button title="取消" aria-label="取消" type="button" disabled={saving} onClick={()=>rename('')}><X size={15}/></button>
         </form>:<>
           <button disabled={busy||saving} title={project.name} onClick={()=>visit(project)}>
             <b className="ls-ell">{project.name}</b>
             <small>{scans.length} 份点云 · {latest?draftNumber(project,latest.id):project.scan?'仅点云':project.error?'索引失败':'待索引'}
               {pending?' · '+pending+' 待审':''}{issues?' · '+issues+' 条意见':''}</small>
           </button>
-          <button disabled={saving} title="重命名项目" onClick={()=>{rename(project.id);setName(project.name)}}><Pencil size={13}/></button>
+          <button disabled={saving} title="重命名项目" aria-label="重命名项目" onClick={()=>{rename(project.id);setName(project.name)}}><Pencil size={13}/></button>
         </>}
       </div>)}
       {!rows.length&&<small>未找到项目</small>}
@@ -77,8 +77,8 @@ export function ScanExplorer(props:Explorer){
     <div className="field-project">
       <button aria-expanded={browsing} disabled={comparing} onClick={()=>browse(!browsing)} title={comparing?'请先退出对比':'切换点云项目'}><FolderOpen size={16}/><b className="ls-ell">{p.name}</b><ChevronDown size={13}/></button>
       {!browsing&&<>
-        <button onClick={manage} title="管理点云资料"><FolderCog size={15}/></button>
-        <button onClick={append} title="追加点云"><Plus size={16}/></button>
+        <button onClick={manage} title="管理点云资料" aria-label="管理点云资料"><FolderCog size={15}/></button>
+        <button onClick={append} title="追加点云" aria-label="追加点云"><Plus size={16}/></button>
       </>}
     </div>
     {browsing&&<Directory {...props} visit={(project,id)=>{browse(false);props.visit(project,id)}}/>}

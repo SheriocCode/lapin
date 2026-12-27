@@ -2139,7 +2139,7 @@ button.mode-chip:hover { color: var(--accent); }
 .gantt-row-drop { fill: var(--accent-wash); opacity: 0.9; }
 .gantt-td.c-elements { text-align: right; padding-inline-end: 6px; font-variant-numeric: tabular-nums; }
 .gantt-facts .link { font-size: 12px; }
-.sel-card.task-drag { left: 12px; right: auto; bottom: 120px; width: auto; max-width: 300px; }
+.sel-card.task-drag { width: auto; max-width: 300px; }
 .task-drag-handle { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px dashed var(--accent); border-radius: 3px; cursor: grab; user-select: none; font-size: 12px; }
 .task-drag-handle:active { cursor: grabbing; }
 .task-links dd.rule-wide { grid-column: 1 / -1; display: grid; gap: 4px; padding: 6px 8px; }
@@ -2217,7 +2217,7 @@ dl.fields label.check input { width: auto; margin: 0; }
 .sim-settings { position: absolute; right: 10px; top: 44px; max-height: calc(100% - 52px); overflow-y: auto; z-index: 20; display: grid; gap: 6px; width: 270px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--rule-strong); border-radius: 3px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); }
 .sim-colour { display: flex; align-items: center; gap: 8px; }
 .sim-colour input[type='color'] { width: 28px; height: 20px; padding: 0; border: 1px solid var(--rule-strong); background: none; }
-.sel-card.analysis-card { left: 12px; right: auto; bottom: 12px; width: 280px; gap: 6px; }
+.sel-card.analysis-card { width: 280px; gap: 6px; }
 .sel-card.analysis-card .quantities { flex-wrap: wrap; gap: 4px; }
 .sel-card.analysis-card input[type=range] { flex: 1; min-width: 0; }
 .sel-card.analysis-card .contour-bands { display: flex; flex-direction: column; gap: 1px; }
@@ -2225,13 +2225,17 @@ dl.fields label.check input { width: auto; margin: 0; }
 .sel-card.analysis-card .contour-swatch { width: 18px; height: 10px; border-radius: 2px; flex: none; }
 .row.between { justify-content: space-between; align-items: center; }
 .row.releases { flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+/* The project's and a bar's design values: `.wrap` alone wraps only in the dialogs that say so. In a narrow panel a field goes under its own label. */
+.row.design-fields { flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+.design-fields > label { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.design-fields select { min-width: 0; max-width: 100%; }
 .analysis-overlay .analysis-base { stroke: var(--ink-muted); stroke-width: 1; fill: none; stroke-dasharray: 4 3; }
 .analysis-overlay .analysis-curve { stroke-width: 2.2; fill: none; stroke-linejoin: round; }
 .analysis-overlay .analysis-hatch { stroke-width: 1; opacity: 0.55; }
 .analysis-overlay .analysis-reaction { stroke: #d9480f; stroke-width: 2.2; fill: none; }
 .analysis-overlay text { font: 600 11px/1 system-ui, sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
 .analysis-overlay text.analysis-unit { fill: var(--ink-muted); font-weight: 500; }
-.sel-card.sim-card { left: 12px; right: auto; bottom: 12px; width: auto; max-width: 340px; gap: 4px; }
+.sel-card.sim-card { width: auto; max-width: 340px; gap: 4px; }
 .sel-card.sim-card .sim-legend { flex-direction: column; align-items: flex-start; }
 .gantt-head-time.scrub { cursor: ew-resize; }
 .gantt-sim-day { fill: rgba(232, 163, 61, 0.28); stroke: #e8a33d; stroke-width: 1; pointer-events: none; }
@@ -3491,7 +3495,7 @@ path.part-flex-ghost { fill: none; stroke: var(--accent); stroke-width: 1.6; str
 .graphs-empty .graphs-example-list { left: 50%; transform: translateX(-50%); text-align: start; }
 
 /* The finish painter's panel (forum topic 83): on the left, as the part tree. */
-.sel-card.finish-painter { left: 12px; right: auto; top: 132px; bottom: auto; max-height: calc(100% - 144px); width: 280px; overflow-y: auto; gap: 8px; }
+.sel-card.finish-painter { max-height: min(560px, 45vh); width: 280px; overflow-y: auto; gap: 8px; }
 .finish-painter .finish-painter-tools { gap: 4px; }
 .finish-painter .finish-painter-tools .icon { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
 .finish-painter .finish-painter-tools .icon.on { outline: 1px solid var(--accent, #2a6fdb); background: var(--hover, rgba(0, 0, 0, 0.06)); }
@@ -3723,6 +3727,8 @@ path.part-flex-ghost { fill: none; stroke: var(--accent); stroke-width: 1.6; str
 
 /* The seismic section of the analysis results (docs/plan-fem.md §11.5) */
 .seismic { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--rule); padding-top: 8px; }
+/* The parameters are wider than the smallest window: `.wrap` alone wraps only in the dialogs that say so. */
+.seismic > .row.wrap { flex-wrap: wrap; }
 .seismic-scroll { max-height: 240px; overflow: auto; }
 .seismic-ok { color: var(--ok); }
 .seismic-shown { background: var(--accent-wash); }
@@ -3747,6 +3753,9 @@ path.part-flex-ghost { fill: none; stroke: var(--accent); stroke-width: 1.6; str
 .standards-table tr.clickable { cursor: pointer; }
 .standards-table tr.clickable:hover { background: var(--hover, rgba(128, 128, 128, 0.12)); }
 .checks details > summary { cursor: pointer; }
+/* `.check-line` is also the checkbox rows' flex class. An opened check keeps its values under its name: beside it, a long note
+   widens the table until the utilisation leaves the panel. */
+details.check-line { display: block; }
 .check-line .values { margin: 2px 0 0 14px; }
 
 /* Moving the panels (decision 755): the header is the handle; the zones show where a drop lands. */
@@ -3979,6 +3988,9 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 .vc-face text { fill: var(--ink); font: 700 8.5px var(--mono); letter-spacing: 0.04em; pointer-events: none; }
 .vc-face:hover polygon, .vc-face:focus-visible polygon { fill: var(--accent); stroke: var(--accent); opacity: 1; }
 .vc-face:hover text, .vc-face:focus-visible text { fill: var(--accent-ink); }
+/* The facing faces' middles, edge bands and corners (forum topic 638): see-through until the pointer is over one. */
+.vc-hot { fill: transparent; stroke: none; cursor: pointer; }
+.vc-hot:hover { fill: var(--accent); opacity: 0.55; }
 .viewcube-bar { display: flex; gap: 4px; }
 .vc-chip { padding: 1px 6px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--panel); color: var(--ink-muted); font: 600 9.5px var(--mono); cursor: pointer; }
 .vc-chip:hover, .vc-chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
@@ -4326,18 +4338,13 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 .scan-verdict-ok { color: var(--ok); }
 .scan-verdict-check { color: #c47a00; font-weight: 600; }
 .scan-verdict-none { color: var(--ink-muted); }
-.sel-card.scan-card { right: auto; left: 12px; width: 220px; }
-/* Keep the deviation scale above the native section controls. On a short pane
-   its notes can scroll without blocking the grips or the Close control. */
-.view-area:has(.view3d-modes .mode-chip.section) .sel-card.scan-card {
-  bottom: calc(84px + 4em);
-  max-height: max(96px, calc(100% - 185px - 4em));
-  width: min(220px, calc(100% - 24px));
+.sel-card.scan-card { width: 220px; }
+/* The bottom-left dock places the scale. Keep the notes and section actions
+   scrollable on short or narrow panes without offsetting the docked card. */
+.view-area:has(.mode-chip.section) .sel-card.scan-card {
+  max-height: max(96px, 32vh);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.view-area:has(.sel-card.scan-card) .view3d-modes {
-  max-width: calc(100% - 24px);
 }
 .view-area:has(.sel-card.scan-card) .mode-chip.section {
   min-width: 0;
@@ -4901,8 +4908,7 @@ html[data-ui-zoom] .dialog { zoom: var(--ui-zoom); max-width: calc((100vw - 32px
 .odock-bottom:has(.mode-chip.walk) .odock-bc { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
 .odock-bc .view-zoom, .view3d-modes:has(.mode-chip.walk), .mode-chip.walk { flex-wrap: wrap; justify-content: center; }
 @container (max-width: 700px) { .mode-chip.walk .mode-hint { display: none; } }
-.view-area:has(.mode-chip.walk) .orbit-list { bottom: 110px; }
-.orbit-list { position: absolute; left: 50%; transform: translateX(-50%); bottom: 66px; z-index: 32; width: min(310px, 94%); max-height: 60%; overflow: auto; padding: 10px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 6px 24px #0005; font-size: 12px; }
+.orbit-list { width: min(310px, 92cqw); max-height: min(320px, 42vh); overflow: auto; padding: 10px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 6px 24px #0005; font-size: 12px; }
 .orbit-list :is(header, form, .orbit-row) { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
 .orbit-list header { justify-content: space-between; padding-inline-start: 6px; }
 .orbit-list button { display: flex; align-items: center; gap: 6px; border: 0; border-radius: 5px; padding: 6px; color: inherit; background: transparent; cursor: pointer; }

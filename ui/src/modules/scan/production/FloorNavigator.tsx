@@ -32,8 +32,8 @@ export function FloorNavigator(){
     {slice&&<>
       <button title="本层水平剖切 · 1.20 m" aria-label="本层水平剖切" aria-pressed={slice.planCut}
         onClick={()=>inspectFloor(slice.id,false,!slice.planCut)}><Scissors size={14}/></button>
-      <button title="定位本层" onClick={frameFloor}><Crosshair size={14}/></button>
-      <button title="恢复整栋" onClick={()=>leaveFloor()}><X size={15}/></button>
+      <button title="定位本层" aria-label="定位本层" onClick={frameFloor}><Crosshair size={14}/></button>
+      <button title="恢复整栋" aria-label="恢复整栋" onClick={()=>leaveFloor()}><X size={15}/></button>
     </>}
   </div>
 }

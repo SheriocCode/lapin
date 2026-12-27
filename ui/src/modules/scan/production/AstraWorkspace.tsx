@@ -376,7 +376,7 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
     </div>}
     {revising&&<div className="astra-compose">
       <div className="ls-line"><b>修订{numberOf(p,draft)}</b>
-        <button title="收起修订，保留输入" className="ls-icon ls-push" onClick={()=>write(false)}><X size={14}/></button></div>
+        <button title="收起修订，保留输入" aria-label="收起修订，保留输入" className="ls-icon ls-push" onClick={()=>write(false)}><X size={14}/></button></div>
       {focus}
       <textarea autoFocus aria-label="修订要求" placeholder={selected.length?'希望这里怎么改？哪些部分要保留？':'描述要修改的地方，或先在视图里选择构件…'}
         rows={2} maxLength={1500} value={goal} onChange={e=>setGoal(e.target.value)}/>

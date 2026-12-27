@@ -38,7 +38,7 @@ export function ScanLibrary({p,back,append,refresh,lock}:{p:Project;back:()=>voi
     <div className="ls-line">
       <button className="ls-btn" disabled={busy} onClick={back}>完成</button>
       <b className="ls-ell">{p.name}</b>
-      <button className="ls-icon ls-push" disabled={busy} title="检查文件状态" onClick={()=>void act(()=>api('refresh',{}),'已检查本机文件。')}><RefreshCw/></button>
+      <button className="ls-icon ls-push" disabled={busy} title="检查文件状态" aria-label="检查文件状态" onClick={()=>void act(()=>api('refresh',{}),'已检查本机文件。')}><RefreshCw/></button>
       <button className="ls-btn" disabled={busy} onClick={append}><Plus size={13}/>追加点云</button>
     </div>
     <small>{summaryOf(p)}　{p.direct?.length??0} 份稿件　{p.versions.length} 个正式版本</small>

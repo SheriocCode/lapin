@@ -48,7 +48,7 @@ export function RevisionGraph({project,model,current,busy,open,details}:Props){
           if(e.key==='Escape')search('')
           if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!busy&&rows.length)select(rows[0].id)
         }}/>
-      {query&&<button title="清空搜索" onClick={()=>search('')}><X size={13}/></button>}
+      {query&&<button title="清空搜索" aria-label="清空搜索" onClick={()=>search('')}><X size={13}/></button>}
     </label>
     <nav aria-label="版本筛选">{filters.map(f=><button key={f.id} aria-pressed={filter===f.id}
       onClick={()=>setFilter(f.id)}>{f.label} <small>{f.rows.length}</small></button>)}</nav>

@@ -733,6 +733,10 @@ public static class Views
         // A plan whose range reaches under its own level (forum topic 367, decision 1186): the other storeys' elements lying in it,
         // drawn seen from above as a section draws what its range holds, whatever storey they stand on.
         var rangeBelow = plan && !site && planStorey != null ? PlanReach.Below(m, view) : null;
+        // The tall elements of the other storeys its cut plane passes through (in-app report #383, decisions 4638 and 4730: a column
+        // from the ground floor to +6.61 was missing from the plan of a storey at +2.82; walls, beams and members too): drawn as its
+        // own storey's elements, cut where they rise through it, once, whether or not the plan also shows their storey.
+        var crossing = plan && !site && planStorey != null ? PlanCrossing.Crossing(q, planStorey, Range(m, view).Cut) : null;
         bool Cut(GeometryPart p, bool wholeFinish) => structureCut is not { } sc || !(wholeFinish || p.Key is { } pk && pk.StartsWith("layer:", StringComparison.Ordinal))
             || Measure.Bounds(p.Solid) is not { } pb || (pb.Min.Z <= sc + 1e-9 && pb.Max.Z >= sc - 1e-9);
         foreach (var e in m.Entities)
@@ -740,7 +744,7 @@ public static class Views
             // Rooms draw as their fills and stamps (their module's marks), never as a body cut or seen.
             if (e.Class is IfcClass.OpeningElement or IfcClass.Space || hiddenElements.Contains(e.Id)) continue;
             var span = planStorey != null && spans.Count > 0 ? spans.FirstOrDefault(x => x.Handles(e)) : null;
-            var spanned = span != null && span.On(m, e, planStorey!);
+            var spanned = span != null && span.On(m, e, planStorey!) || crossing is { Count: > 0 } && crossing.Contains(e.Id);
             // A plan shows its own storey's elements, and the other storeys' only as it says (StoreyDisplay); a roof of another
             // storey also when the plan looks down on it (decided once its body is known, below).
             var es = plan ? Spatial.StoreyOf(m, e.Id) : null;
@@ -842,7 +846,7 @@ public static class Views
             }
             // A roof seen from above draws by its body, not its symbols; one of a storey the plan shows (StoreyDisplay) by its
             // symbols as one of its own storey does (its eaves overhead, its ridges and hips).
-            var symbolsHere = fromAbove ? null : spanned ? span!.PlanOn(m, e, planStorey!) ?? g.Plan
+            var symbolsHere = fromAbove ? null : spanned ? span?.PlanOn(m, e, planStorey!) ?? g.Plan
                 : es?.Id is { } s && (s == storey || e.Class == IfcClass.Roof && shownHere) || heldSymbol ? g.Plan : null;
             // Its own storey's cut height is not this plan's: its symbol as its own plan at the default cut draws it.
             if (symbolsHere != null && !spanned && !heldSymbol && atCut.FirstOrDefault(x => x.Handles(e)) is { } hook && hook.PlanAt(m, e, planCut) is { } cutHere) symbolsHere = cutHere;
@@ -1091,6 +1095,8 @@ public static class Views
     {
         public List<RegionPiece> Pieces { get; } = [];
         public List<Vec2[][]> OutsideMasks { get; set; } = [];
+        /// <summary>The elements drawn only inside regions showing another storey halftone (decision 4731): greyed when the plan is rendered.</summary>
+        public HashSet<string> Halftone { get; } = [];
     }
 
     /// <summary>
@@ -1106,9 +1112,11 @@ public static class Views
         var pieces = new List<ViewDrawing>(loops.Count + 1) { PlanRegions.Clip(drawing, allLoops, inside: false) };
         // The plan's own furniture masks kept outside the regions: inside one, the region's own range says what masks.
         if (into != null && masks is { Count: > 0 }) into.OutsideMasks = [.. masks.SelectMany(l => PlanRegions.ClipAreas(l, allLoops, inside: false))];
+        var greyed = new List<ViewDrawing>();
+        var kept = new List<ViewDrawing> { pieces[0] };
         foreach (var (region, loop) in loops)
         {
-            var seen = PlanRegions.AsView(view, region);
+            var seen = PlanRegions.AsView(q.Model, view, region);
             var outlines = new List<DLine>();
             var ownMasks = into != null && masks != null ? new List<Vec2[]>() : null;
             var (parts, symbols, fills, texts) = Gather(q, seen, null, outlines, ownMasks);
@@ -1123,11 +1131,22 @@ public static class Views
             texts = [.. texts.Where(t => Near([t.At]))];
             if (fills.Count > 0 || texts.Count > 0) d = d with { Fills = fills, Texts = texts };
             if (outlines.Count > 0) d = d with { Outlines = outlines };
-            pieces.Add(PlanRegions.Clip(d, [loop], inside: true));
+            var inside = PlanRegions.Clip(d, [loop], inside: true);
+            pieces.Add(inside);
+            // Another storey shown halftone (forum topic 635, decision 4731): what it draws inside the outline greyed.
+            if (into != null && PlanRegions.OtherStorey(q.Model, view, region) != null && PlanRegions.HalftoneOf(region)) greyed.Add(inside);
+            else if (into != null) kept.Add(inside);
             into?.Pieces.Add(new RegionPiece(region, loop, seen, spec, parts.Any(p => p.BySilhouette) ? [.. parts.Where(p => !p.BySilhouette)] : parts, d)
             {
                 Masks = ownMasks == null ? [] : [.. ownMasks.Where(l => Near(l)).SelectMany(l => PlanRegions.ClipAreas(l, [loop], inside: true))],
             });
+        }
+        if (into != null && greyed.Count > 0)
+        {
+            // Greyed by element: one also drawn outside those regions (the plan's own, or cut at another region's range) keeps its pens.
+            static IEnumerable<string> Ids(ViewDrawing d) => d.Cuts.Select(c => c.Element).Concat(d.Lines.Select(l => l.Element)).Concat((d.Fills ?? []).Select(f => f.Element)).Concat((d.Texts ?? []).Select(t => t.Element));
+            var elsewhere = kept.SelectMany(Ids).ToHashSet();
+            foreach (var id in greyed.SelectMany(Ids)) if (!elsewhere.Contains(id)) into.Halftone.Add(id);
         }
         return PlanRegions.Join(pieces);
     }
@@ -1426,6 +1445,7 @@ public static class Views
         var colors = new Dictionary<string, string>();
         var filters = q.Services.All<IViewElementFilter>();
         var halftoneOthers = spec.Kind == "plan" && StoreyDisplay.Of(view).Halftone;
+        HashSet<string>? crossingHere = null;
         var vg = VisibilityGraphics.Of(m, view);
         // The view's filters' line styles (decision 394), per element, under the elements' own overrides.
         var elementLines = graphics?["elements"]?.DeepClone() as JsonObject;
@@ -1449,9 +1469,12 @@ public static class Views
                 // A filter's colour or halftone, a category's halftone, a link halftone in this view (decisions 391, 394).
                 else if (vg.ColorOf(el) is { } vc) colors[id] = vc;
                 // Another storey's element in a plan that shows it halftone: grey, as a halftone link.
-                else if (halftoneOthers && ShowsByStorey(m, view, el) == true) colors[id] = vg.HalftoneColor;
+                // One the plan cuts as its own (PlanCrossing, decision 4730) keeps its pens: it is cut here, not seen from its storey.
+                else if (halftoneOthers && ShowsByStorey(m, view, el) == true && !(crossingHere ??= PlanCrossing.InView(q, view)).Contains(id)) colors[id] = vg.HalftoneColor;
                 if (vg.LinesOf(el) is { } lines && !(elementLines?.ContainsKey(id) ?? false)) (elementLines ??= [])[id] = lines;
             }
+        // What a plan region shows of another storey halftone (decision 4731): grey, unless a filter or an override gave it a colour.
+        foreach (var id in regionsDrawn.Halftone) colors.TryAdd(id, vg.HalftoneColor);
         var lineTypes = DraftingResources.Book(m).LineTypes;
         // The diagram look (decision 885): its own thin light pens in place of the project's Object styles (the technical drawing's);
         // the view's own Visibility / Graphics lines, line edits and elements' colours still win.

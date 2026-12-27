@@ -12,7 +12,7 @@ function Image({item}:{item:SectionEvidence}){
   const {summary:s,image}=item
   const label=planeLabel[s.plane]+' 剖面 · '+s.normal+' = '+s.centerM+' m'
   return <>
-    <button type="button" className="ls-section-image" title="放大剖面" onClick={()=>dialog.current?.showModal()}>
+    <button type="button" className="ls-section-image" title="放大剖面" aria-label="放大剖面" onClick={()=>dialog.current?.showModal()}>
       <img src={image} alt={label}/><Maximize2 size={14}/>
     </button>
     <dialog ref={dialog} className="ls-section-zoom">

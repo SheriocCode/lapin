@@ -199,10 +199,10 @@ function ReviewTools(a:Props){
     }}/>}
     {editor&&!lost&&<Pin point={editor.anchor.point} n={0} active open={()=>{}}/>}
     <div className="field-float">
-      {error&&<div className="field-error" role="alert">{error}<button onClick={()=>warn('')}><X size={13}/></button></div>}
+      {error&&<div className="field-error" role="alert">{error}<button aria-label="关闭提示" onClick={()=>warn('')}><X size={13}/></button></div>}
       {editor||active?<div className="field-card">
         <div><MapPin size={14}/><b className="ls-ell">{scan?'点云 · '+(scan.label||scan.file):title||'现场意见'}</b>
-          <button disabled={busy} title="关闭" onClick={close}><X size={15}/></button></div>
+          <button disabled={busy} title="关闭" aria-label="关闭" onClick={close}><X size={15}/></button></div>
         {anchor?.sample&&<small>工程坐标 · {anchor.point.map(n=>n.toFixed(3)).join('，')} m</small>}
         {lost&&<small role="status">原扫描已隐藏或变化，请恢复图层后再保存。</small>}
         {editor?<><textarea autoFocus maxLength={500} aria-label="修改意见" placeholder="这里需要怎样修改？"

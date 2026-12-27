@@ -53,8 +53,8 @@ export function CloudTree({project}:{project:Project}) {
         {folded?<ChevronRight/>:<ChevronDown/>}<Cloud/>点云 <small>{visible.length} / {all.length}</small>
       </button>
       {all.length>1&&<><button disabled={!connected||!readyCount} onClick={()=>show({project:id,hidden:[]},!allVisible)}
-        title={allVisible?'隐藏全部点云':'显示全部点云'}>{visible.length?<Eye/>:<EyeOff/>}</button>
-      <button disabled={!connected||!readyCount} title="定位全部点云" onClick={()=>focus(all)}><Crosshair/></button></>}
+        title={allVisible?'隐藏全部点云':'显示全部点云'} aria-label={allVisible?'隐藏全部点云':'显示全部点云'}>{visible.length?<Eye/>:<EyeOff/>}</button>
+      <button disabled={!connected||!readyCount} title="定位全部点云" aria-label="定位全部点云" onClick={()=>focus(all)}><Crosshair/></button></>}
     </div>
     {!folded&&<>
       {groupedSources(all).flatMap(([group,items])=>{
@@ -74,10 +74,10 @@ export function CloudTree({project}:{project:Project}) {
             <span>{s.label||s.file}</span>
             <small>{s.id===id?'主点云':'本机参照'} · {located(s)?sourceState(s):'本稿无可用定位'}</small>
           </button>
-          {s.error&&s.available?<button title="重新索引" onClick={()=>void api('index',{project:id,source:s.id}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>:
+          {s.error&&s.available?<button title="重新索引" aria-label="重新索引" onClick={()=>void api('index',{project:id,source:s.id}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>:
             all.length>1&&<button disabled={!ready} title={layers.solo===s.id?'退出单独显示':'单独显示'} aria-label={'单独显示 '+s.file}
               aria-pressed={on&&layers.solo===s.id} onClick={()=>show({...layers,solo:layers.solo===s.id?undefined:s.id})}><Focus/></button>}
-          <button disabled={!ready} title={'定位 '+s.file} onClick={()=>focus([s])}><Crosshair/></button>
+          <button disabled={!ready} title={'定位 '+s.file} aria-label={'定位 '+s.file} onClick={()=>focus([s])}><Crosshair/></button>
         </div>
         })]
       })}
