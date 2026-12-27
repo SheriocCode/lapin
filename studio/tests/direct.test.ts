@@ -49,6 +49,16 @@ test('direct mode uses the CLI loop in a fresh restricted session with no projec
   assert.ok(!args.some(a=>a.includes('danger-full-access')||a.includes('bypass-approvals')))
 })
 
+test('aggregate survey instructions disclose no raw input names or paths',()=>{
+  const draft={goal:'多层建模',inputSnapshot:{items:[{file:'private.laz'},{file:'private2.laz'}]}} as DirectDraft
+  const args=directArgs(true).join(' ')
+  const text=directPrompt(draft)
+  assert.match(args,/禁止寻找原始扫描/)
+  assert.match(text,/manifest.json/)
+  assert.match(text,/0.1 米/)
+  assert.doesNotMatch(text+args,/\.laz|private|input\/scans/)
+})
+
 test('direct mode defaults to closed, including when a request supplies its own settings',t=>{
   const prev=process.env.LAPIN_TRUSTED_SCAN_SHA256
   delete process.env.LAPIN_TRUSTED_SCAN_SHA256
@@ -292,6 +302,13 @@ test('reject concurrent tasks, mismatched cancellation and missing browser origi
   const attachment=await fetch(origin+'/api/direct/attach',{method:'POST',headers:{
     'Content-Type':'application/json','X-Lapin-Studio':'1',Origin:origin},
     body:JSON.stringify({project:p.id,file:'test.lapin',confirm:false})})
+  for(const endpoint of ['authorize','launch','revoke']){
+    const disabled=await fetch(origin+'/api/direct/multi/'+endpoint,{method:'POST',headers:{
+      'Content-Type':'application/json','X-Lapin-Studio':'1',Origin:origin},
+      body:JSON.stringify(endpoint==='authorize'?{project:p.id,inputSet:'untrusted',scope:'multi-draft',
+        selection:[],goal:'untrusted',confirm:true}:{project:p.id,token:'missing'})})
+    assert.equal(disabled.status,endpoint==='authorize'?403:409)
+  }
   assert.equal(attachment.status,403)
   assert.match(await attachment.text(),/扫描坐标/)
   for(const from of ['',origin,'http://example.invalid']){

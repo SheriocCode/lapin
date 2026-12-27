@@ -13,8 +13,7 @@ import { ScanSection, checked } from './ScanSection';
 import { openDetect } from './detect';
 import { Detect3D, DetectPlan } from './DetectGhost';
 import { scanAssistant } from './assistantEnv';
-import { agentsEnabled, pages, labels, type ScanPage } from './agentState';
-import { ScanView, ProjectClouds } from './agentSlots';
+import { agentsEnabled } from './agentState';
 import { CodexWallGhost3D } from './codexWall';
 import { Revision3D } from './production/revisionView';
 import { DirectCloud3D } from './production/DirectCloud';
@@ -32,16 +31,10 @@ const ScanDialog = lazyPart(() => import('./ScanDialog').then((m) => m.ScanDialo
 
 const DetectPanel = lazyPart(() => import('./DetectPanel').then((m) => m.DetectPanel), { title: 'Scan candidates' });
 
-const agentViews = Object.fromEntries((Object.keys(pages) as ScanPage[]).map(page=>[
-  pages[page], {label:labels[page],component:()=> <ScanView page={page}/>},
-]));
-
 const scan: LapinModule = {
   id: 'scan',
   name: 'Scan to BIM',
   summary: 'Checks elements against the linked point clouds: their distances to the scan, the share within the tolerance, the coverage, and a colour map in 3D; finds walls, slabs, doors and windows in them as candidates to accept.',
-  browserSections: agentsEnabled ? [ProjectClouds] : undefined,
-  views: agentsEnabled ? agentViews : undefined,
   tabs: [...(agentsEnabled ? [agentRibbon] : []), {
     // Beside Links on the Manage tab, where the point clouds are linked, placed and cropped.
     id: 'manage', label: 'Manage', order: 80,

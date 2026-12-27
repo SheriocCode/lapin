@@ -85,7 +85,8 @@ export const positionOf = (p: CameraPose): Vec3 => {
 export function poseOf(position: Vec3, target: Vec3): CameraPose {
   const dx = target.x - position.x, dy = target.y - position.y, dz = target.z - position.z;
   const h = Math.hypot(dx, dy);
-  return { azimuth: h > 1e-9 ? Math.atan2(dy, dx) : 0, pitch: Math.atan2(dz, h), distance: Math.hypot(h, dz), target };
+  // OrbitControls mutates its target in place. A pose must survive later turns and walks.
+  return { azimuth: h > 1e-9 ? Math.atan2(dy, dx) : 0, pitch: Math.atan2(dz, h), distance: Math.hypot(h, dz), target: { x: target.x, y: target.y, z: target.z } };
 }
 
 /** How far the top and bottom views stand from the pole: the camera's up is +Z, so looking exactly along it would turn the view over; 0.0001 rad is a verticals-3-m-high-drawn-0.3-mm tilt, invisible even in an orthogonal view (reports 197, 198: 0.01 showed them). */

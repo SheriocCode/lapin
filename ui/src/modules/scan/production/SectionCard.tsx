@@ -55,16 +55,14 @@ export function LocalSection({ctx,discuss}:{ctx:Context;discuss:(slice:Slice)=>v
     const node=id?s.nodes.get(id):undefined
     return node?.type==='IfcWall'&&arcOf(node.props)?.rise===0
   })
-  const isWall=ctx.page?ctx.run?.elements.some(e=>e.key===ctx.selected&&e.kind==='wall'):wall
+  const isWall=wall
   const [slice,setSlice]=useState<Slice>({plane:'XY',positionPct:50,thicknessMm:150})
   const [item,setItem]=useState<SectionEvidence>()
   const [error,setError]=useState('')
   const reader=useRef<ReturnType<typeof sectionReader>>()
-  const latest=useRef(ctx)
-  latest.current=ctx
   useEffect(()=>{
     const cancel=new AbortController()
-    reader.current=sectionReader(latest.current,cancel.signal)
+    reader.current=sectionReader(cancel.signal)
     return ()=>cancel.abort()
   },[])
   useEffect(()=>{

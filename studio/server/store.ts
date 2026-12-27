@@ -2,7 +2,7 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, renam
 import { basename, join, extname } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import type { Project, Run, Scan, ScanSource, StudioState, InputSet } from '../../ui/src/modules/scan/production/types.ts'
+import type { Project, Run, Scan, ScanSource, Agent, Template, InputSet } from '../../ui/src/modules/scan/production/types.ts'
 import { builtin, insist, Problem } from './policy.ts'
 import { home, dataDir, Native } from './native.ts'
 
@@ -29,7 +29,12 @@ export function fingerprint(path: string) {
   const info = statSync(path)
   return createHash('sha256').update(path + ':' + info.size + ':' + info.mtimeMs).digest('hex').slice(0,20)
 }
-export type Data = Omit<StudioState, 'providers'> & {
+export type Data = {
+  projects: Project[]
+  revision: number
+  agents: Agent[]
+  templates: Template[]
+  runs: Run[]
   files: Record<string,string>
   fingerprints?: Record<string,string>
   hashes?: Record<string,string>
@@ -73,8 +78,8 @@ export class Store extends EventEmitter {
     }
   }
   publicState() {
-    const {projects,agents,templates,runs,revision}=this.data
-    return { projects,agents,templates,runs,revision }
+    const {projects,revision}=this.data
+    return {projects,revision}
   }
   persist() {
     this.data.revision++

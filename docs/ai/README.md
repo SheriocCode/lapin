@@ -11,6 +11,7 @@
 | 怎样在原生工程中与 Astra 协作？ | [原生工作区设计、实现与验证](development/NATIVE.md) |
 | 交付失败如何恢复，后续手工修改如何进入正式版？ | [本机核验、续改与审查合入](development/DELIVERY.md) |
 | 怎样核对局部修订与原有构件的变化？ | [大厅两侧梯间复核 B2R](../../benchmarks/B2R.md) |
+| 学海楼多站稿件的输入、位置和审查依据是什么？ | [多站建模与独立复测](../../benchmarks/MULTI.md) |
 | 原生选择发起的真实修订能否交付？ | [主入口协作与恢复 B3](../../benchmarks/B3.md) |
 | 哪些代码可用，哪些尚未接通？ | [现状审计](development/ARCHITECTURE-AUDIT.md) |
 | 如何从脚本调用已有 Lapin 引擎？ | [原生无窗口入口](../headless-run.md) |

@@ -7,7 +7,7 @@ import { useSectionBox, type SectionBox } from '../../viewport/sectionBox';
 import { fitSectionBoxToSelection, toggleSectionBox } from '../../viewport/sectionBoxTools';
 import { view3dNode } from '../../viewport/storeys3d';
 import { checkSelection, hasCloud, selectedElements, useScan } from './scan';
-import { currentDirectCopy, currentWorkCopy, sameDirectProject } from './workCopy';
+import { currentDirectCopy, sameDirectProject } from './workCopy';
 
 /** ScanSurface needs triangles. Lines, empty openings, cloud links and sub-elements have no surface to check. */
 function solidSelection(): boolean {
@@ -23,7 +23,7 @@ function solidSelection(): boolean {
 
 function defaultView(): boolean {
   const { view, view3dId } = useUi.getState();
-  return view === '3d' && (view3dId === null || view3dId === '3d') && (!!currentWorkCopy() || !!currentDirectCopy());
+  return view === '3d' && (view3dId === null || view3dId === '3d') && !!currentDirectCopy();
 }
 
 // Only undo this button's own temporary box. A box replaced by the native tools belongs to the user.
@@ -52,13 +52,13 @@ export function toggleSelectionSection(): void {
 
 export function canMeasure(): boolean {
   if (useScan.getState().running) return false;
-  if (!currentWorkCopy()) return selectedElements().length > 0 && hasCloud();
+  if (!currentDirectCopy()) return selectedElements().length > 0 && hasCloud();
   const { view, view3dId } = useUi.getState();
   if (view !== '3d' || !solidSelection()) return false;
   const { nodes } = useSession.getState();
   const active = view3dId && view3dId !== '3d' ? nodes.get(view3dId) : view3dNode(nodes);
   const clouds = cloudSpecs(nodes, viewClouds(active));
-  // A task has exactly one source. The native command would otherwise combine visible links.
+  // Prevent combining independent visible links in a single selection measurement.
   return clouds.length === 1 && clouds[0].shown && usePointClouds.getState().status[clouds[0].id]?.state === 'ready';
 }
 

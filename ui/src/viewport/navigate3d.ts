@@ -2,9 +2,9 @@
  * Navigating the 3D view (report #89): the wheel zooms to the point under the
  * cursor, and a drag orbits round the selection (else round the point of the
  * model under the cursor), as CAD and BIM viewers do. Both keep their point
- * where it is on the screen: a zoom is a scaling of the camera's position and
- * target about the point, an orbit a rotation of both about it, so the view
- * never jumps. View → Zoom to cursor and View → Orbit around selection turn
+ * where it is on the screen. The perspective wheel can continue through a
+ * surface. An orbit rotates both eye and target around the pivot.
+ * View → Zoom to cursor and View → Orbit around selection turn
  * each off (app/display.ts), back to three's orbit controls about the view's centre.
  */
 
@@ -36,6 +36,38 @@ export function zoomAbout(rig: Rig, point: V3, k: number, near = ZOOM_NEAR, far 
   if (d * s > far) s = Math.max(1, far / d);
   const scale = (p: V3) => add(point, mul(sub(p, point), s));
   return { position: scale(rig.position), target: scale(rig.target) };
+}
+
+// In the last metre a normal wheel notch travels about 15–20 cm. Integrate
+// in log-zoom units so tiny trackpad events cover the same distance as a notch.
+const DOLLY_RANGE = 1;
+
+/** Move along the cursor ray, preserving the viewing direction even as the
+ * eye passes the hit. The orbit target always stays in front of the eye.
+ * A new hit may be a building away after crossing glass or an isolated scan
+ * point. Let travel and focus depth grow only at the wheel's exponential rate. */
+export function wheelDolly(rig: Rig, point: V3, k: number) {
+  const axis = sub(rig.target, rig.position);
+  const focus = len(axis);
+  const ray = sub(point, rig.position);
+  const distance = len(ray);
+  if (!(focus > 1e-9 && distance > 1e-9 && k > 0 && Number.isFinite(k)) || k === 1)
+    return { rig, passed: false };
+
+  const step = Math.log(k);
+  // Log distance outside the near range, linear distance inside it.
+  // Both branches have the same slope at the transition.
+  const ratio = distance / DOLLY_RANGE;
+  const next = (ratio > 1 ? Math.log(ratio) : ratio - 1) - step;
+  const remaining = DOLLY_RANGE * (next > 0 ? Math.exp(next) : 1 + next);
+  const desired = distance - Math.min(remaining, Math.max(distance, ZOOM_FAR));
+  const pace = Math.max(DOLLY_RANGE, focus);
+  const limit = pace * Math.expm1(Math.abs(step));
+  const travel = Math.max(-limit, Math.min(limit, desired));
+  const position = add(rig.position, mul(ray, travel / distance));
+  const depth = (distance - travel) * dot(ray, axis) / (distance * focus);
+  const ahead = Math.max(DOLLY_RANGE, Math.min(depth, pace + limit, ZOOM_FAR));
+  return { rig: { position, target: add(position, mul(axis, ahead / focus)) }, passed: travel >= distance };
 }
 
 /**
@@ -124,3 +156,14 @@ export const closeOrbitFactor = (distance: number): number =>
 /** The orbit's speed for the preferences and the camera's distance from what it turns about. */
 export const orbitSpeedAt = (prefs: { orbitSpeed: number; orbitSlowerClose: boolean }, distance: number): number =>
   prefs.orbitSpeed * (prefs.orbitSlowerClose ? closeOrbitFactor(distance) : 1);
+
+/** Move only the look-at depth onto the hit plane. The eye and direction stay
+ * fixed. Subsequent pans and orbits over a gap use the last inspected depth. */
+export function withOrbitDepth(rig: Rig, hit: V3): Rig {
+  const axis = sub(rig.target, rig.position);
+  const distance = len(axis);
+  if (!(distance > 1e-8)) return rig;
+  const depth = dot(sub(hit, rig.position), axis) / distance;
+  if (!(depth > 0 && depth <= ZOOM_FAR)) return rig;
+  return { position: rig.position, target: add(rig.position, mul(axis, depth / distance)) };
+}

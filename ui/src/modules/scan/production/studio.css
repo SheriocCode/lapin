@@ -56,7 +56,7 @@
 .ls-icon{flex:none;justify-content:center;color:var(--ink-muted);border-radius:3px;width:28px;height:28px}
 .ls-icon>svg,.ls-dataSource>svg:first-child,.ls-brand svg,.ls-new svg,.ls-links svg,.ls-panelHead>svg{width:16px;height:16px}
 .ls-icon:hover:not(:disabled),.ls-btn:hover:not(:disabled),.ls-nav button:hover,.ls-file:hover,.ls-sidebar button:hover,.ls-chip:hover,.ls-row:hover,.ls-step button:hover{background:var(--hover);color:var(--ink)}
-.ls-icon.selected,.ls-links button.active,.ls-sidebar .ls-taskList .active{background:var(--wash);color:var(--ink)}
+.ls-icon.selected{background:var(--wash);color:var(--ink)}
 .ls-icon.selected svg{color:var(--accent)}
 .ls-inline{display:inline-flex;justify-content:center;gap:5px;font-size:12px;line-height:1.5;color:var(--ink-muted);padding:3px 0;white-space:nowrap}
 .ls-inline:hover:not(:disabled),.ls-inline.danger:hover{color:var(--accent)}
@@ -75,7 +75,7 @@
 .ls-spin{animation:ls-spin 1.2s linear infinite}
 @keyframes ls-spin{to{transform:rotate(360deg)}}
 
-.ls-toolbar,.ls-panelHead,.ls-links button,.ls-new,.ls-taskList button,.ls-modal header{display:flex;align-items:center}
+.ls-toolbar,.ls-panelHead,.ls-links button,.ls-new,.ls-modal header{display:flex;align-items:center}
 .ls-sidebar{display:flex;flex-direction:column;min-height:0;flex:1;background:var(--panel);padding:6px 8px;user-select:none}
 .ls-sidebar button{border-radius:3px;text-align:left;gap:10px;min-width:0;flex-shrink:0}
 .ls-project{padding:7px 7px 7px 6px;margin-bottom:12px}
@@ -94,10 +94,10 @@
 .ls-taskLabel{color:var(--ink-muted);height:30px;font-size:11.5px;gap:2px;padding-left:10px;margin-bottom:4px}
 .ls-taskLabel .ls-icon,.ls-search .ls-icon{width:23px;height:23px}
 .ls-taskLabel .ls-icon svg{width:14px;height:14px}
-.ls-taskList{flex:1;margin:0 -1px}
-.ls-taskList button,.ls-dataSource{padding:9px;width:100%;color:var(--ink);font-size:12px;margin-bottom:3px;align-items:flex-start}
-.ls-taskList .ls-status,.ls-dataSource>svg{margin-top:2px}
-.ls-taskList small,.ls-dataSource small{font-size:10.5px;margin-top:3px}
+
+.ls-dataSource{padding:9px;width:100%;color:var(--ink);font-size:12px;margin-bottom:3px;align-items:flex-start}
+.ls-dataSource>svg{margin-top:2px}
+.ls-dataSource small{font-size:10.5px;margin-top:3px}
 .ls-sideText{font-size:12px;color:var(--dim);margin:8px 10px;line-height:1.8}
 .ls-sidebar .ls-dataSource{border-top:1px solid var(--rule);border-radius:0;padding-top:12px;margin:8px 0 0;align-items:center;gap:8px}
 .ls-dataSource>span{flex:1}

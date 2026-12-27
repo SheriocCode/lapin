@@ -634,6 +634,9 @@ export interface PlacementVerdict { ok: boolean; message?: string; snapAlong?: n
  * What a module's plan overlay is given: the plan's own transform (the view's pan, zoom and true-north turn), so it can
  * draw in model coordinates inside the plan's SVG and read where the pointer is in the model.
  */
+/** Scene content such as survey points can stay mounted in first person. */
+export type Overlay3D = ComponentType<Overlay3DProps> & { duringWalk?: boolean };
+
 /** What a 3D overlay is given: the view's camera and canvas, its scene and how to ask it to draw again. */
 export interface Overlay3DProps {
   camera: React.RefObject<THREE.Camera | null>;
@@ -751,7 +754,7 @@ export interface LapinModule {
    * Drawn over every 3D view's canvas, projected by the camera it is given (the structural analysis' diagrams), or put in its
    * scene (the shells' contours: objects that take no ray, the view asked to draw again after). Nothing in it takes the pointer.
    */
-  overlays3d?: ComponentType<Overlay3DProps>[];
+  overlays3d?: Overlay3D[];
   /**
    * What the 3D view's gizmo may do to this module's elements beyond the platform's move and turn about an upright axis
    * (element.transform): turn them about any axis and scale them (viewport/gizmoModel.ts; in-app idea #322, forum topic 541).

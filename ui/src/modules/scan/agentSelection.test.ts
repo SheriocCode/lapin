@@ -16,7 +16,7 @@ const wall = {
   nodeId: 'w', type: 'IfcWall', positions: new Float32Array([0, 0, 0, 4, 0, 0, 4, 0, 3]),
   indices: new Int32Array([0, 1, 2]),
 } as RenderItem;
-const doc = { path: 'C:/studio/runs/one/working.lapin', dirty: true } as DocState;
+const doc = { path: 'C:/studio/projects/abcd/direct/one/working.lapin', dirty: true } as DocState;
 const box: SectionBox = { min: [0, 0, 0], max: [8, 9, 10] };
 
 describe('native Scan2BIM selection tools', () => {
@@ -117,13 +117,13 @@ describe('native Scan2BIM selection tools', () => {
     vi.stubGlobal('fetch', async () => Response.json({ path: doc.path }));
     vi.spyOn(files, 'saveDone').mockResolvedValue(true);
     const open = vi.spyOn(files, 'openProject');
-    await openWorkCopy('one', 'cut');
+    await openWorkCopy('one', 'cut', 'abcd');
     expect(useUi.getState()).toMatchObject({ view: 'drawing', drawingViewId: 'cut', selected: ['cut'] });
-    await openWorkCopy('one', 'plan');
+    await openWorkCopy('one', 'plan', 'abcd');
     expect(useUi.getState()).toMatchObject({ view: 'plan', planViewId: 'plan', storeyId: 'level' });
-    await openWorkCopy('one', 'axon');
+    await openWorkCopy('one', 'axon', 'abcd');
     expect(useUi.getState()).toMatchObject({ view: '3d', view3dId: 'axon' });
-    await expect(openWorkCopy('one', 'removed')).rejects.toThrow('找不到该对象');
+    await expect(openWorkCopy('one', 'removed', 'abcd')).rejects.toThrow('找不到该对象');
     expect(useUi.getState().view3dId).toBe('axon');
     expect(open).not.toHaveBeenCalled();
   });
@@ -207,22 +207,23 @@ describe('native Scan2BIM selection tools', () => {
   it('clears earlier measurements only after a different working file has actually opened', async () => {
     useSession.setState({ connected: true });
     useUi.setState({ screen: 'workspace' });
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
     useScan.setState({ order: ['w'], tolerance: .015 });
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
     vi.stubGlobal('fetch', async (_url: string, request: { body: string }) =>
-      Response.json({ path: 'C:/studio/runs/' + JSON.parse(request.body).id + '/working.lapin' }));
+      Response.json({ path: 'C:/studio/projects/abcd/direct/' + JSON.parse(request.body).id + '/working.lapin' }));
     vi.spyOn(files, 'saveDone').mockResolvedValue(true);
     const open = vi.spyOn(files, 'openProject').mockResolvedValue(false);
-    await openWorkCopy('one');
+    await openWorkCopy('one', undefined, 'abcd');
     expect(open).not.toHaveBeenCalled();
     expect(useScan.getState().order).toEqual(['w']);
-    await expect(openWorkCopy('two')).rejects.toThrow('未打开工作副本');
+    await expect(openWorkCopy('two', undefined, 'abcd')).rejects.toThrow('未打开工作副本');
     expect(useScan.getState().order).toEqual(['w']);
     open.mockImplementation(async path => {
       useSession.setState({ doc: { ...doc, path: path! } });
       return true;
     });
-    await openWorkCopy('two');
+    await openWorkCopy('two', undefined, 'abcd');
     expect(useScan.getState()).toEqual(useScan.getInitialState());
   });
 });

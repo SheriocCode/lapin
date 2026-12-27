@@ -1,6 +1,6 @@
 // Test the actual working model, local point-cloud measurements and UI. Only the model is simulated.
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {copyFileSync,mkdirSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import test from 'node:test'
 import {scanTool,withStudio} from './browser.mjs'
@@ -11,16 +11,26 @@ test('Codex tools measure a real selected wall before and after an approved edit
     const {origin,browser,store,project}=world
     const run=await offsetRoom(world)
     const id=run.elements[0].modelId
-    const dir=store.runDir(run)
+    const {digestFile}=await import('../server/store.ts')
+    const dir=join(store.projectDir(project),'direct','wall')
+    mkdirSync(dir,{recursive:true})
+    copyFileSync(join(store.runDir(run),'draft.lapin'),join(dir,'draft.lapin'))
+    copyFileSync(join(dir,'draft.lapin'),join(dir,'base.lapin'))
+    const draft={id:'wall',revision:{id:'original',hash:run.draftHash,selection:[id],view:'3d'},
+      status:'ready',goal:'核对墙体偏差',commands:1,started:1,ended:2,
+      hash:run.draftHash,sourceHash:digestFile(store.source(project)),elements:1}
+    project.direct=[draft]
+    store.persist()
     const file=join(dir,'draft.lapin')
     const original=readFileSync(file)
     const page=await browser.newPage({viewport:{width:1440,height:920}})
     page.setDefaultTimeout(55000)
-    const errors=[],queries=[],evidence=[],images=[]
+    const errors=[],edits=[],queries=[],evidence=[],images=[]
     page.on('pageerror',e=>errors.push(e.message))
     page.on('websocket',ws=>ws.on('framesent',frame=>{
       if(typeof frame.payload==='string'){
-        const {params}=JSON.parse(frame.payload)
+        const {method,params}=JSON.parse(frame.payload)
+        if(method==='doc.undo'||method==='doc.redo')edits.push(method)
         if(params?.name==='scan.deviation')queries.push(params.args.ids)
       }
     }))
@@ -46,32 +56,13 @@ test('Codex tools measure a real selected wall before and after an approved edit
       if(image)images.push(image)
       return route.fulfill({json:{ok:true}})
     })
-    await page.goto(origin+'/?view=review&run='+run.id)
-    await page.locator('.ls-row').filter({has:page.getByText('W001',{exact:true})}).click()
-    await scanTool(page,'codex')
-    await page.getByRole('button',{name:'本机剖面'}).click()
+    await page.goto(origin+'/?view=task&project='+project.id+'&run=wall')
+    await page.getByRole('button',{name:'打开稿件审查'}).click()
+    await page.locator('.astra-intent summary').click()
+    await page.locator('.astra-targets button').click()
     const local=page.locator('.ls-section-editor')
-    await local.locator('.ls-section-card,[role=status]').first().waitFor()
-    await local.locator('.ls-section-card,[role=status]:not(:has-text("正在"))').first().waitFor()
-    assert.match(await local.innerText(),/草稿区域采样/)
-    await local.getByRole('button',{name:'沿墙'}).click()
-    await local.getByText('沿墙 剖面',{exact:true}).waitFor()
-    assert.equal(await local.getByLabel('切片厚度').inputValue(),'500')
-    await local.getByRole('button',{name:'横切墙'}).click()
-    await local.getByText('墙面附近有点的高度段').waitFor()
-    assert.equal(await local.locator('.ls-section-bands span').count(),16)
-    if(process.env.LAPIN_CODEX_CAPTURE==='1'){
-      await page.setViewportSize({width:1600,height:1160})
-      await page.screenshot({path:'.artifacts/codex-cross.png'})
-      await page.setViewportSize({width:1440,height:920})
-    }
-    await local.getByRole('button',{name:'将剖面参数填入指令'}).click()
-    assert.match(await page.getByLabel('给 Codex 的指令').inputValue(),/CROSS.*50%.*150 mm/)
-    assert.equal(evidence.length,0)
-    await page.getByRole('tab',{name:'复测结果'}).click()
-    await page.getByRole('button',{name:/^(在三维视图中编辑|在 Lapin 中编辑)$/}).click()
     await page.waitForFunction(()=>Number(document.querySelector('[data-testid="view3d"]')?.dataset.cloudPoints)>0)
-    await scanTool(page,'codex')
+    await scanTool(page,'ask')
     const panel=page.locator('.ls-codex')
     await panel.getByRole('button',{name:'本机剖面'}).click()
     await panel.getByRole('button',{name:'横切墙'}).click()
@@ -106,6 +97,11 @@ test('Codex tools measure a real selected wall before and after an approved edit
     assert.match(summary,/两端位移已核对/)
     assert.match(summary,/局部复测.*P95.*覆盖率/)
     assert.deepEqual(queries,[[id],[id],[id]])
+    const quick=page.locator('.quick-access .qa-btn:not(.qa-arrow)')
+    await quick.nth(2).click()
+    await quick.nth(3).click()
+    await page.waitForFunction(()=>!document.querySelectorAll('.quick-access .qa-btn:not(.qa-arrow)')[2]?.disabled)
+    assert.deepEqual(edits,['doc.undo','doc.redo'])
     assert.deepEqual(readFileSync(file),original)
     assert.deepEqual(readFileSync(join(dir,'working.lapin')),original)
     assert.equal(project.versions.length,0)

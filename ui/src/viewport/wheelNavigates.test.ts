@@ -10,6 +10,14 @@ describe('wheelNavigates', () => {
     const svg = {} as Element;
     expect(wheelNavigates(el(svg), canvas, { contains: (n) => n === svg })).toBe(true);
   });
+  it('handles sibling grips in this pane only, leaving toolbar icons alone', () => {
+    const parent = {} as Element;
+    const host = { parentElement: parent, contains: () => false };
+    const svg = (p: Element, name: string) => el({ parentElement: p, classList: { contains: (c: string) => c === name } } as Element);
+    expect(wheelNavigates(svg(parent, 'grip-overlay'), canvas, host)).toBe(true);
+    expect(wheelNavigates(svg(parent, 'icon'), canvas, host)).toBe(false);
+    expect(wheelNavigates(svg({} as Element, 'grip-overlay'), canvas, host)).toBe(false);
+  });
   it('does not take an SVG outside the host, or a target with no SVG', () => {
     const svg = {} as Element;
     expect(wheelNavigates(el(svg), canvas, { contains: () => false })).toBe(false);

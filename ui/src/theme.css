@@ -4269,6 +4269,10 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 /* Safe mode's band (report 172): over the bottom of the window, above the status bar. */
 .safe-mode-band { position: fixed; left: 50%; transform: translateX(-50%); bottom: 34px; z-index: 900; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 32px); padding: 6px 10px; border-radius: 8px; background: var(--hud, var(--panel)); border: 1px solid var(--accent); color: var(--ink); font-size: 12px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
 .safe-mode-band svg { color: var(--accent); flex: none; }
+.safe-mode-band .btn { width: auto; padding: 4px 8px; }
+/* Repeated quick reloads can enter safe mode. Reserve a row above the view so
+   the recovery actions cannot intercept clicks on the navigation controls. */
+.workspace > .safe-mode-band { position: static; transform: none; flex: none; justify-content: center; max-width: none; border-radius: 0; box-shadow: none; }
 
 /* The ribbon docked at a side and the floating toolbar (decision 1470). */
 .rail-row { flex: 1; min-height: 0; display: flex; }
@@ -4894,6 +4898,27 @@ html[data-ui-zoom] .dialog { zoom: var(--ui-zoom); max-width: calc((100vw - 32px
 .view3d-bar .chip:hover { border-color: var(--accent); color: var(--accent); }
 .view-zoom { display: flex; align-items: center; gap: 4px; }
 .view-zoom-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--line, var(--rule)); border-radius: 12px; background: var(--hud); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; backdrop-filter: blur(4px); cursor: pointer; }
+.odock-bottom:has(.mode-chip.walk) .odock-bc { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+.odock-bc .view-zoom, .view3d-modes:has(.mode-chip.walk), .mode-chip.walk { flex-wrap: wrap; justify-content: center; }
+@container (max-width: 700px) { .mode-chip.walk .mode-hint { display: none; } }
+.view-area:has(.mode-chip.walk) .orbit-list { bottom: 110px; }
+.orbit-list { position: absolute; left: 50%; transform: translateX(-50%); bottom: 66px; z-index: 32; width: min(310px, 94%); max-height: 60%; overflow: auto; padding: 10px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 6px 24px #0005; font-size: 12px; }
+.orbit-list :is(header, form, .orbit-row) { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
+.orbit-list header { justify-content: space-between; padding-inline-start: 6px; }
+.orbit-list button { display: flex; align-items: center; gap: 6px; border: 0; border-radius: 5px; padding: 6px; color: inherit; background: transparent; cursor: pointer; }
+.orbit-list button:hover { background: var(--hud); color: var(--accent); }
+.orbit-list form { padding: 5px 0; }
+.orbit-list form button, .orbit-list > button, .orbit-row[data-current=true] button:first-child { color: var(--accent); }
+.orbit-list input, .orbit-row button:first-child { flex: 1; min-width: 0; }
+.orbit-list input { padding: 5px 7px; background: var(--hud); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; }
+.orbit-list .orbit-group { display: block; margin: 9px 6px 4px; color: var(--ink-muted); font-weight: 600; }
+.orbit-row { border-top: 1px solid var(--line); }
+.orbit-row svg { flex-shrink: 0; }
+.orbit-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orbit-pick { position: absolute; inset: 0; z-index: 30; cursor: crosshair; display: flex; align-items: flex-start; justify-content: center; padding-top: 20px; }
+.orbit-reticle { position: absolute; z-index: 26; pointer-events: none; transform: translate(-50%, -50%); width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #fff; }
+.orbit-reticle::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px white; }
+.view-zoom-btn[aria-pressed=true],
 .view-zoom-btn:hover { border-color: var(--accent); color: var(--accent); }
 /* Placed and derived support symbols on the plan, sections and 3D view. */
 .support-glyph text { font: 600 11px/1 system-ui, sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }

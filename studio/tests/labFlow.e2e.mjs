@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {mkdirSync,readFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {basename,join} from 'node:path'
 import test from 'node:test'
-import {withStudio,scanTool} from './browser.mjs'
+import {withStudio} from './browser.mjs'
 
 test('Synthetic slab goes from local script through native trial to linked review, preserving the source', {timeout:140000}, async()=>{
   await withStudio(async ({project,store,source,browser,origin})=>{
@@ -52,18 +52,10 @@ test('Synthetic slab goes from local script through native trial to linked revie
     writeLabReport(lab.root,lab.data,lab.points)
     assert.equal(digestFile(join(dir,'draft.lapin')),r.draftHash)
     assert.equal(project.versions.length,0)
-    const page=await browser.newPage({viewport:{width:1440,height:960}})
+    const report=await browser.newPage({viewport:{width:1440,height:960}})
     const errors=[]
-    page.on('pageerror',e=>errors.push(e.message))
-    await page.goto(origin+'/?view=review&run='+r.id)
-    await page.locator('.ls-row').filter({has:page.getByText('S001',{exact:true})}).click({timeout:15000}).catch(async e=>{
-      console.log(errors,(await page.locator('body').innerText()).slice(-700));throw e
-    })
-    await scanTool(page,'codex')
-    await page.locator('.ls-lab summary').click()
-    const link=page.getByRole('link',{name:/审查候选/})
-    await link.waitFor({timeout:10000})
-    const [report]=await Promise.all([page.waitForEvent('popup'),link.click()])
+    report.on('pageerror',e=>errors.push(e.message))
+    await report.goto(origin+'/api/experiments/'+basename(lab.root)+'/review.html')
     await report.waitForSelector('#scale:not(:empty)',{timeout:10000})
     assert.equal(await report.locator('#sel').inputValue(),'2')
     const response=await fetch(new URL('candidate.lapin',report.url()))

@@ -112,7 +112,7 @@ import { alignSectionBox, commitBox, cutAtPlan, fitSectionBox, fitSectionBoxToSe
 import { useDrawing, type DrawingDto } from './drawing';
 import { CAP_HEIGHT } from './drawingText';
 import { CUT_LAYERS, cssColor, dashSegments, drawingPoint, penPixels, evenOddShapes, onCut, sectionPieces, sectionPlanes, sectionPose, textFont, textQuad, useClip3d, useSection3d, type ClipPlane, type DrawingText, type ViewFrameDto } from './section3d';
-import { clampPitch, easeEye, exitWalk, lookVector, toggleFly, useWalk, walkStep, walkWish, EYE_HEIGHT, WALK_KEYS, type WalkStart } from './walk';
+import { clampPitch, easeEye, exitWalk, standAt, lookVector, toggleFly, useWalk, walkStep, walkWish, EYE_HEIGHT, WALK_KEYS, type WalkStart } from './walk';
 import { TICK, Walker, worldOf } from './walkPhysics';
 import { MergedLayer, mergeWanted } from './merged3d';
 import { holdMatrices, holdScene } from './heldMatrices';
@@ -153,7 +153,9 @@ import { plantSourceOf } from './plantSources';
 import { createUsableRenderer, mayRebuild, release, RESTORE_WAIT_MS, type GlState } from './glContext';
 import { plantsOf, type PlantingPlants } from './vegetation';
 import { clampWheel, middleDouble, useZoomHost, wheelZoom } from './zoom';
-import { orbitAbout, orbitAngles, orbitPivot, orbitSpeedAt, orthoZoomShift, zoomAbout, type Rig } from './navigate3d';
+import { createOrbitCenter } from './orbitPoints';
+import { OrbitButtons, OrbitOverlay, StationControls } from './OrbitCenter';
+import { withOrbitDepth, orbitAbout, orbitAngles, orbitPivot, orbitSpeedAt, orthoZoomShift, wheelDolly, zoomAbout, type Rig } from './navigate3d';
 import { motionOf, spaceNavBusy, still, useSpaceNav } from './spaceNav';
 import { navigationClaimed, type Box6, type Vec3 as NavVec3, type ViewNavigator } from './navProviders';
 import { useNavigator3d } from './useViewNavigator';
@@ -790,6 +792,7 @@ function textMesh(t: DrawingText, scale: number | undefined, f: ViewFrameDto, co
 const gridsOf = (nodes: Map<string, NodeDto>) => [...nodes.values()].filter((n) => n.type === 'IfcGrid');
 
 function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'restored') => void; antialias: boolean }) {
+  const [center] = useState(createOrbitCenter);
   const host = useRef<HTMLDivElement>(null);
   /** The 3D view this viewport shows now (a saved view's id, else "3d"), for the memory that outlives the viewport (viewState3d.ts). */
   const keyRef = useRef('3d');
@@ -1117,8 +1120,10 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     // (draw); a fly-to's steps and the api's jumps publish at once.
     const cameraNews = perFrame(publishPose);
     const publish = () => cameraNews.now();
+    let zoomAt: { x: number; y: number; t: number; p: THREE.Vector3 } | null = null;
     let flight = 0;
     const flyTo = (goal: CameraPose, animate = true) => {
+      zoomAt = null;
       cancelAnimationFrame(flight);
       if (!animate) { applyPose(goal); publish(); return; }
       const from = pose();
@@ -2117,6 +2122,17 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         cacheUniformArrays(renderer);
       }
       if (host.current) {
+        const pin = center.point ?? center.dragging;
+        if (pin && center.marker) {
+          const projected = pin.clone().project(cam);
+          const visible = Math.max(Math.abs(projected.x), Math.abs(projected.y), Math.abs(projected.z)) <= 1 &&
+            !(renderer.clippingPlanes ?? []).some(plane => plane.distanceToPoint(pin) < 0);
+          center.showMarker(visible);
+          if (visible) {
+            center.marker.style.left = (projected.x + 1) * 50 + '%';
+            center.marker.style.top = (1 - projected.y) * 50 + '%';
+          }
+        }
         host.current.dataset.cloudPoints = String(clouds.drawn());
         host.current.dataset.splats = String(splats.drawn());
         host.current.dataset.splatSh = String(splats.shDrawn());
@@ -2310,7 +2326,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     const onUp = (e: PointerEvent) => {
       const start = down;
       down = null;
-      if (!start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
+      if (walk || !start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
       const r = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(ndc, cam);
@@ -2440,15 +2456,53 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       // One change a move (decision 3552): the controls' update tells it when the camera moved, else it is told here.
       if (!controls.update()) controls.dispatchEvent({ type: 'change' });
     };
+    // Shared by wheel, mouse drag, 3D mouse and explicit pivot selection.
+    // Keep the nearest visible surface. A survey overlay never becomes an element.
+    const surfaceAt = (x: number, y: number) => {
+      cam.updateMatrixWorld();
+      rayAt(x, y);
+      // A face between the eye and the near plane is no longer visible.
+      const model = pickAt(h => !h.object.userData.over && (cam !== persp ||
+        h.point.clone().applyMatrix4(cam.matrixWorldInverse).z <= -persp.near), true)?.point.clone() ?? null;
+      const scan: number[] | undefined = s.userData.lapinSurveyPick?.(x, y);
+      let nearest = model;
+      const take = (p: THREE.Vector3) => {
+        if (!nearest || ray.ray.direction.dot(p.clone().sub(nearest)) < 0) nearest = p;
+      };
+      if (scan) take(new THREE.Vector3().fromArray(scan));
+      if (clouds.drawn()) {
+        const scale = 12 / (renderer.domElement.clientHeight * cam.projectionMatrix.elements[5]);
+        const [point] = clouds.pointsNear({ origin: ray.ray.origin, dir: ray.ray.direction },
+          t => scale * (cam === orthoCam ? 1 : t), 1, p => {
+            const v = new THREE.Vector3(p.x, p.y, p.z);
+            return (renderer.clippingPlanes ?? []).every(plane => plane.distanceToPoint(v) >= 0) && Math.abs(v.project(cam).z) <= 1;
+          });
+        if (point) take(new THREE.Vector3(point.x, point.y, point.z));
+      }
+      return nearest;
+    };
+    center.hit = (x, y) => {
+      cancelAnimationFrame(flight);
+      zoomAt = null;
+      return surfaceAt(x, y);
+    };
+    center.repaint = () => invalidate.current();
+    let survey: string | undefined;
+    s.userData.lapinSurveyChanged = (project?: string) => {
+      zoomAt = null;
+      survey = project;
+      const path = useSession.getState().doc?.path;
+      center.setScope(path ? 'doc:' + path : survey ? 'survey:' + survey : '');
+    };
+    center.syncDocument = () => s.userData.lapinSurveyChanged(survey);
+    center.syncDocument();
+    const atDepth = (p: THREE.Vector3) => cam === persp && !twoPoint ? withOrbitDepth(rigNow(), p) : rigNow();
     // The point a wheel zooms to: the model under the cursor, else the plane through the target across the view.
     // Kept while the cursor stays put (the point stays under it), so a run of wheel steps asks the model once.
-    let zoomAt: { x: number; y: number; t: number; p: THREE.Vector3 } | null = null;
     const zoomPoint = (e: WheelEvent) => {
       const now = performance.now();
       if (zoomAt && zoomAt.x === e.clientX && zoomAt.y === e.clientY && now - zoomAt.t < 600) { zoomAt.t = now; return zoomAt.p; }
-      ray.setFromCamera(ndc(e), cam);
-      const hit = pickAt();
-      let p = hit?.point.clone() ?? null;
+      let p = surfaceAt(e.clientX, e.clientY);
       if (!p) {
         const dir = cam.getWorldDirection(new THREE.Vector3());
         p = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(dir, controls.target), new THREE.Vector3());
@@ -2460,11 +2514,11 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       // A 3D mouse moving (spaceNav.ts): its driver's emulated wheel would zoom a second time.
       if (e.target === renderer.domElement && !e.ctrlKey && spaceNavBusy()) { e.preventDefault(); e.stopPropagation(); return; }
       // Over a 3D overlay's SVG (a support's label, a grip) the wheel zooms as over the canvas (forum topic 602, decision 4286).
-      if (!wheelNavigates(e.target, renderer.domElement, el) || !controls.enabled || !controls.enableZoom || !zoomsToCursor(currentNavStyle(), useDisplay.getState().zoomToCursor)) return;
+      if (!wheelNavigates(e.target, renderer.domElement, el) || !controls.enabled || !controls.enableZoom || (!center.point && !zoomsToCursor(currentNavStyle(), useDisplay.getState().zoomToCursor))) return;
       e.preventDefault();
       e.stopPropagation();
       const k = wheelFactor(currentNavStyle(), wheelZoom(e, renderer.domElement.clientHeight || 800));
-      const p = zoomPoint(e);
+      const p = center.point ?? zoomPoint(e);
       if (!p || k === 1) return;
       cancelAnimationFrame(flight);
       if (cam === orthoCam) {
@@ -2473,9 +2527,18 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         orthoCam.zoom = next;
         orthoCam.updateProjectionMatrix();
         setRig(shifted);
-      } else setRig(zoomAbout(rigNow(), p, k));
+      } else if (center.point) {
+        // A manual lock adjusts orbit radius, even when the cursor is away from the marker.
+        setRig(zoomAbout(atDepth(p), p, k));
+      } else {
+        const next = wheelDolly(rigNow(), p, k);
+        // The cached point would pull the next wheel step backwards once behind the eye.
+        if (next.passed) zoomAt = null;
+        setRig(next.rig);
+      }
     };
-    el.addEventListener('wheel', onNavWheel, { capture: true, passive: false });
+    const wheelHost = el.parentElement ?? el;
+    wheelHost.addEventListener('wheel', onNavWheel, { capture: true, passive: false });
     // The navigation style (app/navStyle.ts): in another program's way, each press tells the orbit controls what it does (or nothing),
     // the modifiers it was pressed with taken off the event so the controls do not read them as their own; a region is drawn by the
     // region code below. Lapin's own keeps the controls' mapping, and only its extra (Alt + left drag, a region) is taken here.
@@ -2500,7 +2563,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     window.addEventListener('pointerup', onStyleUp, true);
     window.addEventListener('pointercancel', onStyleUp, true);
     // An orbit about a point: from the button the orbit controls turn with, the selection's middle or the model under the cursor.
-    let orbit: { id: number; x: number; y: number; pivot: THREE.Vector3; speed: number } | null = null;
+    let orbit: { id: number; x: number; y: number; pivot?: THREE.Vector3; speed: number } | null = null;
     // The orbit's speed (forum topic 405): Preferences → Display → Orbit speed, slower close up to what it turns about; read at each
     // press, for the orbit controls (about the view's centre) as for the orbit about a point below.
     const distanceTo = (p: THREE.Vector3) => cam.position.distanceTo(p) / (cam === orthoCam ? Math.max(1e-6, orthoCam.zoom) : 1);
@@ -2508,29 +2571,52 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     const onSpeedDown = (e: PointerEvent) => { if (e.target === renderer.domElement) controls.rotateSpeed = orbitSpeed(controls.target); };
     el.addEventListener('pointerdown', onSpeedDown, true);
     const rotateButton = (button: number) => (button === 0 ? controls.mouseButtons.LEFT : button === 1 ? controls.mouseButtons.MIDDLE : button === 2 ? controls.mouseButtons.RIGHT : -1) === THREE.MOUSE.ROTATE;
+    const orbitAt = (x: number, y: number) => {
+      if (center.point) return center.point.clone();
+      const ids = [...shownSelection(useUi.getState().selected)];
+      const box = ids.length && useDisplay.getState().orbitSelection ? api.boxOf?.(ids) ?? null : null;
+      const selected = orbitPivot(box, null);
+      if (selected) {
+        const p = new THREE.Vector3(selected.x, selected.y, selected.z);
+        const ndc = p.clone().project(cam);
+        if (Math.max(Math.abs(ndc.x), Math.abs(ndc.y), Math.abs(ndc.z)) <= 1 &&
+            (renderer.clippingPlanes ?? []).every(plane => plane.distanceToPoint(p) >= 0)) return p;
+      }
+      const hit = surfaceAt(x, y);
+      if (hit) return hit;
+      const r = renderer.domElement.getBoundingClientRect();
+      return surfaceAt(r.left + r.width / 2, r.top + r.height / 2) ?? controls.target.clone();
+    };
     const onNavDown = (e: PointerEvent) => {
-      if (e.target !== renderer.domElement || e.pointerType === 'touch' || !controls.enabled || !useDisplay.getState().orbitSelection) return;
+      zoomAt = null;
+      if (e.target !== renderer.domElement || e.pointerType === 'touch' || !controls.enabled || (!center.point && !useDisplay.getState().orbitSelection)) return;
       if (!rotateButton(e.button) || e.ctrlKey || e.metaKey || e.shiftKey || orbit) return;
-      const box = api.boxOf?.(useUi.getState().selected) ?? null;
-      let hit: THREE.Vector3 | null = null;
-      if (!box) { ray.setFromCamera(ndc(e), cam); hit = pickAt()?.point.clone() ?? null; }
-      const pivot = orbitPivot(box, hit);
-      if (!pivot) return;
       // The orbit controls see the press but do not turn: this orbit does, about the pivot.
       controls.enableRotate = false;
       cancelAnimationFrame(flight);
-      const at = new THREE.Vector3(pivot.x, pivot.y, pivot.z);
-      orbit = { id: e.pointerId, x: e.clientX, y: e.clientY, pivot: at, speed: orbitSpeed(at) };
+      orbit = { id: e.pointerId, x: e.clientX, y: e.clientY, speed: 0 };
     };
     const onNavMove = (e: PointerEvent) => {
       if (!orbit || e.pointerId !== orbit.id) return;
+      // Ordinary selection clicks should never walk scan tiles. Resolve the press
+      // position once, on the first movement, and keep it for the whole drag.
+      if (!orbit.pivot) {
+        if (e.clientX === orbit.x && e.clientY === orbit.y) return;
+        orbit.pivot = orbitAt(orbit.x, orbit.y);
+        orbit.speed = orbitSpeed(orbit.pivot);
+      }
       const { dAzimuth, dPolar } = orbitAngles(e.clientX - orbit.x, e.clientY - orbit.y, renderer.domElement.clientHeight, orbit.speed);
       orbit.x = e.clientX; orbit.y = e.clientY;
-      if (dAzimuth || dPolar) setRig(orbitAbout(rigNow(), orbit.pivot, dAzimuth, dPolar));
+      if (dAzimuth || dPolar) {
+        center.dragging = orbit.pivot;
+        setRig(orbitAbout(atDepth(orbit.pivot), orbit.pivot, dAzimuth, dPolar));
+      }
     };
     const onNavUp = (e: PointerEvent) => {
       if (!orbit || e.pointerId !== orbit.id) return;
       orbit = null;
+      center.dragging = null;
+      if (!center.point && center.marker) center.marker.hidden = true;
       controls.enableRotate = true;
     };
     el.addEventListener('pointerdown', onNavDown, true);
@@ -2542,11 +2628,8 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     // view's target), a zoom to the same point and a pan across the view. The point is taken when the cap leaves the centre.
     const space: { loop: number; last: number; pivot: THREE.Vector3 | null } = { loop: 0, last: 0, pivot: null };
     const spacePivot = (): THREE.Vector3 => {
-      const box = useDisplay.getState().orbitSelection ? api.boxOf?.([...shownSelection(useUi.getState().selected)]) ?? null : null;
-      let hit: THREE.Vector3 | null = null;
-      if (!box && pointer) { ray.setFromCamera(ndc({ clientX: pointer.x, clientY: pointer.y }), cam); hit = pickAt()?.point.clone() ?? null; }
-      const p = orbitPivot(box, hit);
-      return p ? new THREE.Vector3(p.x, p.y, p.z) : controls.target.clone();
+      const r = renderer.domElement.getBoundingClientRect();
+      return orbitAt(pointer?.x ?? r.left + r.width / 2, pointer?.y ?? r.top + r.height / 2);
     };
     const spaceStep = (now: number) => {
       space.loop = 0;
@@ -2660,11 +2743,12 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     // clipped by the planes the renderer cuts by (the storeys' cut, a section, the section box) and closed by their caps, so what is
     // cut away stops nobody.
     let walk: {
-      pos: THREE.Vector3; yaw: number; pitch: number; back: CameraPose; wasOrtho: boolean; keys: Set<string>; run: boolean; jump: boolean; loop: number; last: number; drag: { x: number; y: number } | null;
+      pos: THREE.Vector3; yaw: number; pitch: number; back: CameraPose; lens: { ortho: boolean; zoom: number; fov: number; near: number }; station: WalkStart['station']; keys: Set<string>; run: boolean; jump: boolean; loop: number; last: number; drag: { x: number; y: number } | null;
       body: Walker | null; stale: boolean; acc: number;
     } | null = null;
     /** The walker's body, its world (re)built when stale; null while the model has nothing to stand on yet. */
     const bodyOf = (w: NonNullable<typeof walk>): Walker | null => {
+      if (w.station) return null;
       if (!w.stale) return w.body;
       w.stale = false;
       const planes = (renderer.clippingPlanes ?? []).map((p) => ({ normal: [p.normal.x, p.normal.y, p.normal.z] as const, constant: p.constant }));
@@ -2723,18 +2807,53 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     };
     const kickWalk = () => { if (walk && !walk.loop) { walk.last = performance.now(); walk.loop = requestAnimationFrame(stepWalk); } };
     // Leaving a flight: the body falls from where the eye is.
-    const unFly = useWalk.subscribe((st, prev) => {
-      if (!walk || st.fly === prev.fly) return;
+    const unWalkSettings = useWalk.subscribe((st, prev) => {
+      if (!walk) return;
+      if (walk.station) {
+        if (st.start?.station === walk.station && st.height !== prev.height) {
+          walk.pos.z = walk.station.floorZ + st.height;
+          placeWalk();
+        }
+        return;
+      }
+      if (st.fly === prev.fly) return;
       if (!st.fly && walk.body) { walk.body.feet = { x: walk.pos.x, y: walk.pos.y, z: walk.pos.z - EYE_HEIGHT }; walk.body.vel = { x: 0, y: 0, z: 0 }; walk.body.grounded = false; }
       kickWalk();
     });
+    center.focus = point => {
+      if (walk) {
+        const aim = poseOf(walk.pos, point);
+        if (aim.distance < 1e-6) return;
+        walk.yaw = aim.azimuth;
+        walk.pitch = clampPitch(aim.pitch);
+        placeWalk();
+      } else {
+        flyTo({ ...pose(), target: point.clone() });
+      }
+    };
+    center.orbitHere = () => {
+      if (!walk || !center.point) return;
+      // Explicitly take the walker's eye into orbit. Esc still restores the original view.
+      const aim = poseOf(walk.pos, center.point);
+      walk.back = { ...aim, distance: Math.max(0.25, aim.distance), pitch: clampPitch(aim.pitch) };
+      walk.lens.ortho = false;
+      exitWalk();
+    };
+    center.stand = point => standAt(center.id, point, pose().azimuth);
+    center.walkHere = () => {
+      if (!walk?.station) return;
+      const { x, y } = walk.pos;
+      const eye = { x, y, z: walk.station.floorZ + EYE_HEIGHT };
+      useWalk.setState({ start: { eye, yaw: walk.yaw, pitch: walk.pitch, name: '', owner: center.id }, fly: false });
+    };
     let rebuild = 0;
     walkApi.current = {
       start: (w) => {
         cancelAnimationFrame(flight);
         // A walk into another room keeps the camera there was before the first.
         const back = walk ? walk.back : pose();
-        const wasOrtho = walk ? walk.wasOrtho : cam === orthoCam;
+        const lens = walk?.lens ?? { ortho: cam === orthoCam, zoom: orthoCam.zoom, fov: persp.fov, near: persp.near };
+        zoomAt = null;
         if (walk) cancelAnimationFrame(walk.loop);
         if (cam === orthoCam) api.setOrtho(false);
         controls.enabled = false;
@@ -2742,27 +2861,27 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         persp.near = 0.05;
         persp.fov = 65;
         persp.updateProjectionMatrix();
-        walk = { pos: new THREE.Vector3(w.eye.x, w.eye.y, w.eye.z), yaw: w.yaw, pitch: clampPitch(w.pitch), back, wasOrtho, keys: new Set(), run: false, jump: false, loop: 0, last: 0, drag: null, body: null, stale: true, acc: 0 };
+        walk = { pos: new THREE.Vector3(w.eye.x, w.eye.y, w.eye.z), yaw: w.yaw, pitch: clampPitch(w.pitch), back, lens, station: w.station, keys: new Set(), run: false, jump: false, loop: 0, last: 0, drag: null, body: null, stale: true, acc: 0 };
         bodyOf(walk);
         placeWalk();
       },
       // Rebuilt a moment after the last change (planes moved, caps come in after them), not on every one.
       changed: () => {
         clearTimeout(rebuild);
-        rebuild = window.setTimeout(() => { if (walk) { walk.stale = true; kickWalk(); } }, 120);
+        rebuild = window.setTimeout(() => { if (walk && !walk.station) { walk.stale = true; kickWalk(); } }, 120);
       },
       stop: () => {
         if (!walk) return;
         cancelAnimationFrame(walk.loop);
         clearTimeout(rebuild);
-        const { back, wasOrtho } = walk;
+        const { back, lens } = walk;
         walk = null;
         controls.enabled = true;
-        persp.near = 0.1;
-        persp.fov = 45;
+        persp.near = lens.near;
+        persp.fov = lens.fov;
         persp.updateProjectionMatrix();
         applyPose(back);
-        if (wasOrtho) api.setOrtho(true);
+        if (lens.ortho) api.setOrtho(true, { zoom: lens.zoom });
         publish();
         invalidate.current();
       },
@@ -2783,6 +2902,15 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     const onWalkWheel = (e: WheelEvent) => {
       if (!walk) return;
       e.preventDefault();
+      if (walk.station) {
+        // Change the lens only. Neither a nearby wall nor the wheel can move the eye.
+        const k = wheelFactor(currentNavStyle(), wheelZoom(e, renderer.domElement.clientHeight || 800));
+        const fov = 360 / Math.PI * Math.atan(Math.tan(persp.fov * Math.PI / 360) / k);
+        persp.fov = Math.max(20, Math.min(95, fov));
+        persp.updateProjectionMatrix();
+        placeWalk();
+        return;
+      }
       const l = lookVector(walk.yaw, 0);
       const by = -Math.sign(e.deltaY) * (e.shiftKey ? 1.5 : 0.5);
       const body = useWalk.getState().fly ? null : bodyOf(walk);
@@ -2801,7 +2929,14 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       if (!walk || e.ctrlKey || e.metaKey || (e.target as HTMLElement | null)?.closest?.('input, select, textarea, [role="dialog"]')) return;
       e.stopImmediatePropagation();
       e.preventDefault();
+      const { mode, menu } = center.useMode.getState();
+      if (menu || (mode !== 'auto' && mode !== 'fixed')) {
+        walk.keys.clear();
+        if (e.key === 'Escape' && e.type === 'keydown') center.cancel();
+        return;
+      }
       if (e.type === 'keydown' && e.key === 'Escape') { exitWalk(); return; }
+      if (walk.station) return;
       walk.run = e.shiftKey;
       if (e.type === 'keydown' && e.code === 'KeyF' && !e.repeat) { toggleFly(); return; }
       if (e.code === 'Space') { if (e.type === 'keydown' && !e.repeat) { walk.jump = true; kickWalk(); } return; }
@@ -2811,6 +2946,9 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       kickWalk();
     };
     const onWalkBlur = () => walk?.keys.clear();
+    const unPick = center.useMode.subscribe(({ mode, menu }) => {
+      if (menu || (mode !== 'auto' && mode !== 'fixed')) onWalkBlur();
+    });
     renderer.domElement.addEventListener('pointerdown', onWalkDown);
     renderer.domElement.addEventListener('pointermove', onWalkMove);
     renderer.domElement.addEventListener('pointerup', onWalkUp);
@@ -3116,10 +3254,13 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       renderer.domElement.removeEventListener('pointerdown', onRightDown);
       renderer.domElement.removeEventListener('contextmenu', onMenu);
       renderer.domElement.removeEventListener('dblclick', onDouble);
-      el.removeEventListener('wheel', onNavWheel, { capture: true });
+      wheelHost.removeEventListener('wheel', onNavWheel, { capture: true });
       unSpace();
       nav3d.current = null;
       cancelAnimationFrame(space.loop);
+      center.hit = null;
+      center.dragging = null;
+      center.reset();
       el.removeEventListener('pointerdown', onNavDown, true);
       el.removeEventListener('pointerdown', onStyleDown, true);
       el.removeEventListener('pointerdown', onSpeedDown, true);
@@ -3152,7 +3293,8 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       window.removeEventListener('keydown', onKey);
       if (walk) cancelAnimationFrame(walk.loop);
       clearTimeout(rebuild);
-      unFly();
+      unWalkSettings();
+      unPick();
       useClip3d.setState({ planes: [] });
       walkApi.current = { start: () => undefined, stop: () => undefined, changed: () => undefined };
       renderer.domElement.removeEventListener('pointerdown', onWalkDown);
@@ -3330,7 +3472,12 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   const zoomAreaOn = useZoomArea((st) => st.on);
   const zoomAreaBox = useZoomArea((st) => (st.a && st.b ? { a: st.a, b: st.b } : null));
   const hiding = useTemporary(temporaryOn);
-  const walkStart = useWalk((st) => st.start);
+  const walkStart = useWalk(({ start }) => start?.owner && start.owner !== center.id ? null : start);
+  const orbitDocument = useSession(st => st.doc?.path);
+  useEffect(() => { center.syncDocument(); center.reset(); }, [center, view3dId, orbitDocument]);
+  useEffect(() => () => {
+    if (useWalk.getState().start?.owner === center.id) exitWalk();
+  }, [center, view3dId, orbitDocument]);
   const walking = walkStart != null;
   const flying = useWalk((st) => st.fly);
   const looks = useLooks((st) => st.looks);
@@ -3741,7 +3888,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     fitAll: () => { keepPose(); useCamera.getState().api?.fit(true); },
     fitSelection: () => {
       const api = useCamera.getState().api;
-      const box = api?.boxOf?.(useUi.getState().selected) ?? null;
+      const box = api?.boxOf?.([...shownSelection(useUi.getState().selected)]) ?? null;
       if (!api?.fitBox || !box) return false;
       keepPose();
       api.fitBox(box);
@@ -3776,7 +3923,12 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         </div>
         </Docked>
       )}
-      {!walkStart && !renderMode.on && <ViewZoom />}
+      {!renderMode.on && <>
+        {walkStart ? <Docked at="bc" order={1}>
+          <div className="view-zoom" data-overlay="view-zoom"><OrbitButtons center={center} selected={false} walking/></div>
+        </Docked> : <ViewZoom><OrbitButtons center={center} selected={!!selected.length}/></ViewZoom>}
+        <OrbitOverlay center={center}/>
+      </>}
       {!walkStart && !renderMode.on && <DisplayMenu3D />}
       {renderProfile !== 'drawing' && renderProfile !== 'diagram' && !walkStart && !renderMode.on && (
         <Docked at="br" order={4}>
@@ -3844,7 +3996,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
             </span>
           )}
           {box && !walkStart && (
-            <span className="mode-chip section">
+            <span className="mode-chip section" data-section-box>
               <span>Section box</span>
               {!boxHidden && <span className="mode-hint">Drag a face's arrow to move it</span>}
               <button type="button" onClick={fitSectionBox} title="The box round the whole model">Fit</button>
@@ -3875,7 +4027,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
                 onClick={() => void execute('view.setStyle', { id: view3dId ?? '3d', ...everyLayerPatch(layerSetting) })}><X size={12} /></button>
             </span>
           )}
-          {walkStart && (
+          {walkStart?.station ? <StationControls center={center}/> : walkStart && (
             <span className="mode-chip walk">
               <span>{flying ? 'Flying' : 'Walking'}</span><span data-no-i18n>{walkStart.name}</span>
               <span className="mode-hint">{flying ? 'Drag to look · W A S D to fly · E/Q up and down · Shift faster' : 'Drag to look · W A S D to walk · Space jumps · Shift runs'}</span>
@@ -3887,7 +4039,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         </Docked>
       )}
       {faceLabel && !onCanvasEdit && <div className="face-label" style={{ left: faceLabel.x + 14, top: faceLabel.y + 14 }}>{faceLabel.text}</div>}
-      <Grips3D camera={camRef} canvas={host} scene={scene} />
+      {!walkStart && <Grips3D camera={camRef} canvas={host} scene={scene} />}
       {!walkStart && <SectionBox3D camera={camRef} canvas={host} />}
       {!walkStart && <AxisDrag3D camera={camRef} canvas={host} scene={scene} />}
       {!walkStart && <FaceSketch3D camera={camRef} canvas={host} />}
@@ -3901,7 +4053,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       {!walkStart && <SketchGrips3D camera={camRef} canvas={host} scene={scene} />}
       {!walkStart && <RefPlanes3D camera={camRef} canvas={host} />}
       {!walkStart && <Location3D camera={camRef} canvas={host} />}
-      {!walkStart && overlays3d().map((Overlay, k) => <Overlay key={k} camera={camRef} canvas={host} scene={scene} invalidate={invalidate} />)}
+      {overlays3d().map((Overlay, k) => (!walkStart || Overlay.duringWalk) && <Overlay key={k} camera={camRef} canvas={host} scene={scene} invalidate={invalidate} />)}
       {!walkStart && <ViewCube3D />}
       <KeyPlan mode="3d" />
     </>

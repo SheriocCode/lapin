@@ -1,3 +1,9 @@
+.astra-review-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px }
+.astra-review-end { display:grid; flex:none; grid-template-columns:minmax(0,1fr); gap:7px; border-top:1px solid var(--rule); padding:10px 12px; max-height:40%; overflow:auto }
+.astra-review-end>.direct-review { padding:0; border:0 }
+.astra-review-end>.direct-review:empty { display:none }
+.astra-review-end>.direct-review>.ls-line .ls-btn { flex:1 }
+.astra-review-end .ls-btn.ls-push { color:var(--accent); background:var(--wash) }
 .astra-bar {
   display:flex; align-items:center; gap:10px; padding:4px 10px; min-width:0;
   background:var(--panel); border-bottom:1px solid var(--rule);
@@ -10,23 +16,24 @@
 }
 .astra-bar>button:hover,.astra-record:hover:not(:disabled),.astra-part:hover { background:var(--wash) }
 .astra-bar>button:first-child { font-weight:600; padding-inline:3px }
-.astra-bar>button.astra-action { color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,transparent); font-weight:600 }
-.astra-bar>button.astra-action:hover { background:color-mix(in srgb,var(--accent) 17%,transparent) }
 .astra-bar>small,.astra-panel small,.astra-intent small { color:var(--ink-muted); font-size:11px }
 @container astra-bar (max-width:520px) { .astra-bar>small { display:none } }
-@container astra-bar (max-width:395px) { .astra-bar>button.astra-action { display:none } }
-.astra-body { display:flex; flex-direction:column; gap:10px; padding:11px 12px; overflow-wrap:anywhere }
+.astra-body { display:flex;flex-direction:column;gap:10px;padding:11px 12px;overflow-wrap:anywhere }
 .astra-body>* { flex:none }
-.astra-next p { margin:4px 0 0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:5; overflow:hidden }
 .astra-intent summary { font-size:12px; cursor:pointer; color:var(--ink-muted) }
 .astra-intent p { margin-top:6px; font-size:13px }
 .astra-diff .astra-part[aria-current=true] { background:var(--wash); color:var(--accent) }
 .views:has(>.astra-bar) .hud-map-tools { flex-wrap:wrap }
-.astra-notes { border-block:1px solid var(--rule); padding-block:10px }
-.astra-notes summary { cursor:pointer; font-weight:600 }
-.astra-notes summary span { float:right; font-size:11px; font-weight:400; color:var(--ink-muted) }
 .astra-panel .ls-qa-text { padding-block:8px; font:12px/1.7 var(--font); overflow-wrap:anywhere }
-.astra-next { display:grid; gap:8px; padding:10px 12px; background:var(--wash); border-left:2px solid var(--accent) }
+.astra-next {display:grid;gap:6px;padding:9px 10px;background:var(--wash);border-radius:4px}
+.astra-next .ls-warning {font-size:12px}
+.astra-actions {display:flex;gap:6px}
+.astra-actions .ls-btn {flex:1}
+.astra-review-end .astra-focus {font-size:12px}
+.astra-panel>.ls-panelHead small {font-size:11px}
+.astra-panel .ls-panelHead button {white-space:nowrap}
+.astra-panel .astra-review-meta {font-size:12px}
+.astra-panel .direct-review:empty {display:none}
 .astra-panel .astra-link { font-size:11px; color:var(--ink-muted) }
 .astra-panel .astra-link:hover { color:var(--accent) }
 .astra-compose {
@@ -60,6 +67,12 @@
 .astra-diff .astra-mark[aria-pressed=true] { color:var(--accent) }
 .astra-panel .ls-modal .ls-stack { padding:16px }
 .astra-bar,.astra-bar * { box-sizing:border-box }
+.astra-review-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px }
+.astra-review-end { display:grid; flex:none; grid-template-columns:minmax(0,1fr); gap:7px; border-top:1px solid var(--rule); padding:10px 12px; max-height:40%; overflow:auto }
+.astra-review-end>.direct-review { padding:0; border:0 }
+.astra-review-end>.direct-review:empty { display:none }
+.astra-review-end>.direct-review>.ls-line .ls-btn { flex:1 }
+.astra-review-end .ls-btn.ls-push { color:var(--accent); background:var(--wash) }
 .astra-bar { flex:none; gap:6px; flex-wrap:wrap }
 .astra-bar>*:not(span) { flex-shrink:0 }
 .astra-bar select,.astra-bar .astra-compare {

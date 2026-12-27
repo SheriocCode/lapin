@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { centroid, easeEye, roomEye, roomLook, walkInto, walkStep, walkWish, EYE_HEIGHT, RUN_FACTOR, WALK_SPEED } from './walk';
+import { adjustEyeHeight, exitWalk, standAt, useWalk, centroid, easeEye, roomEye, roomLook, walkInto, walkStep, walkWish, EYE_HEIGHT, RUN_FACTOR, WALK_SPEED } from './walk';
+import { poseOf, positionOf } from './camera';
 import { pointInPolygon } from './snap';
 
 const pts = (...xy: number[]) => Array.from({ length: xy.length / 2 }, (_, i) => ({ x: xy[2 * i], y: xy[2 * i + 1] }));
@@ -84,5 +85,35 @@ describe('the eye over a walker', () => {
     expect(eased).toBeLessThan(1.77);
     expect(easeEye(4.6, 1.6, 1 / 60, false)).toBe(1.6);
     expect(easeEye(1.6, 3.0, 1 / 60, true)).toBe(3.0);
+  });
+});
+
+describe('standing on a picked point', () => {
+  it('preserves the return pose when looking around mutates the live orbit target', () => {
+    const target = { x: 0, y: 0, z: -1 };
+    const back = poseOf({ x: -3, y: 0, z: -1 }, target);
+    Object.assign(target, { x: 0, y: 1, z: 0.6 });
+    expect(positionOf(back)).toEqual({ x: -3, y: 0, z: -1 });
+  });
+
+  it('uses the picked elevation and view heading, resets the lens height on reentry', () => {
+    const owner = Symbol();
+    const floor = { x: 1, y: 2, z: -1.25 };
+    try {
+      standAt(owner, floor, 1.2);
+      const { start } = useWalk.getState();
+      expect(start).toMatchObject({ yaw: 1.2, pitch: 0, owner, station: { floorZ: floor.z } });
+      expect(start?.eye.z).toBeCloseTo(0.35);
+      adjustEyeHeight(-1);
+      expect(useWalk.getState().height).toBe(1.5);
+      expect(useWalk.getState().start).toBe(start);
+      adjustEyeHeight(-30);
+      expect(useWalk.getState().height).toBe(0.1);
+      adjustEyeHeight(35);
+      expect(useWalk.getState().height).toBe(3);
+      exitWalk();
+      standAt(owner, floor, 0);
+      expect(useWalk.getState().height).toBe(EYE_HEIGHT);
+    } finally { exitWalk(); }
   });
 });

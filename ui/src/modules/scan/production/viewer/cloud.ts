@@ -23,6 +23,8 @@ export interface Display {
 }
 
 export interface Cloud {
+  /** Exclusive end offsets in the merged, decimated preview. */
+  sources?: {end:number; id:string}[];
   /** Little-endian XYZ float32s then normalized RGBA8, A is intensity. 16 bytes per point. */
   xyz: Float32Array;
   rgba: Uint8Array;

@@ -84,7 +84,7 @@ function LocalStart({ cde }: { cde: boolean }) {
         <MaterialStandardChoice />
         {agentsEnabled && <button type="button" className="btn big" data-start="scan" disabled={!connected} onClick={() => {
           if (open) back(); else enter();
-          showScan('task');
+          showScan();
         }}><ScanLine size={18} />Scan2BIM · 点云任务</button>}
         {fromTemplate && <p className="muted small" data-start="default-template"><span>From the template</span> <span data-no-i18n>{fromTemplate.name}</span></p>}
         <button type="button" className="btn big" data-start="templates" disabled={!connected} onClick={() => useUi.setState({ dialog: 'projectTemplates' })}><LayoutTemplate size={18} />New from template…</button>

@@ -3,13 +3,14 @@ import { Box3, Vector3, type Scene } from 'three';
 import type { SessionState } from '@lapin/engine/session';
 import { decodeCloud, SurveyPoints, type Cloud, type Display } from './viewer/cloud';
 import { budgets, sourcesOf } from './scanSources';
+import { placedBox, placePoints, type Placements } from './surveyPlacement';
 import type { Stream } from './scanStream';
 import type { Project, ScanSource } from './types';
 import { checkDirectPath } from '../workCopy';
 
 export type Layers = { project: string; hidden: string[]; solo?: string };
-export function visibleSources(project: Project, layers?: Layers) {
-  return sourcesOf(project).filter(s => s.available && s.scan?.samples && !s.error &&
+export function visibleSources(project: Project, layers?: Layers, placements?: Placements) {
+  return sourcesOf(project).filter(s => (!placements || placements.has(s.id)) && s.available && s.scan?.samples && !s.error &&
     (layers?.project !== project.id || (layers.solo && sourcesOf(project).some(x=>x.id===layers.solo&&x.scan&&x.available) ? layers.solo === s.id : !layers.hidden.includes(s.id))));
 }
 export type Preview = { project: string; path: string | null; cloud: Cloud | Stream };
@@ -18,6 +19,7 @@ export type Appearance = Pick<Display, 'size' | 'color' | 'opacity'> & { through
 export const useCloudOverlay = create<{
   visibility?: { project: string; on: boolean };
   layers?: Layers;
+  rawDraft?: string;
   framed?: string;
   drawn?: number;
   preview?: Preview;
@@ -64,35 +66,48 @@ async function readSamples(project: string, source: string, samples: number, sig
 // Keep each XYZ + packed RGBA record intact. Only one additional source
 // buffer is needed at a time, irrespective of the number of references.
 export async function readLayers(project: string, draft: string | undefined, sources: ScanSource[],
-  signal: AbortSignal, report: (message: string) => void) {
+  signal: AbortSignal, report: (message: string) => void, placements?: Placements) {
   if (draft) await checkDirectPath(project, draft);
+  const samples = async (s: ScanSource) => {
+    const data = await readSamples(project, s.id, s.scan!.samples, signal);
+    const transform = placements?.get(s.id);
+    if (placements && !transform) throw new Error('本稿缺少该站的坐标变换。');
+    if (transform) placePoints(new Float32Array(data), 4, transform);
+    return data;
+  };
   if (sources.length === 1) {
     const s = sources[0];
-    return decodeCloud(await readSamples(project, s.id, s.scan!.samples, signal));
+    const cloud = decodeCloud(await samples(s));
+    cloud.sources = [{end:cloud.count,id:s.id}];
+    return cloud;
   }
   const counts = budgets(sources.map(s => s.scan!.samples));
   const out = new Uint32Array(4 * counts.reduce((a,b) => a+b, 0));
+  const ranges: NonNullable<Cloud['sources']> = [];
   let offset = 0;
   for (const [i, s] of sources.entries()) {
     const n = s.scan!.samples, take = counts[i];
     try {
-      const data = new Uint32Array(await readSamples(project, s.id, n, signal));
+      const data = new Uint32Array(await samples(s));
       if (take === n) out.set(data, offset);
       else for (let j = 0; j < take; j++) {
         const from = 4 * Math.floor(j * n / take);
         out.set(data.subarray(from, from + 4), offset + j * 4);
       }
       offset += 4 * take;
+      ranges.push({end:offset/4,id:s.id});
     } catch {
       signal.throwIfAborted();
       report(s.file + ' 预览不可用，请刷新目录或重建索引。');
     }
   }
   const cloud = decodeCloud(offset === out.length ? out.buffer : out.buffer.slice(0, offset * 4));
+  cloud.sources = ranges;
   // A small, distant scan may be outside the aggregate percentiles.
   if (offset === out.length && sources.every(s => s.scan!.core?.length === 6)) {
+    const boxes = sources.map(s => placedBox(s.scan!.core, placements?.get(s.id)));
     for (let i = 0; i < 6; i++) {
-      const values = sources.map(s => s.scan!.core[i]);
+      const values = boxes.map(b => b[i]);
       cloud.dense[i] = i < 3 ? Math.min(...values) : Math.max(...values);
     }
   }
@@ -105,6 +120,7 @@ export function mountPreview(scene: Scene, cloud: Cloud, ratio: number, invalida
   const points = new SurveyPoints(cloud);
   const { object } = points;
   object.name = 'astra-scan-preview';
+  object.userData.scanSources = cloud.sources;
   object.raycast = () => undefined;
   object.material.depthWrite = false;
   scene.add(object);

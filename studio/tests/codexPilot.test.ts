@@ -12,7 +12,7 @@ const summary='W001 试修后偏差降低，W002 保留人工意见。'
 const signal=AbortSignal.timeout(30000)
 
 test('Codex QA requires separate permission even when planning is already enabled',()=>{
-  const store={data:{agents:builtin},project:()=>({scan:{}}),source:()=>{}} as unknown as Store
+  const store={data:{agents:builtin},project:()=>({scan:{},versions:[]}),source:()=>{}} as unknown as Store
   const graph=makeGraph(builtin)
   const params=graph.nodes.find(n=>n.type==='check')!.params
   params.autonomy='codex'

@@ -1,22 +1,30 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { carryPending } from './fieldLineage.ts'
 import { constants, lstatSync, realpathSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, realpath, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { DirectDraft, Project } from '../../ui/src/modules/scan/production/types.ts'
+import type { DirectDraft, Project, SurveyEvidence, InputSet } from '../../ui/src/modules/scan/production/types.ts'
+import { rigid } from '../../ui/src/modules/scan/production/surveyPlacement.ts'
+import { isDeepStrictEqual } from 'node:util'
 import { getWorkingFile, savedProjectSnapshot } from '../editor/bridge.ts'
 import { directConfig, localEngine, prepare, reopen, sha256 } from './directWorkspace.ts'
 import { insist, Problem, record, string } from './policy.ts'
-import { commissionInput } from './scanInputs.ts'
+import { withLocalInputs } from './scanPreparation.ts'
+import { commissionInput, draftInputs, verifyDraftInputs } from './scanInputs.ts'
 import { digestFile, type Store } from './store.ts'
 
 const instructions='独立建模环境。只允许读取当前工作目录、../input/scan.laz 和 ../tools，以及运行所需的标准软件与依赖。只写当前工作目录。不得访问其他目录、历史项目、外部服务、凭据或环境变量内容。原始点云和工程文件只在本机处理，终端反馈仅可含局部坐标、尺寸、统计、投影与剖面图、脚本和必要运行结果，禁止输出原始点记录、二进制文件内容、敏感路径或密钥。软件环境含 Python (laspy、lazrs、numpy、scipy、cv2、shapely、skimage、matplotlib)、.NET 和 Lapin。../tools 中有 host/Lapin.Host.dll、product.json、modules、headless-run.md、catalogue.json 与引擎源码。使用相对路径。运行子进程时将 TMP、TEMP 指向当前工作目录。请独立完成委托并真实保存工程为当前目录的 draft.lapin。'
-export function directArgs(){
+const multiInput='../input/manifest.json 及清单中的分层密度统计图'
+const histogramSpec='每份 npz 是局部坐标下的稀疏分层直方图。ix、iy、iz 为对应轴上 0.1 米分格的整数索引，格心为 (索引+0.5)×0.1 米。level 为密度等级 1 到 5，依次表示 4–7、8–15、16–31、32–63、64 及以上。每格少于 4 个样本时省略。不能据此认定空白处没有建筑。'
+export function directArgs(multiple=false){
   const config:Record<string,string|boolean|number>={
     project_doc_max_bytes:0,model_reasoning_effort:'high',web_search:'disabled',approval_policy:'never',
-    'windows.sandbox':'elevated','features.skip_host_skill_discovery':true,developer_instructions:instructions,
+    'windows.sandbox':'elevated','features.skip_host_skill_discovery':true,developer_instructions:multiple
+      ? instructions.replace('../input/scan.laz',multiInput)+' 不要显示绝对路径、文件头或标识信息。只使用清单中的统计图。禁止寻找原始扫描。'
+      : instructions,
     'sandbox_workspace_write.exclude_tmpdir_env_var':true,'sandbox_workspace_write.exclude_slash_tmp':true,
     'sandbox_workspace_write.network_access':false,
   }
@@ -77,7 +85,9 @@ export class DirectEvents {
 }
 
 export function directPrompt(d:DirectDraft) {
-  const intro='输入文件是 ../input/scan.laz。'
+  const intro=d.inputSnapshot&&d.inputSnapshot.items.length>1
+    ? '本次输入为 '+multiInput+'。清单的 file 相对 ../input/，primary 是主点云。'+histogramSpec
+    : '输入文件是 ../input/scan.laz。'
   const end='中间代码、过程产物和最终工程都保存在当前工作目录中。请在交付前自行检查并说明仍需确认的地方。'
   if(!d.revision)return intro+d.goal+' '+end
   const {selection,view,viewId}=d.revision
@@ -93,9 +103,9 @@ export function directPrompt(d:DirectDraft) {
 }
 
 // Do not relay command lines, terminal output, raw events or stderr into Studio.
-async function model(config:Config,cwd:string,d:DirectDraft,signal:AbortSignal,publish:()=>void) {
+export async function model(config:Pick<Config,'cli'|'env'>,cwd:string,d:DirectDraft,signal:AbortSignal,publish:()=>void) {
   signal.throwIfAborted()
-  const child=spawn(config.cli,directArgs(),{cwd,env:config.env,windowsHide:true,signal})
+  const child=spawn(config.cli,directArgs((d.inputSnapshot?.items.length??0)>1),{cwd,env:config.env,windowsHide:true,signal})
   child.stdin.on('error',()=>{})
   child.stderr.resume()
   const done=new Promise<number|null>(resolve=>{
@@ -169,6 +179,7 @@ export function revisionInput(store:Store,p:Project,input:unknown,digest:string)
   insist(Array.isArray(selection) && selection.length<=100 && selection.every(nativeId),
     '请重新选择最多 100 个原生构件。')
   const {d,file,hash}=savedCopy(store,p,id)
+  insist(!d.inputSnapshot||d.inputSnapshot.items.length===1,'多源稿件暂不支持单点云修订。',403)
   insist(d.sourceHash===digest,'这份工程与本机授权的点云不一致。',403)
   insist(hash===input.hash,'工作副本已变化，请重新确认修订来源。',409)
   const revision:NonNullable<DirectDraft['revision']>={id,hash,view,selection:[...new Set(selection)]}
@@ -186,6 +197,15 @@ export async function snapshotRevision(source:string,target:string,hash:string,s
   insist(await sha256(target,signal)===hash,'工作副本已变化，请重新确认修订来源。',409)
 }
 
+export function modelingGoal(value:unknown){
+  const goal=string(value,1500,'建模目标')
+  insist(!/(?:[a-z]:[\\/]|https?:|\\\\|\/(?:home|users|mnt|var|tmp)\/|sk-\w{10,})/i.test(goal),'请移除路径、网址或密钥。')
+  return goal
+}
+
+type SurveyReport=Pick<DirectDraft,'goal'|'started'|'commands'|'failedCommands'|'completion'|'usage'|'cliVersion'|'message'> & {
+  survey:SurveyEvidence
+}
 const nativeRuntime={directConfig,prepare,model,reopen}
 export class DirectService {
   private readonly runtime:typeof nativeRuntime
@@ -201,16 +221,79 @@ export class DirectService {
     insist(typeof data.file==='string' && /^[^\\/:\0]+\.lapin$/i.test(data.file) && !('path' in data),
       '请确认当前工程的文件名。')
     insist(p.scan && p.available && !store.indexing.has(p.id),'请先选择已建立索引的点云。',409)
+    insist(Object.keys(data).every(k=>['project','file','confirm','inputSet'].includes(k)),'请使用本工程已保存的资料清单。')
+    const inputs=data.inputSet===undefined?undefined:draftInputs(store,p,data.inputSet)
     const source=store.source(p)
-    insist(/\.laz$/i.test(source),'接入工程需要 LAZ 点云。')
+    insist(inputs||/\.laz$/i.test(source),'请先选择包含主点云的资料清单。')
+    return this.ingest(store,p,inputs,'已接入的原生工程',async(file,signal)=>{
+      const saved=await savedProjectSnapshot()
+      insist(saved.file===data.file,'当前工程已切换，请核对文件名后重试。',409)
+      await snapshotRevision(saved.path,file,saved.digest,signal)
+      return {hash:saved.digest,verify:async()=>{
+        const current=await savedProjectSnapshot()
+        insist(current.path===saved.path&&current.digest===saved.digest,'接入期间工程已变化，请重新确认。',409)
+      }}
+    })
+  }
+
+  // Offline only. The model sees aggregate histograms in a separate directory.
+  // A trusted caller maps its report back to the pinned list after the turn.
+  async deliverSurvey(store:Store,p:Project,set:InputSet,candidate:string,hash:string,report:SurveyReport,signal:AbortSignal) {
+    const inputs=draftInputs(store,p,set.id)
+    insist(isDeepStrictEqual(inputs.inputSnapshot,set),'统计图对应的资料清单已变化。',409)
+    const {survey,started,commands,failedCommands,completion,usage,cliVersion,message}=structuredClone(report)
+    insist(completion?.completed&&!completion.failed&&completion.exitCode===0,'未确认模型正常完成。',409)
+    insist(survey.input==='density'&&survey.cellM===0.1&&survey.stations.length===set.items.length&&
+      survey.stations.every((s,i)=>s.source===set.items[i].id&&typeof s.note==='string'&&
+        s.note.trim()&&s.note.length<=1000&&(s.transform===undefined||rigid(s.transform))),
+      '逐站说明或坐标变换与清单不匹配。',409)
+    regular(candidate)
+    insist(realpathSync.native(candidate)===candidate,'请使用独立草稿。',409)
+    return this.ingest(store,p,inputs,modelingGoal(report.goal),async(file,stop)=>{
+      await snapshotRevision(candidate,file,hash,stop)
+      return {hash}
+    },signal,{survey,started,commands,failedCommands,completion,usage,cliVersion,message})
+  }
+
+  // Trusted in-process producer only. No HTTP route, command, path or script
+  // from the client. Never turn a local-check authorization into a delivery.
+  async deliverLocal(store:Store,p:Project,data:Record<string,unknown>,goal:string,signal:AbortSignal,
+    produce:(work:string,signal:AbortSignal)=>Promise<{digest:string;elements?:string[]}[]>) {
+    insist(data.scope==='local-draft','请单独确认本机草稿范围。',403)
+    const inputs=draftInputs(store,p,data.inputSet)
+    return this.ingest(store,p,inputs,string(goal,1500,'建模目标'),async(file,stop)=>{
+      return withLocalInputs(store,p,data,stop,async(work,abort)=>{
+        const used=await produce(work,abort)
+        const items=inputs.inputSnapshot.items
+        insist(used.length===items.length&&items.every((s,i)=>s.digest===used[i]?.digest),'交付回执与本次资料不一致。',409)
+        const localDelivery=items.map((s,i)=>{
+          const elements=used[i].elements??[]
+          insist(Array.isArray(elements)&&elements.every(nativeId),'交付回执的构件编号无效。',409)
+          return {source:s.id,elements:[...new Set(elements)]}
+        })
+        const candidate=join(work,'draft.lapin')
+        regular(candidate)
+        insist(realpathSync.native(candidate)===candidate,'交付文件路径无效。',409)
+        const digest=await sha256(candidate,abort)
+        await snapshotRevision(candidate,file,digest,abort)
+        return {hash:digest,localDelivery}
+      },'local-draft')
+    },signal)
+  }
+
+  private async ingest(store:Store,p:Project,inputs:ReturnType<typeof draftInputs>|undefined,goal:string,
+    stage:(file:string,signal:AbortSignal)=>Promise<{hash:string;verify?:()=>Promise<void>;localDelivery?:DirectDraft['localDelivery']}>,external?:AbortSignal,
+    report?:Omit<SurveyReport,'goal'>) {
+    insist(!this.attaching,'正在接入工程，请稍候。',409)
+    const source=store.source(p)
     const started=Date.now(), id=randomUUID()
     const root=join(store.projectDir(p),'direct'),dir=join(root,id)
     const stop=new AbortController()
+    const signal=external?AbortSignal.any([external,stop.signal]):stop.signal
     this.attaching=stop
     let created:string|undefined
     try {
-      const saved=await savedProjectSnapshot()
-      insist(saved.file===data.file,'当前工程已切换，请核对文件名后重试。',409)
+      signal.throwIfAborted()
       const config=localEngine()
       insist(config,'未找到本机 Lapin 引擎。',503)
       await mkdir(root,{recursive:true})
@@ -219,19 +302,21 @@ export class DirectService {
       await mkdir(dir)
       created=join(realpathSync.native(root),id)
       const file=join(dir,'draft.lapin')
-      await snapshotRevision(saved.path,file,saved.digest,stop.signal)
-      const elements=await reopen(config,dir,stop.signal)
-      const sourceHash=await sha256(source,stop.signal)
-      const current=await savedProjectSnapshot()
-      insist(current.path===saved.path && current.digest===saved.digest &&
-        await sha256(file,stop.signal)===saved.digest,'接入期间工程已变化，请重新确认。',409)
+      const {hash,verify,localDelivery}=await stage(file,signal)
+      const elements=await reopen(config,dir,signal)
+      const recheck=inputs&&await verifyDraftInputs(store,p,inputs,signal,true)
+      const sourceHash=inputs?.sourceHash??await sha256(source,signal)
+      if(verify)await verify()
+      insist(await sha256(file,signal)===hash,'交付文件已变化，请重试。',409)
       store.source(p)
-      stop.signal.throwIfAborted()
-      const d:DirectDraft={id,imported:true,started,ended:Date.now(),goal:'已接入的原生工程',
-        status:'ready',commands:0,hash:saved.digest,sourceHash,elements}
-      p.direct??=[]
-      p.direct.unshift(d)
-      try {store.persist()} catch(error){p.direct.shift();throw error}
+      recheck?.()
+      signal.throwIfAborted()
+      const d:DirectDraft={id,imported:true,started,ended:Date.now(),goal,localDelivery,
+        status:'ready',commands:0,hash,sourceHash,elements,inputSnapshot:inputs?.inputSnapshot,...report}
+      if(report)delete d.imported
+      const previous=p.direct
+      p.direct=[d,...previous??[]]
+      try {store.persist()} catch(error){p.direct=previous;throw error}
       return id
     } catch(error) {
       if(created && await realpath(dir).catch(()=>undefined)===created) {
@@ -239,6 +324,7 @@ export class DirectService {
           await unlink(join(dir,name)).catch(()=>{})
         await rmdir(dir).catch(()=>{})
       }
+      if(signal.aborted)throw new Problem('已取消本机交付。',409)
       if(error instanceof Problem)throw error
       throw new Problem('无法接入当前工程，请检查文件与本机引擎。',409)
     } finally {
@@ -247,13 +333,12 @@ export class DirectService {
   }
 
   start(store:Store,p:Project,data:Record<string,unknown>) {
-    insist(!this.active,'已有 Astra 直建任务正在运行。',409)
+    insist(!this.active&&!this.attaching,'已有建模或接入任务正在运行。',409)
     const config=this.runtime.directConfig()
     insist(config && data.confirm===true,'请先在本机授权该文件，并确认本次数据范围。',403)
     const source=store.source(p)
     insist(/\.laz$/i.test(source),'本轮直建仅支持 LAZ 文件。')
-    const goal=string(data.goal,1500,'建模目标')
-    insist(!/(?:[a-z]:[\\/]|https?:|\\\\|\/(?:home|users|mnt|var|tmp)\/|sk-\w{10,})/i.test(goal),'请移除路径、网址或密钥。')
+    const goal=modelingGoal(data.goal)
     const scanInput=commissionInput(store,p,data,config.digest)
     const d:DirectDraft={id:randomUUID(),started:Date.now(),goal,status:'preparing',commands:0,scanInput}
     const input=data.revision===undefined?undefined:revisionInput(store,p,data.revision,config.digest)
@@ -341,5 +426,6 @@ export class DirectService {
       await sha256(store.source(p),signal)===config.digest,'输入或原稿已变化，未交付。',409)
     signal.throwIfAborted()
     Object.assign(d,{status:'ready',elements,hash})
+    carryPending(p,d)
   }
 }

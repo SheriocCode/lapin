@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Files, Folder, LockKeyhole } from 'lucide-react'
+import { useUi } from '@lapin/app/store'
+import { useCloudOverlay, visibleSources } from './cloudOverlay'
 import { Modal } from './common'
 import { api, count, dateTime } from './runtime'
+import { draftPlacements } from './surveyPlacement'
 import { groupedSources, sourcesOf, sourceState } from './scanSources'
 import type { DirectDraft, InputSet, Project, ScanIdentity, ScanSource } from './types'
 
-type Catalog={sets:InputSet[];trusted?:boolean;canCheck?:boolean}
+type Catalog={multi?:{set:string;allowed:string[]}[];sets:InputSet[];trusted?:boolean;canCheck?:boolean}
 
 function change(p:Project,item:ScanIdentity){
   const now=sourcesOf(p).find(s=>s.id===item.id)
@@ -16,7 +19,73 @@ function change(p:Project,item:ScanIdentity){
   return item.revision!==(now.revision??0)?'资料已更新':''
 }
 
+function SnapshotRows({p,set,links,survey}:{p:Project;set:InputSet;links?:DirectDraft['localDelivery'];survey?:DirectDraft['survey']}){
+  return <>{set.items.map(s=><details className="ls-input-record" key={s.id}>
+    <summary><b>{s.label||s.file}</b> · {s.group||'未分组'} · {s.role==='primary'?'主点云':'参照'}
+      {change(p,s)&&<span className="ls-warning"> · {change(p,s)}</span>}</summary>
+    <small>{s.file} · {count(s.points??0)} 点 · {count(s.bytes)} 字节</small>
+    {survey&&<small>{survey.stations.find(row=>row.source===s.id)?.note||'本稿未报告该站用途'}</small>}
+    {!survey&&links&&<small>脚本报告关联 {links.find(row=>row.source===s.id)?.elements.length??0} 个构件</small>}
+    <small>资料编号 {s.id} · 修订 {s.revision}</small><small>SHA-256　{s.digest}</small>
+  </details>)}</>
+}
+
+export function AttachInputs({p,supported,busy,attach,disabled}:{
+  p:Project;supported:boolean;busy:boolean;attach:(set?:string)=>void;disabled:boolean
+}){
+  const {sets,error,loaded,retry}=useCommissionInputs(p,true,supported)
+  const [id,select]=useState('')
+  const [confirmed,confirm]=useState(false)
+  const current=sets.find(s=>s.id===id)
+  const single=/\.laz$/i.test(p.file)
+  const blocked=id?(!current?'请重新选择清单。':!current.items.some(i=>i.id===p.id)?'请选用含主点云的清单。':
+    current.items.some(i=>change(p,i))?'资料已变化，请在新建任务中重新保存清单。':''):
+    !single?'请在新建任务中保存含主点云的清单，再选择该清单。':''
+  return <>
+    {supported&&(!loaded?error?<button className="ls-btn" onClick={retry}>{error} · 重试</button>:<small>正在读取资料清单…</small>:
+      <label>关联资料
+        <select className="ls-field full" aria-label="关联资料" disabled={busy} value={id}
+          onChange={e=>{confirm(false);select(e.target.value)}}>
+          <option value="">{single?'仅主点云 · '+p.file:'选择已保存的清单'}</option>
+          {sets.map(s=><option key={s.id} value={s.id}>{s.name} · {s.items.length} 份 · {dateTime(s.created)}</option>)}
+        </select>
+      </label>)}
+    {current&&<div className="ls-inputs"><div className="ls-library-list ls-scroll"><SnapshotRows p={p} set={current}/></div></div>}
+    <p>接入只在本机创建独立副本。记录你确认的资料关联，原工程保持不变。</p>
+    {blocked?<p className="ls-warning">{blocked}</p>:<>
+      <label className="ls-line"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e=>confirm(e.target.checked)}/>确认工程与所选点云使用相同原点、朝向与米制坐标</label>
+      <button className="ls-btn primary full" disabled={busy||!confirmed||disabled} onClick={()=>attach(current?.id)}>
+        {busy?'正在核对资料并重开工程…':'关联点云并打开副本'}</button>
+    </>}
+  </>
+}
+
+function SnapshotRecord({p,id,set,inline,links,survey}:{p:Project;id:string;set:InputSet;inline:boolean;links?:DirectDraft['localDelivery'];survey?:DirectDraft['survey']}){
+  const changed=set.items.filter(i=>change(p,i)).length
+  const ids=new Set(set.items.map(i=>i.id))
+  const placements=draftPlacements(p,id)
+  const ready=visibleSources(p,undefined,placements).filter(s=>ids.has(s.id))
+  const view=useUi(s=>s.view)
+  function overlay(){
+    const hidden=sourcesOf(p).filter(s=>!ids.has(s.id)).map(s=>s.id)
+    useCloudOverlay.setState({rawDraft:undefined,layers:{project:p.id,hidden},visibility:{project:p.id,on:true}})
+  }
+  return <details className="ls-taskDetail ls-input-record ls-draft-sources" open={!!changed}>
+    <summary>本稿资料 · {set.items.length} 份{changed>0&&<span className="ls-warning"> · {changed} 份有变化</span>}</summary>
+    <div className="ls-stack">
+      <b>{set.name}</b>
+      <small>原始资料清单 · {dateTime(set.created)}</small>
+      {survey&&<small>Astra 使用 {survey.cellM*100} 厘米分层密度统计。{ready.length} 份资料有可用定位，变换待核对。可在点云显示设置中切回原始坐标。</small>}
+      {inline&&view==='3d'&&<button className="ls-btn full" disabled={!ready.length} onClick={overlay}>
+        仅叠加本稿资料 · {ready.length}/{ids.size} 份可用</button>}
+      <div className="ls-library-list ls-scroll"><SnapshotRows p={p} set={set} links={links} survey={survey}/></div>
+      <small>保留首次交付时的资料记录。叠加使用当前关联文件，合入时逐份核对内容。</small>
+    </div>
+  </details>
+}
+
 export function DraftInput({p,draft,inline=false}:{p:Project;draft:DirectDraft;inline?:boolean}){
+  if(draft.inputSnapshot)return <SnapshotRecord p={p} id={draft.id} set={draft.inputSnapshot} inline={inline} links={draft.localDelivery} survey={draft.survey}/>
   const item=draft.scanInput
   if(!item&&!draft.sourceHash)return null
   const title=(item?'委托时的主点云':'历史点云摘要')+(item&&change(p,item)?' · '+change(p,item):'')
@@ -52,8 +121,12 @@ export function useCommissionInputs(p:Project,creating:boolean,supported:boolean
   const current=selected===undefined?sets[0]:sets.find(s=>s.id===selected)
   const multi=current&&(current.items.length!==1||current.items[0].id!==p.id)
   const stale=current?.items.filter(item=>change(p,item)).length??0
+  const local=multi&&current.items.length>1&&current.items.some(i=>i.id===p.id)&&!stale
+    ?catalog?.multi?.find(row=>row.set===current.id):undefined
   const blocked=supported&&!catalog?'正在读取委托资料…':
-    multi?'当前清单仅保存在本机。直建只支持单份主点云，所选资料不会发送给 Astra。':
+    local?local.allowed.length===current!.items.length?'本机多源交付已可用。请填写目标并逐份确认本次资料。':
+      '本机仅允许使用其中 '+local.allowed.length+' 份资料，无法启动整张清单。':
+    multi?stale?'资料已变化，请重新核对清单。':'当前清单可在本机核验或关联已有工程。多源 Astra 委托未开启，不会自动改用主点云。':
     stale?'主点云资料已变化，请重新核对清单。':
     !/\.laz$/i.test(p.file)?'本机可保存此清单。委托 Astra 建模需要 LAZ 主点云。':
     catalog?.trusted===false?'此工程的主点云未获本机直建授权。保存清单不会授予访问权限。':''
@@ -61,7 +134,7 @@ export function useCommissionInputs(p:Project,creating:boolean,supported:boolean
     select(set?.id??'')
     if(set&&!sets.some(s=>s.id===set.id))setCatalog({...catalog,sets:[set,...sets]})
   }
-  return {supported,canCheck:!!catalog?.canCheck,current,sets,choose,blocked,stale,error,retry:()=>retry(n=>n+1),loaded:!!catalog}
+  return {supported,local,canCheck:!!catalog?.canCheck,current,sets,choose,blocked,stale,error,retry:()=>retry(n=>n+1),loaded:!!catalog}
 }
 
 export function CommissionInputs({p,inputs,reset}:{p:Project;inputs:ReturnType<typeof useCommissionInputs>;reset:()=>void}){
@@ -160,12 +233,7 @@ function InputDialog({p,sets,initial,close,apply,canCheck}:{p:Project;canCheck:b
       </div>
       {snapshot?<><div className="ls-line"><LockKeyhole size={14}/>已保存 · {dateTime(snapshot.created)}<small className="ls-push">展开查看编号与内容摘要</small></div>
         <div className="ls-library-list ls-scroll">
-          {snapshot.items.map(s=><details className="ls-input-record" key={s.id}>
-            <summary><b>{s.label||s.file}</b> · {s.group||'未分组'} · {s.role==='primary'?'主点云':'参照'}
-              {change(p,s)&&<span className="ls-warning"> · {change(p,s)}</span>}</summary>
-            <small>{s.file} · {count(s.points??0)} 点 · {count(s.bytes)} 字节</small>
-            <small>资料编号 {s.id} · 修订 {s.revision}</small><small>SHA-256　{s.digest}</small>
-          </details>)}
+          <SnapshotRows p={p} set={snapshot}/>
         </div>
         {canCheck&&<LocalCheck key={snapshot.id} p={p} set={snapshot} lock={setBusy}/>}
       </>:<>

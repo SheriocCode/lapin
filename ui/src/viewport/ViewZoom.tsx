@@ -3,6 +3,7 @@
  * a section or elevation and the 3D view. It starts the zoom commands, which the view in front serves (viewport/zoom.ts).
  */
 
+import type { ReactNode } from 'react';
 import { Maximize, Search } from 'lucide-react';
 import { runCommand } from '../app/commands';
 import { useUi } from '../app/store';
@@ -11,11 +12,12 @@ import { zoomHost } from './zoom';
 import { zoomMenuItems } from './viewMenus';
 import { Docked } from '../shell/OverlayDock';
 
-export function ViewZoom({ paper = false }: { paper?: boolean }) {
+export function ViewZoom({ paper = false, children }: { paper?: boolean; children?: ReactNode }) {
   const hasSelection = useUi((s) => s.selected.length > 0);
   return (
     <Docked at="br" order={1}>
     <div className="view-zoom" data-overlay="view-zoom" data-testid="view-zoom">
+      {children}
       <button type="button" className="view-zoom-btn" data-testid="view-zoom-menu" aria-label="Zoom" title="Zoom" aria-haspopup="menu"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();

@@ -26,7 +26,9 @@ function headlessExecutable() {
 export function launchBrowser() {
   return chromium.launch({
     executablePath: headlessExecutable(), headless: true, timeout: 60000,
-    args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+    args: process.platform==='win32'&&process.env.LAPIN_TEST_D3D11==='1'
+      ? ['--enable-gpu','--use-angle=d3d11']
+      : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
   })
 }
 
@@ -58,7 +60,7 @@ async function reservePort() {
 
 // Call once per test process. Native paths are captured on module load, so
 // set these before importing any part of the Studio server.
-export async function withStudio(callback) {
+export async function withStudio(callback, producer) {
   const home = mkdtempSync(join(tmpdir(), 'lapin-studio-e2e-'))
   const scans = join(home, 'scans')
   const source = join(scans, 'room.xyz')
@@ -77,7 +79,7 @@ export async function withStudio(callback) {
     const { createStudio } = await import('../server/main.ts')
     closeEditors = (await import('../editor/bridge.ts')).closeEditors
     const port = await reservePort()
-    studio = createStudio(port)
+    studio = createStudio(port,undefined,undefined,producer)
     const { server, store, runner } = studio
     const project = store.addSource(source)
     await store.index(project)
@@ -85,7 +87,17 @@ export async function withStudio(callback) {
     server.listen(port, '127.0.0.1')
     await once(server, 'listening')
     browser = await launchBrowser()
-    return await callback({ browser, origin: 'http://127.0.0.1:' + port, home, store, runner, project, source })
+    async function restart() {
+      await studio.prepareStop()
+      const closed=once(studio.server,'close')
+      studio.shutdown()
+      await closed
+      studio=createStudio(port,undefined,undefined,producer)
+      studio.server.listen(port,'127.0.0.1')
+      await once(studio.server,'listening')
+      return studio.store
+    }
+    return await callback({ browser, origin: 'http://127.0.0.1:' + port, home, store, runner, project, source, restart })
   } finally {
     try {
       await browser?.close()

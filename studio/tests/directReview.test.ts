@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { DirectDraft } from '../../ui/src/modules/scan/production/types.ts'
 import { directContext, directCopy } from '../server/direct.ts'
-import { checkpointDirect, reviewBusy, reviewDirect, reviewState } from '../server/directReview.ts'
-import { digestFile, Store } from '../server/store.ts'
+import { checkpointDirect, markField, reviewBusy, reviewDirect, reviewState, reviewStation } from '../server/directReview.ts'
+import { draftInputs, saveInputs, verifyDraftInputs } from '../server/scanInputs.ts'
+import { digestFile, fingerprint, Store } from '../server/store.ts'
 
 // The native opener is exercised by the browser suite. Use distinct tiny byte
 // streams to make the exact history, CAS and rollback behavior observable.
@@ -232,4 +233,182 @@ test('a changed scan and a cyclic ancestry cannot be promoted',async t=>{
   writeFileSync(scan,'different scan')
   await assert.rejects(reviewDirect(store,p,request('b'),verify),/源文件/)
   assert.equal(p.versions.length,0)
+})
+
+async function multi(t:TestContext) {
+  const ctx=setup(t)
+  const {p,store,add}=ctx
+  store.index=async()=>{}
+  const path=join(store.dir,'hall.laz')
+  writeFileSync(path,'123456')
+  await store.importScan(path,digestFile(path),p)
+  const ref=p.references![0]
+  for(const s of [p,ref])s.scan={points:2} as NonNullable<typeof s.scan>
+  const selection=[p,ref].map(s=>({id:s.id,revision:0}))
+  const set=await saveInputs(store,p,{name:'两份扫描',selection})
+  const {draft,working}=add('multi')
+  Object.assign(draft,draftInputs(store,p,set.id))
+  store.persist()
+  return {...ctx,ref,path,draft,set,working}
+}
+
+test('checkpoints snapshot pending field notes independently and allow a guarded catch-up',async t=>{
+  const {store,p,add,request,checks,verify}=setup(t)
+  const {draft,working}=add('source')
+  const input=(id:string)=>({...request(id),project:p.id,selection:['wall'],point:[1,2,3],
+    view:{azimuth:1,pitch:-.3,distance:9,zoom:1,fov:.8,ortho:true,twoPoint:false,target:[0,1,2]}})
+  const open=await markField(store,p,input(draft.id),verify)
+  const done=await markField(store,p,input(draft.id),verify)
+  const closed=await markField(store,p,{...input(draft.id),mark:done.id,revision:done.revision,resolved:true},verify)
+  const other=add('sibling','sibling',draft.id)
+  const inherit={...input(other.draft.id),inherit:open.revision+'/'+closed.revision}
+  await assert.rejects(markField(store,p,{...inherit,inherit:'old'},verify),/已变化/)
+  await markField(store,p,inherit,verify)
+  await assert.rejects(markField(store,p,inherit,verify),/已变化/)
+  writeFileSync(working,'manual')
+  await checkpointDirect(store,p,request(draft.id),checks)
+  const child=p.direct![0]
+  assert.equal(child.marks?.length,1)
+  const copy=child.marks![0]
+  assert.deepEqual(copy.origin,{draft:draft.id,mark:open.id})
+  assert.notEqual(copy.revision,open.revision)
+  assert.deepEqual(copy.view,open.view)
+  directCopy(store,p,child.id)
+  await assert.rejects(reviewDirect(store,p,request(child.id),verify),/意见/)
+  await markField(store,p,{...input(child.id),mark:copy.id,revision:copy.revision,resolved:true},verify)
+  assert.equal(open.resolved,false)
+  assert.equal(other.draft.marks![0].resolved,false)
+  assert.equal(new Store(store.dir).project(p.id).direct![0].marks![0].resolved,true)
+})
+
+test('3D comments retain their scene per draft and invalidate a pending promotion',async t=>{
+  const {store,p,ref,draft,request,verify,working}=await multi(t)
+  draft.survey={input:'density',cellM:.1,stations:[{source:ref.id,note:'test'}]}
+  const data={...request(draft.id),project:p.id,source:ref.id,note:'check corner',selection:['w1'],point:[1,2,3],
+    cut:{min:[0,0,0],max:[2,3,4],rot:.1,hidden:true},
+    view:{azimuth:1,pitch:-.3,distance:9,zoom:1,fov:.8,ortho:true,twoPoint:false,target:[0,1,2]}}
+  for(const patch of [{source:'other'},{note:' '},{point:[1,null,3]},{view:{...data.view,distance:-1}},{cut:{...data.cut,max:[-1,0,3]}}])
+    await assert.rejects(markField(store,p,{...data,...patch},verify))
+  const first=await markField(store,p,data,verify)
+  const second=await markField(store,p,{...data,note:'opening'},verify)
+  assert.deepEqual(new Store(store.dir).project(p.id).direct![0].marks,[first,second])
+  const confirm={...request(draft.id),marks:first.revision+'/'+second.revision}
+  const resolve={...data,mark:first.id,revision:first.revision,resolved:true}
+  const updated=await markField(store,p,resolve,verify)
+  assert.equal(updated.resolved,true)
+  await assert.rejects(markField(store,p,resolve,verify),/意见已变化/)
+  await assert.rejects(reviewDirect(store,p,confirm,verify),/现场意见已变化/)
+  assert.equal(digestFile(working),draft.hash)
+  assert.equal(p.versions.length,0)
+  await reviewDirect(store,p,{...confirm,marks:updated.revision+'/'+second.revision},verify)
+  await assert.rejects(markField(store,p,data,verify),/待审稿/)
+})
+
+test('a replacement scan of the same size cannot support a station decision',async t=>{
+  const {store,p,ref,path,draft,request,verify}=await multi(t)
+  draft.survey={input:'density',cellM:.1,stations:[{source:ref.id,note:'test'}]}
+  writeFileSync(path,'654321')
+  store.data.fingerprints![ref.id]=fingerprint(store.data.files[ref.id])
+  await assert.rejects(reviewStation(store,p,{...request(draft.id),project:p.id,state:'checked',
+    source:ref.id,revision:null,note:''},verify),/不一致/)
+  assert.equal(draft.stationReview,undefined)
+})
+
+test('station notes stay with this delivery, reject stale writes and never publish the model',async t=>{
+  const {store,p,ref,draft,request,verify,working}=await multi(t)
+  draft.survey={input:'density',cellM:.1,stations:[{source:ref.id,note:'test'}]}
+  const data={...request(draft.id),project:p.id,state:'issue',source:ref.id,revision:null,note:'check landing'}
+  for(const patch of [{source:p.id},{state:'accepted'},{project:'other'},{note:''},{hash:'invalid'}])
+    await assert.rejects(reviewStation(store,p,{...data,...patch},verify))
+  const saved=await reviewStation(store,p,data,verify)
+  assert.equal(saved.state,'issue')
+  assert.deepEqual(new Store(store.dir).project(p.id).direct![0].stationReview,[saved])
+  assert.equal(p.versions.length,0)
+  assert.equal(draft.review,undefined)
+  assert.equal(digestFile(working),draft.hash)
+  await assert.rejects(reviewStation(store,p,data,verify),/已有新记录/)
+  await assert.rejects(reviewDirect(store,p,request(draft.id),verify),/逐站记录/)
+  const checked={...data,revision:saved.revision,state:'checked'}
+  const persist=store.persist
+  store.persist=()=>{throw Error('disk full')}
+  await assert.rejects(reviewStation(store,p,checked,verify),/disk full/)
+  store.persist=persist
+  assert.deepEqual(draft.stationReview,[saved])
+  const final=await reviewStation(store,p,checked,verify)
+  await reviewDirect(store,p,{...request(draft.id),observations:final.revision},verify)
+  await assert.rejects(reviewStation(store,p,{...checked,revision:final.revision},verify),/稿件已变化/)
+})
+
+test('snapshot is independent of the editable library and only the original bytes can be merged',async t=>{
+  const {store,p,ref,path,draft,set,request,verify,working,checks}=await multi(t)
+  const frozen=JSON.stringify(draft.inputSnapshot)
+  set.name='renamed'
+  store.editScan(p,{action:'edit',source:ref.id,revision:0,label:'新名称',group:'二层'})
+  await assert.rejects(verifyDraftInputs(store,p,draft,new AbortController().signal,true),/已变化/)
+  await verifyDraftInputs(store,p,draft,new AbortController().signal)
+  assert.equal(JSON.stringify(draft.inputSnapshot),frozen)
+  writeFileSync(path,'654321')
+  store.data.fingerprints![ref.id]=fingerprint(store.data.files[ref.id])
+  await assert.rejects(reviewDirect(store,p,request(draft.id),verify),/不一致/)
+  writeFileSync(working,'manual')
+  await assert.rejects(checkpointDirect(store,p,request(draft.id),checks),/不一致/)
+  assert.equal(p.direct!.length,1)
+  assert.equal(p.versions.length,0)
+  assert.equal(JSON.stringify(new Store(store.dir).project(p.id).direct![0].inputSnapshot),frozen)
+})
+
+test('detaching a reference during confirmation blocks promotion but preserves rejection and the draft',async t=>{
+  const {store,p,ref,draft,request,verify}=await multi(t)
+  const input=request(draft.id)
+  await assert.rejects(reviewDirect(store,p,input,async()=>{
+    store.editScan(p,{action:'detach',source:ref.id,revision:0})
+  }),/变化|解除/)
+  assert.match(reviewState(store,p,draft.id).blocked!,/解除/)
+  assert.equal(p.versions.length,0)
+  await reviewDirect(store,p,{...input,decision:'reject'},verify)
+  assert.equal(draft.review?.decision,'rejected')
+  assert.equal(draft.inputSnapshot!.items.length,2)
+})
+
+test('a reference-only list cannot add an unselected primary to an attachment',async t=>{
+  const {store,p,ref}=await multi(t)
+  const refOnly=await saveInputs(store,p,{name:'ref',selection:[{id:ref.id,revision:0}]})
+  assert.throws(()=>draftInputs(store,p,refOnly.id),/主点云/)
+  assert.throws(()=>draftInputs(store,p,'elsewhere'),/没有这份/)
+})
+
+test('scan marks bind a rendered sample to one frozen source and never accept a mixed selection',async t=>{
+  const {store,p,ref,path,draft,request,verify}=await multi(t)
+  ref.scan!.samples=2
+  const transform=[1,0,0,1,0,1,0,0,0,0,1,0]
+  draft.survey={input:'density',cellM:.1,stations:[{source:ref.id,note:'source',transform}]}
+  const sample={revision:0,digest:digestFile(path),transform}
+  const data={...request(draft.id),project:p.id,source:ref.id,sample,note:'missing',selection:[],point:[1,2,3],
+    view:{azimuth:1,pitch:-.3,distance:9,zoom:1,fov:.8,ortho:true,twoPoint:false,target:[0,1,2]}}
+  for(const patch of [{source:'other'},{selection:['wall']},{sample:{...sample,revision:2}},
+    {sample:{...sample,transform:[]}},{sample:{...sample,digest:'bad'}}])
+    await assert.rejects(markField(store,p,{...data,...patch},verify),/扫描来源/)
+  const mark=await markField(store,p,data,verify)
+  assert.deepEqual(new Store(store.dir).project(p.id).direct![0].marks,[mark])
+  writeFileSync(path,'654321')
+  store.data.fingerprints![ref.id]=fingerprint(store.data.files[ref.id])
+  await assert.rejects(markField(store,p,data,verify),/不一致/)
+  assert.equal(draft.marks!.length,1)
+})
+
+test('primary point remains on its own source after a manual checkpoint and restart',async t=>{
+  const {store,p,add,request,verify,checks}=setup(t)
+  p.scan={points:1,samples:1} as NonNullable<typeof p.scan>
+  const {draft,working}=add('first')
+  const sample={revision:p.revision??0,digest:draft.sourceHash}
+  const mark=await markField(store,p,{...request(draft.id),project:p.id,source:p.id,sample,note:'missing',
+    selection:[],point:[1,2,3],view:{azimuth:1,pitch:-.3,distance:9,zoom:1,fov:.8,ortho:true,twoPoint:false,target:[0,1,2]}},verify)
+  writeFileSync(working,'manual')
+  await checkpointDirect(store,p,request(draft.id),checks)
+  const copy=new Store(store.dir).project(p.id).direct![0].marks![0]
+  assert.deepEqual(copy.origin,{draft:draft.id,mark:mark.id})
+  assert.deepEqual(copy.selection,[])
+  assert.deepEqual(copy.sample,sample)
+  assert.deepEqual(copy.point,mark.point)
+  assert.equal(copy.source,p.id)
 })

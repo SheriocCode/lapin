@@ -4,6 +4,7 @@ import { Markdown } from '@lapin/assistant/Markdown'
 import { draftNumber, draftKind } from './taskHistory'
 export { draftNumber, draftKind } from './taskHistory'
 import { useCommissionInputs, CommissionInputs, DraftInput } from './CommissionInputs'
+import { MultiConsent } from './MultiConsent'
 import { Recovery } from './DirectActions'
 import { api, count, dateTime } from './runtime'
 import type { DirectDraft, Project } from './types'
@@ -53,7 +54,7 @@ export function Direct({p,hasInputs,enabled,busy,open,selected,select,refresh,go
   return <section className="ls-panel ls-pending ls-taskSheet">
     <header className="ls-panelHead"><WandSparkles/>{draft&&<b>{draftNumber(p,draft.id)}</b>}
       <span className="ls-ell">{draft?draftKind(draft):'Astra 直建'}</span>
-      <small className="ls-push">{draft?.checkpoint||draft?.imported||draft?.recoveredFrom?'本机副本':'Codex CLI · High'}</small></header>
+      <small className="ls-push">{!draft&&inputs.local?'本机交付':draft?.survey&&!draft.checkpoint?'Codex CLI · High':draft?.checkpoint||draft?.imported||draft?.recoveredFrom?'本机副本':'Codex CLI · High'}</small></header>
     <div key={selected} className="ls-scroll ls-stack">
       {!draft&&<CommissionInputs p={p} inputs={inputs} reset={()=>{setConfirm(false);setError('')}}/>}
       {draft?<><div className="ls-line" role="status">{active&&<LoaderCircle className="ls-spin" size={16}/>}
@@ -62,11 +63,11 @@ export function Direct({p,hasInputs,enabled,busy,open,selected,select,refresh,go
           {draft.elements!=null&&<span><Box size={14}/> {count(draft.elements)} 个对象</span>}
           {source&&<button className="ls-taskSource" title="查看来源委托" onClick={()=>select(draft.revision!.id)}>
             <GitBranch size={13}/>来自 {source}<ArrowRight size={13}/></button>}
-          <small>{draft.checkpoint?'已保存的人工修改':draft.recoveredFrom?'本机核验，未调用模型':draft.imported?'本地接入':draft.commands+' 次命令执行'}</small>
+          <small>{draft.checkpoint?'已保存的人工修改':draft.recoveredFrom?'本机核验，未调用模型':draft.survey?draft.commands+' 次命令执行':draft.localDelivery?'本机交付':draft.imported?'本地接入':draft.commands+' 次命令执行'}</small>
         </div>
         <DraftInput p={p} draft={draft}/>
-        {draft.review&&<div className="ls-taskReport"><b>审查意见</b><p>{draft.review.note}</p></div>}
-        {!draft.imported&&<details className="ls-taskDetail" open={draft.goal.length<90&&!draft.context}>
+        {draft.review&&<details className="ls-taskDetail"><summary>审查意见</summary><p>{draft.review.note}</p></details>}
+        {(!draft.imported||draft.localDelivery)&&<details className="ls-taskDetail" >
           <summary>{draft.checkpoint?'人工改动说明':'委托要求'}{draft.context?'与沿用约束':''}</summary>
           <p>{draft.goal}</p>
           {draft.context&&<p>沿用约束 · {draft.context}</p>}
@@ -76,10 +77,10 @@ export function Direct({p,hasInputs,enabled,busy,open,selected,select,refresh,go
         {draft.status==='failed'&&draft.completion&&<small>
           {draft.completion.completed?'收到完成事件':'未收到完成事件'} · 退出码 {draft.completion.exitCode??'未知'} · 流错误 {draft.completion.streamErrors}
         </small>}
-        {draft.message&&<div className="ls-taskReport ls-qa-text">
-          <b>{active?'执行进展':draft.status==='failed'?'未交付原因':draft.status==='cancelled'?'执行记录':draft.recoveredFrom?'恢复说明':draft.imported?'接入说明':'交付说明'}</b>
+        {draft.message&&<details className="ls-taskDetail ls-qa-text" open={active||draft.status!=='ready'}>
+          <summary>{active?'执行进展':draft.status==='failed'?'未交付原因':draft.status==='cancelled'?'执行记录':draft.recoveredFrom?'恢复说明':draft.imported&&!draft.survey?'接入说明':'交付说明'}</summary>
           <Markdown text={draft.message.replace(/!?\[([^\]\n]{1,250})\]\([^)\n]*\)/g,'$1')}/>
-        </div>}
+        </details>}
       </>:inputs.blocked?<p>{!inputs.error&&inputs.blocked}</p>:<>
         <p>Astra 会探索主点云「{p.file}」、编写并运行脚本，交付可编辑的 Lapin 草稿。建模过程可能持续数十分钟，使用当前 Codex 账号额度。</p>
         {enabled?<><div className="ls-line"><CircleAlert size={16}/><b>仅限受信任的开发机</b></div>
@@ -90,15 +91,18 @@ export function Direct({p,hasInputs,enabled,busy,open,selected,select,refresh,go
       {!draft&&running&&<button className="ls-btn" onClick={()=>select(running.id)}>查看进行中的委托<ArrowRight/></button>}
     </div>
     <div className="ls-composeZone">
-      {draft?.status==='ready'&&draft.id!==current&&<small>打开后可在三维视图中审查模型、叠加点云或继续修订。</small>}
+      {draft?.status==='ready'&&draft.id!==current&&<small>在三维中打开独立副本，编辑不会覆盖交付原稿。</small>}
       {draft&&<Recovery key={draft.id} p={p} draft={draft} refresh={refresh} show={select}/>}
       {error&&<p role="alert">{error}</p>}
       {active?<button className="ls-btn full" disabled={pending} onClick={()=>void submit(true)}><Square/>取消委托</button>:
-        draft?<div className="ls-line"><button className="ls-btn flat" onClick={()=>{setGoal(draft.revision||draft.imported?'':draft.goal);setConfirm(false);select('');setError('')}}>从头建模</button>
-          {draft.status==='ready'&&draft.id!==current&&<button className="ls-btn primary ls-push" disabled={busy} onClick={()=>open(draft.id)}>打开工作副本<ArrowRight/></button>}</div>:
+        draft?<div className="ls-line">{draft.status!=='ready'&&<button className="ls-btn flat" onClick={()=>{setGoal(draft.revision||draft.imported?'':draft.goal);setConfirm(false);select('');setError('')}}>从头建模</button>}
+          {draft.status==='ready'&&draft.id!==current&&<button className="ls-btn primary full" disabled={busy} onClick={()=>open(draft.id)}>{busy?'正在打开…':'打开稿件审查'}<ArrowRight/></button>}</div>:
         <><div className="ls-composer"><textarea placeholder="描述空间用途、建模目标和需要核实的地方…" aria-label="建模目标" rows={4}
           value={goal} maxLength={1500} onChange={e=>setGoal(e.target.value)}/></div>
-        <button className="ls-btn primary full" disabled={!!inputs.blocked||!enabled||!!running||busy||pending||!goal.trim()||!confirm||!p.available} onClick={()=>void submit()}>委托 Astra 建模<ArrowRight/></button></>}
+        {inputs.current&&inputs.local?<MultiConsent key={JSON.stringify([p.id,inputs.current.id,goal])}
+          p={p} set={inputs.current} allowed={inputs.local.allowed} goal={goal} disabled={!!running||busy||!p.available}
+          delivered={id=>{setGoal('');select(id);void refresh()}}/>:
+        <button className="ls-btn primary full" disabled={!!inputs.blocked||!enabled||!!running||busy||pending||!goal.trim()||!confirm||!p.available} onClick={()=>void submit()}>委托 Astra 建模<ArrowRight/></button>}</>}
     </div>
   </section>
 }

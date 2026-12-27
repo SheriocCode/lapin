@@ -85,10 +85,35 @@ export type InputSet = {
   id:string; name:string; created:number; scope:'local'
   items:(ScanIdentity & {digest:string; role:'primary'|'reference'})[]
 }
+/** A modeller's claim for this specific draft. Coordinates are in metres.
+ * The optional 3×4 rigid transform maps scanner XYZ to model XYZ, by rows. */
+export type SurveyEvidence = {
+  input: 'density'
+  cellM: number
+  stations: {source:string; note:string; transform?:number[]}[]
+}
+export type SampleFrame={revision:number; digest:string; transform?:number[]}
+export type FieldMark={
+  /** Empty selection. Point is a rendered sample in this frozen source frame. */
+  sample?:SampleFrame
+  origin?: {draft:string;mark:string}
+  id:string; note:string; source?:string; time:number; resolved:boolean; revision:string
+  point:[number,number,number]; selection:string[]
+  view:{azimuth:number; pitch:number; distance:number; target:[number,number,number]; ortho:boolean; twoPoint:boolean; zoom:number; fov:number}
+  cut?:{min:[number,number,number];max:[number,number,number];rot:number;hidden:boolean}
+}
 export type DirectDraft = {
+  marks?: FieldMark[]
+  survey?: SurveyEvidence
+  /** Human notes for this delivery only. A checkpoint starts a fresh review. */
+  stationReview?: {source:string; state:'checked'|'issue'|'pending'; note:string; time:number; revision:string}[]
+  /** Local, immutable copy of the chosen sources. Never grants a model access. */
+  inputSnapshot?: InputSet
   scanInput?: ScanIdentity & {scope:'primary'; setId?:string; setName?:string}
   id: string
   imported?: boolean
+  /** Links reported by the local producer for this delivery, not a geometric proof. */
+  localDelivery?: {source:string;elements:string[]}[]
   /** Separate locally verified copy of a failed attempt. Never grants access to the failed draft. */
   recoveredFrom?: string
   completion?: { completed:boolean; failed:boolean; exitCode:number|null; streamErrors:number }
@@ -202,11 +227,9 @@ export interface Run {
 export type Template = { id: string; name: string; graph: Graph }
 export interface StudioState {
   inputLibrary?: boolean
+  attachInputs?: boolean
   directEnabled?: boolean
   projects: Project[]
-  agents: Agent[]
-  templates: Template[]
-  runs: Run[]
   providers: {id: Planner; name: string; model: string; local: boolean}[]
   revision: number
 }

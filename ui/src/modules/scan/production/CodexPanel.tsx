@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Layers, Bot, Check, Crosshair, LoaderCircle, Plus, Square, X } from 'lucide-react'
+import { ArrowUp, Layers, ArrowLeft, Check, Crosshair, LoaderCircle, Plus, Square, X } from 'lucide-react'
 import { useUi } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
 import { Markdown } from '@lapin/assistant/Markdown'
 import { applyWallMove, clearWallPreview } from '../codexWall'
-import { currentWorkCopy } from '../workCopy'
+import { currentDirectCopy } from '../workCopy'
 import { useCodexDock } from '../agentState'
 import { api } from './runtime'
 import { compareWallScan, bindTools, labels, stream, type Context, type Line, type Trial } from './codexSession'
 import { sectionReader } from './sectionSource'
 import type { SectionEvidence, Slice } from './sectionEvidence'
-import { SlabLab } from './SlabLab'
 import { LocalSection, SectionCard } from './SectionCard'
 import './codex.css'
 
@@ -20,17 +19,21 @@ async function digest(id:string){
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
 }
 
-export function CodexPanel(props:Context){
+type Props=Context & {
+  prompt:string;changePrompt:(text:string|((prev:string)=>string))=>void
+  back?:()=>void;revise?:(text:string)=>void;remaining:number
+}
+export function CodexPanel(props:Props){
   const path=useSession(s=>s.doc?.path)
   const projectId=useSession(s=>s.doc?.path?undefined:[...s.nodes.values()].find(n=>n.type==='IfcProject')?.id)
   const [scratch]=useState(()=>crypto.randomUUID())
-  const identity=props.page?'scan/'+(props.project?.id??scratch):'file/'+(path||projectId||scratch)
+  const identity='file/'+(path||projectId||scratch)
   return <Session key={identity} {...props} identity={identity}/>
 }
-function Session(ctx:Context & {identity:string}){
+function Session(ctx:Props & {identity:string}){
   const [scope,setScope]=useState('')
   const [lines,setLines]=useState<Line[]>([])
-  const [text,setText]=useState('')
+  const {prompt:text,changePrompt:setText}=ctx
   const [answer,setAnswer]=useState('')
   const [steps,setSteps]=useState<string[]>([])
   const [error,setError]=useState('')
@@ -38,13 +41,20 @@ function Session(ctx:Context & {identity:string}){
   const [channel,setChannel]=useState('')
   const [fresh,setFresh]=useState(false)
   const [trial,setTrial]=useState<Trial>()
-  const [slab,setSlab]=useState('')
   const [allowImages,setAllowImages]=useState(false)
   const [local,setLocal]=useState(false)
   const [images,setImages]=useState<SectionEvidence[]>([])
   const [applying,setApplying]=useState(false)
   const end=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
+  const question=useCodexDock(s=>s.question)
+  useEffect(()=>{
+    if(!question)return
+    useCodexDock.setState({question:undefined})
+    if(ctx.identity!=='file/'+question.path)return
+    setText(prev=>[prev,question.text].filter(Boolean).join('\n').slice(0,6000))
+    composer.current?.focus()
+  },[question,ctx.identity])
   const controller=useRef<AbortController>()
   const version=useSession(s=>s.version)
   const selected=useUi(s=>s.selected)
@@ -52,11 +62,8 @@ function Session(ctx:Context & {identity:string}){
   const storey=useUi(s=>s.storeyId)
   const viewId=useUi(s=>s.view3dId)
   const node=useSession(s=>s.nodes.get(selected[0]))
-  const native=!ctx.page
-  const focus=native?selected.length===1?(node?.type??'构件')+' · '+selected[0]:selected.length?'已选 '+selected.length+' 项':'未选择构件':
-    ctx.selected||ctx.project?.name||'未选择项目'
-  const target=native?[view,viewId,storey,version,...selected].join('/'):
-    [ctx.page,ctx.run?.id,ctx.run?.draftHash,ctx.run?.samples,ctx.project?.scan?.samples,ctx.selected,ctx.comparing,...ctx.box].join('/')
+  const focus=selected.length===1?(node?.type??'构件')+' · '+selected[0]:selected.length?'已选 '+selected.length+' 项':'未选择构件'
+  const target=[view,viewId,storey,version,...selected].join('/')
   useEffect(()=>{
     let alive=true
     void digest(ctx.identity).then(async id=>{
@@ -67,14 +74,14 @@ function Session(ctx:Context & {identity:string}){
     return ()=>{alive=false}
   },[ctx.identity])
   useEffect(()=>{
-    setTrial(undefined);setSlab('');setImages([]);setAllowImages(false)
+    setTrial(undefined);setImages([]);setAllowImages(false)
     return ()=>{controller.current?.abort();clearWallPreview()}
   },[target])
   useEffect(()=>{
     end.current?.scrollIntoView({block:'nearest'})
   },[lines,answer,steps,busy,trial,error,images])
   function clear(){
-    setTrial(undefined);setSlab('');clearWallPreview()
+    setTrial(undefined);clearWallPreview()
   }
   function reset(){
     clear();setImages([]);setAllowImages(false);setLines([]);setFresh(true);setText('');setSteps([]);setError('');setAnswer('')
@@ -101,8 +108,8 @@ function Session(ctx:Context & {identity:string}){
     const signal=abort.signal
     clear();setLocal(false);setImages([]);setBusy(true);setAnswer('');setText('');setSteps([]);setError('')
     setLines(prev=>[...prev,{role:'user',text:prompt}])
-    const invoke=bindTools(ctx,move=>{if(!signal.aborted)setTrial(move)},key=>{if(!signal.aborted)setSlab(key)})
-    const readSection=sectionReader(ctx,signal)
+    const invoke=bindTools(move=>{if(!signal.aborted)setTrial(move)})
+    const readSection=sectionReader(signal)
     let last=''
     try{
       await stream({prompt,scope,allowRemote:true,allowSectionImages:allowImages,fresh},signal,async e=>{
@@ -154,20 +161,15 @@ function Session(ctx:Context & {identity:string}){
   const completed=!busy&&last?.role==='assistant'&&images.length>0?last:undefined
   const enabled=!!text.trim()&&!!scope&&!!ctx.model&&(!busy||!!channel)&&!ctx.comparing&&!applying
   return <section className="ls-panel ls-codex" aria-label="Codex 建模助手">
-    <header className="ls-panelHead"><Bot size={16}/>Codex
+    <header className="ls-panelHead">
+      {ctx.back&&<button className="ls-icon" title="返回" aria-label="返回 Astra" onClick={ctx.back}><ArrowLeft size={15}/></button>}
+      <b>提问</b>
       <small className="ls-ell">{ctx.model?ctx.model+' · High':'未检测到 CLI'}</small>
       <button className="ls-icon ls-push" title="新会话" aria-label="新会话" disabled={busy||applying} onClick={reset}><Plus size={16}/></button>
     </header>
     <div className="ls-scroll ls-codex-log">
-      {ctx.page&&ctx.run&&ctx.selected&&!ctx.comparing&&ctx.run.elements.some(e=>e.key===ctx.selected&&e.kind==='slab')&&
-        <SlabLab key={target} run={ctx.run} slab={ctx.selected} model={ctx.model} disabled={busy}/>}
       {local&&!ctx.comparing&&<LocalSection key={target} ctx={ctx} discuss={discuss}/>}
-      {!local&&!lines.length&&<div className="ls-stack">
-        <h3>{native?'从当前选择开始':ctx.run?'核查这份草稿':'规划点云建模'}</h3>
-        <p className="ls-muted">{native?'在平面或三维视图中选择构件。可以先查墙端和门窗关系，再试移一面直墙。':ctx.run?'在视口选中构件，查看复测依据。楼板可在独立副本试算规整轮廓。':'在任务规划中输入建模范围和要求，由 Codex 生成可编辑的工作流。这里可以讨论当前范围。'}</p>
-        {(native?['查看多向剖面，结合复测分析偏差','检查所选构件的点云偏差','列出这面墙的连接和门窗','沿世界 Y 轴正向试移 50 mm']:ctx.run?['对照多向剖面核查所选构件','核对所选构件的测量证据','试算规整选中楼板的板边，比较偏差']:['从不同高度查看点云剖面，分析建模前需要确认的条件']).map(q=>
-          <button className="ls-btn" key={q} onClick={()=>setText(q)}>{q}</button>)}
-      </div>}
+      {!local&&!lines.length&&<small>{selected.length?'可以询问选中构件的尺寸、连接和点云偏差。':'选择构件后，可以检查连接和点云偏差。'}</small>}
       {lines.map((line,i)=>line===completed?null:<div key={i} className={'ls-codex-'+line.role}>
         {line.role==='assistant'?<Markdown text={line.text}/>:line.text}
       </div>)}
@@ -181,14 +183,12 @@ function Session(ctx:Context & {identity:string}){
         <code>ΔX {trial.dxMm} mm · ΔY {trial.dyMm} mm</code>
         <p>{trial.note}</p>
         {trial.scan&&<small>已取得基线。应用后将自动复测并对照。</small>}
-        <small>{view==='3d'?'青色为试移位置，琥珀色框标出影响范围。':''}应用到{currentWorkCopy()?'工作副本':'当前工程'}，可撤销，不自动保存。</small>
+        <small>{view==='3d'?'青色为试移位置，琥珀色框标出影响范围。':''}应用到{currentDirectCopy()?'工作副本':'当前工程'}，可撤销，不自动保存。</small>
         <div className="ls-line">
           <button className="ls-btn primary" disabled={busy||applying} onClick={apply}><Check size={14}/>应用平移</button>
           <button className="ls-btn" disabled={busy||applying} onClick={clear}><X size={14}/>放弃</button>
         </div>
       </div>}
-      {slab&&<button className="ls-btn primary" disabled={busy} onClick={()=>{ctx.controls.previewSlab?.(slab);useCodexDock.setState({open:false})}}>对照 {slab} 试算结果</button>}
-      {ctx.page&&ctx.run?.draftHash&&ctx.selected&&!ctx.comparing&&<button className="ls-btn" disabled={busy} onClick={ctx.edit}>在工作副本中定位 {ctx.selected}</button>}
       <div ref={end}/>
     </div>
     <div className="ls-composeZone">
@@ -205,7 +205,11 @@ function Session(ctx:Context & {identity:string}){
         <textarea ref={composer} rows={3} maxLength={busy?4000:6000} aria-label="给 Codex 的指令" value={text} onChange={e=>setText(e.target.value)}
           placeholder={busy?'补充要求…':'描述要检查或修改的内容…'}
           onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(enabled)void send()}}}/>
-        <div className="ls-line"><small>Shift + Enter 换行</small><span className="ls-push"/>
+        <div className="ls-line">
+          {ctx.revise&&!busy&&!trial&&<button className="ls-inline" disabled={!text.trim()||text.trim().length>ctx.remaining}
+            title={text.trim().length>ctx.remaining?'修订要求合计最多 1500 字':'将输入带入修订，确认后再提交'}
+            onClick={()=>{ctx.revise?.(text.trim());setText('')}}>转为修订</button>}
+          <span className="ls-push"/>
           {busy&&<button className="ls-btn" onClick={()=>controller.current?.abort()}><Square size={11}/>停止</button>}
           <button className="ls-send" aria-label={busy?'补充要求':'发送给 Codex'} disabled={!enabled} onClick={send}><ArrowUp size={16}/></button>
         </div>

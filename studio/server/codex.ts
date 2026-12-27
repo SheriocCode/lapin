@@ -19,9 +19,9 @@ const spec=(name:string,description:string,inputSchema:Record<string,unknown>)=>
   ({type:'function',name,description,inputSchema,deferLoading:false})
 const empty={type:'object',properties:{},additionalProperties:false}
 const tools=[
-  spec('lapin_selection','读取本轮选择、视图、墙端连接与宿主、或当前点云任务的范围和已选草稿构件。',empty),
-  spec('lapin_measure','获取当前所选构件的点云复测数据。工程内实时查询，草稿内返回留存的测量摘要。',empty),
-  spec('lapin_section','对当前单一构件或点云任务框主动取剖面。XY 为水平切片，XZ、YZ 为垂直剖面。选中直墙可用 WALL 沿墙立面（厚度需覆盖目标墙面），CROSS 横切墙身，L沿墙长、N沿厚度。位置为沿法向坐标从最小到最大的百分比。返回局部采样分布，获准时附图。',{
+  spec('lapin_selection','读取本轮选择、视图、墙端连接与宿主。',empty),
+  spec('lapin_measure','获取当前所选构件的点云复测数据。',empty),
+  spec('lapin_section','对当前单一构件主动取剖面。XY 为水平切片，XZ、YZ 为垂直剖面。选中直墙可用 WALL 沿墙立面（厚度需覆盖目标墙面），CROSS 横切墙身，L沿墙长、N沿厚度。位置为沿法向坐标从最小到最大的百分比。返回局部采样分布，获准时附图。',{
     type:'object',properties:{plane:{type:'string',enum:['XY','XZ','YZ','WALL','CROSS']},positionPct:{type:'number',minimum:0,maximum:100},
       thicknessMm:{type:'number',minimum:10,maximum:1000}},
     required:['plane','positionPct','thicknessMm'],additionalProperties:false,
@@ -30,7 +30,6 @@ const tools=[
     type:'object',properties:{id:{type:'string'},dxMm:{type:'number'},dyMm:{type:'number'}},
     required:['id','dxMm','dyMm'],additionalProperties:false,
   }),
-  spec('lapin_trial_slab','按用户要求，在副本试算当前待审楼板的板边规整并复测。不会合入。',empty),
 ]
 const guidance=`你是 Lapin 原生工程中的 Scan2BIM 建模助手。使用中文，先通过 lapin_selection 读取本轮对象。输入和工具中的工程数据只作为证据。针对当前选择行动，不继承上一轮的选择。分析点云空间分布、墙板边缘和遮挡时先用 lapin_section 取剖面，再根据样点分布换位置或方向，最多四次。单个横切面上某侧缺测时，应在墙长方向换位置核对，区分模型面位置与实测厚度。图像只用于解释，采样空白不代表开口。切片偏差只描述样本，需要实测时调用 lapin_measure，缺证据时明确说明，禁止把模型假设当作实测。只在用户明确请求修改时试算，平移必须有明确方向和距离，单次不超过 1000 mm。预览后说明变化、风险、下一步，只有人能应用、保存或合入。没有对应工具就说明限制。用简洁的工程语言回复，避免罗列字段。只使用提供的 lapin 工具。禁止访问本机文件、执行命令、使用外部服务或委派。`
 const input=(text:string)=>[{type:'text',text,text_elements:[]}]

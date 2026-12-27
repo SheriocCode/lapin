@@ -11,7 +11,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { hasModule } from '../platform/brand';
 import { browserSections } from '../platform/modules';
 import { openProfile } from '../modules/civil/profileStore';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { AgentContext } from '../modules/scan/agentState';
 import { Box, Camera, Pencil, PencilRuler, ChartSpline, ChevronDown, ChevronRight, Copy, CopyPlus, FileText, ListOrdered, ListPlus, Frame, Layers, Map as MapIcon, Plus, Printer, ScanSearch, Send, Scissors, Settings2, Square, SquareStack, Table2, Trash2 } from 'lucide-react';
 import { notify, useUi } from '../app/store';
 import { execute, activeStorey, query, useSession } from '../engine/session';
@@ -81,6 +82,7 @@ export function ProjectBrowser({ show }: { show?: 'project' | 'levels' | 'ifc' }
   useStandards((s) => s.units);
   const view = useUi((s) => s.view);
   useUi((s) => s.storeyId);
+  const reviewLevel = useContext(AgentContext)?.inspectFloor;
   const nodes = useSession((s) => s.nodes);
   const relations = useSession((s) => s.relations);
   // The fields it shows, not the whole store: any change of it (the pointer's tool, a dialog's field) drew it again (docs/plan-performance.md, S1.9).
@@ -270,7 +272,7 @@ export function ProjectBrowser({ show }: { show?: 'project' | 'levels' | 'ifc' }
     e.preventDefault();
     openContextMenu(e.clientX, e.clientY, [
       ...(readOnly ? [] : [{ label: 'Rename', icon: <Pencil size={13} />, onSelect: () => setRenaming(id) }]),
-      { label: 'Show only this level in 3D', icon: <Layers size={13} />, onSelect: () => void showLevelIn3d(id, 'active') },
+      { label: 'Show only this level in 3D', icon: <Layers size={13} />, onSelect: () => reviewLevel ? reviewLevel(id) : void showLevelIn3d(id, 'active') },
       { label: 'Show this level and below in 3D', icon: <Layers size={13} />, onSelect: () => void showLevelIn3d(id, 'below') },
     ]);
   };
@@ -478,7 +480,7 @@ export function ProjectBrowser({ show }: { show?: 'project' | 'levels' | 'ifc' }
           <span key={s.id} className="tree-row">
             {renaming === s.id
               ? <NameEdit value={s.name} label="Name" onDone={(typed) => { setRenaming(null); commitRename(s.id, s.name, typed); }} />
-              : <button type="button" className={`tree-item${active?.id === s.id ? ' on' : ''}`} onClick={() => useUi.setState({ storeyId: s.id, selection: s.id })} onContextMenu={levelMenu(s.id)}
+              : <button type="button" className={`tree-item${active?.id === s.id ? ' on' : ''}`} onClick={() => reviewLevel ? reviewLevel(s.id) : useUi.setState({ storeyId: s.id, selection: s.id })} onContextMenu={levelMenu(s.id)}
                   onKeyDown={(e) => { if (e.key === 'F2' && !readOnly) { e.preventDefault(); setRenaming(s.id); } }}>
                 {s.name} · {level(num(s, 'elevation'))}
               </button>}

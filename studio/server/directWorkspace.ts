@@ -35,13 +35,20 @@ type LocalEngine=NonNullable<ReturnType<typeof localEngine>>
 // executable paths, the model, extra mounts, shell flags or the allowed digest.
 export function directConfig() {
   const digest=process.env.LAPIN_TRUSTED_SCAN_SHA256?.toLowerCase()
+  if (!digest || !/^[a-f0-9]{64}$/.test(digest))return
+  const runtime=astraRuntime()
+  if(runtime)return {...runtime,digest}
+}
+
+// Discovery alone grants no access to project inputs.
+export function astraRuntime() {
   const python=process.env.LAPIN_ASTRA_PYTHON
-  if (!digest || !/^[a-f0-9]{64}$/.test(digest) || !python || !isAbsolute(python) || !existsSync(python))return
+  if (!python || !isAbsolute(python) || !existsSync(python))return
   const cli=findCodex(), local=localEngine()
   if (!cli || !local) return
   const {engine,env,dotnet}=local
   Object.assign(env,{PATH:dirname(python)+delimiter+env.PATH,PYTHONIOENCODING:'utf-8',PYTHONUTF8:'1'})
-  return {digest,python,cli,engine,env,dotnet}
+  return {python,cli,engine,env,dotnet}
 }
 type Config=NonNullable<ReturnType<typeof directConfig>>
 
@@ -67,12 +74,19 @@ export async function reopen(config:LocalEngine,dir:string,signal:AbortSignal) {
 }
 
 export async function prepare(config:Config,base:string,source:string,signal:AbortSignal) {
-  const input=join(base,'input'),work=join(base,'work'),tools=join(base,'tools')
-  await Promise.all([input,work,tools].map(dir=>mkdir(dir)))
+  const input=join(base,'input'),work=join(base,'work')
+  await Promise.all([input,work].map(dir=>mkdir(dir)))
   const scan=join(input,'scan.laz')
   insist(await sha256(source,signal)===config.digest,'该文件未在本机授权，未启动 Codex。',403)
   await copyFile(source,scan)
   insist(await sha256(scan,signal)===config.digest,'点云副本校验失败。')
+  const cliVersion=await prepareTools(config,base,signal)
+  return {scan,work,cliVersion}
+}
+
+export async function prepareTools(config:Omit<Config,'digest'>,base:string,signal:AbortSignal) {
+  const tools=join(base,'tools')
+  await mkdir(tools)
   try {
     await exec(config.python,['-c','import laspy,lazrs,numpy,scipy,cv2,shapely,skimage,matplotlib'],
       {cwd:base,env:config.env,windowsHide:true,signal,timeout:60000})
@@ -97,5 +111,5 @@ export async function prepare(config:Config,base:string,source:string,signal:Abo
       return info.isFile() && (part.startsWith('Host') ? file.endsWith('HeadlessRun.cs') : file.endsWith('.cs'))
     }})
   }
-  return {scan,work,cliVersion}
+  return cliVersion
 }

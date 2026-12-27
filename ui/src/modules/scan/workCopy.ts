@@ -1,6 +1,6 @@
 import { showPropsTab } from '../../app/panels';
 import { emptyPane, notify, select, useUi } from '../../app/store';
-import { enter, openProject, saveDone, saveProject } from '../../engine/files';
+import { enter, openProject, saveDone } from '../../engine/files';
 import { activeStorey, engineInBrowser, useSession } from '../../engine/session';
 import { isGuest } from '../../engine/share';
 import { itemOf } from '../../shell/browserSets';
@@ -10,17 +10,12 @@ import { useSectionBox } from '../../viewport/sectionBox';
 import { captureCamera, key3d, recall3d, remember3d, restoreCamera } from '../../viewport/viewState3d';
 import { useWalk } from '../../viewport/walk';
 import { zoomHost } from '../../viewport/zoom';
+import { currentFloor, inspectFloor, useFloor } from './production/reviewFloors';
 import { useCloudOverlay } from './production/cloudOverlay';
 import { useScan } from './scan';
 
 const normalized = (path: string) => path.replaceAll('\\', '/');
 const currentPath = () => normalized(useSession.getState().doc?.path ?? '');
-const runOf = (path: string) => path.match(/^(?:[A-Za-z]:)?\/.*\/runs\/([a-zA-Z0-9_-]{1,100})\/working\.lapin$/)?.[1];
-
-/** Derive the task from Lapin's actual document, including File → Open recent and Save as. */
-export function currentWorkCopy(): string | undefined {
-  return runOf(currentPath());
-}
 
 /** Resolve the open model, independently of the last project visited in the task browser. */
 export function currentDirectCopy(path = currentPath()): { project: string; id: string } | undefined {
@@ -39,7 +34,7 @@ export function sameDirectProject(a: string, b: string): boolean {
 export async function checkDirectPath(project: string, id: string): Promise<void> {
   const path = currentPath();
   const file = normalized(await workingPath(id, project));
-  if (path !== file || currentPath() !== file) throw new Error('当前工程不属于这份工作副本，请从任务记录重新打开。');
+  if (path !== file || currentPath() !== file) throw new Error('当前工程不属于这份工作副本，请从版本图重新打开。');
 }
 
 export async function verifyDirectCopy(project: string, id: string): Promise<void> {
@@ -49,11 +44,11 @@ export async function verifyDirectCopy(project: string, id: string): Promise<voi
     throw new Error('请先保存当前工作副本，再发起修订。');
 }
 
-async function workingPath(runId: string, project?: string): Promise<string> {
+async function workingPath(runId: string, project: string): Promise<string> {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(runId)) throw new Error('无效的任务编号。');
   if (!useSession.getState().connected || engineInBrowser || isGuest())
     throw new Error('请连接本机 Lapin 引擎后再编辑工作副本。');
-  const response = await fetch(project ? '/api/direct/working' : '/api/working', {
+  const response = await fetch('/api/direct/working', {
     method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Lapin-Studio': '1' },
     body: JSON.stringify({ id: runId, project }),
@@ -61,9 +56,8 @@ async function workingPath(runId: string, project?: string): Promise<string> {
   const result: { path?: string; error?: string } = await response.json();
   if (!response.ok || result.error) throw new Error(result.error || '无法准备工作副本。');
   const path = typeof result.path === 'string' ? normalized(result.path) : '';
-  if (typeof result.path !== 'string' || (project
-    ? !/^[a-f0-9]+$/.test(project) || !path.endsWith('/projects/' + project + '/direct/' + runId + '/working.lapin')
-    : runOf(path) !== runId))
+  if (typeof result.path !== 'string' || !/^[a-f0-9]+$/.test(project) ||
+      !path.endsWith('/projects/' + project + '/direct/' + runId + '/working.lapin'))
     throw new Error('工作副本路径与任务不匹配。');
   return result.path;
 }
@@ -83,7 +77,9 @@ function reviewView() {
   const node = viewId && useSession.getState().nodes.get(viewId);
   const kind = node && itemOf(node)?.kind;
   const level = view === 'plan' && !planViewId ? activeStorey()?.id : undefined;
-  return { kept, hidden, viewId, kind, level };
+  const floor = currentFloor();
+  if (floor && kept) kept.box = floor.previous.box;
+  return { kept, hidden: floor ? floor.previous.hidden : hidden, viewId, kind, level, floor };
 }
 
 function resumeReview(snapshot: ReturnType<typeof reviewView>): boolean {
@@ -107,6 +103,12 @@ function resumeReview(snapshot: ReturnType<typeof reviewView>): boolean {
   useSectionBox.setState({ box: kept.box ?? null, hidden: !!kept.box && hidden });
   useUi.setState({ ...emptyPane('3d'), tool: null });
   restoreCamera(useCamera.getState().api, kept);
+  const { floor } = snapshot;
+  if (floor && nodes.get(floor.id)?.type === 'IfcBuildingStorey') {
+    inspectFloor(floor.id, false, floor.planCut);
+    const next = currentFloor();
+    if (next) useFloor.setState({ slice: { ...next, camera: floor.camera, storeyId: floor.storeyId } });
+  }
   return true;
 }
 
@@ -130,12 +132,14 @@ function showModel(path: string, modelId?: string, fit = false): void {
     const until = performance.now() + 5000;
     const fitDraft = () => {
       if (useUi.getState().view !== '3d' || currentPath() !== path) return;
-      const host = zoomHost();
       // The entity list can precede the render mesh. Fitting an empty scene
       // centres the camera on Lapin's fallback box instead of the scan.
       const nodes = useSession.getState().nodes;
       const api = useCamera.getState().api;
-      if (host && nodes.size && api?.boxOf?.([...nodes.keys()])) host.fitAll();
+      // Include detached wings and entrances that the general "fit main body"
+      // heuristic can discard. Never carry another project's framing across.
+      const bounds = nodes.size && api?.boxOf?.([...nodes.keys()]);
+      if (bounds && api?.fitBox) api.fitBox(bounds, false);
       else if (performance.now() < until) frame = requestAnimationFrame(fitDraft);
     };
     frame = requestAnimationFrame(fitDraft);
@@ -158,7 +162,7 @@ function showModel(path: string, modelId?: string, fit = false): void {
 
 /** Use File → Open, including its unsaved changes and open-elsewhere prompts.
  *  For another selection in this document, leave its pending edits and undo history intact. */
-export async function openWorkCopy(runId: string, modelId?: string, project?: string): Promise<void> {
+export async function openWorkCopy(runId: string, modelId: string | undefined, project: string): Promise<void> {
   if (pending) throw new Error('正在打开或保存工作副本，请稍后重试。');
   pending = true;
   try {
@@ -179,20 +183,5 @@ export async function openWorkCopy(runId: string, modelId?: string, project?: st
     }
     const firstView = !recall3d('3d')?.pose && useUi.getState().view !== '3d';
     showModel(path, modelId, !!project && (switching || firstView));
-  } finally { pending = false; }
-}
-
-/** Recheck the exact path before a normal Save. Never retarget a Save as or a different project. */
-export async function saveWorkCopy(runId: string): Promise<void> {
-  if (pending) throw new Error('正在打开或保存工作副本，请稍后重试。');
-  if (currentWorkCopy() !== runId) throw new Error('请先在 Lapin 中打开当前任务的工作副本。');
-  pending = true;
-  try {
-    const path = normalized(await workingPath(runId));
-    if (!(await saveDone())) throw new Error('上次保存失败，请重试。');
-    if (currentPath() !== path) throw new Error('当前工程已切换，未保存工作副本。');
-    if (!(await saveProject())) throw new Error('保存工作副本失败。');
-    if (currentPath() !== path || useSession.getState().doc?.dirty)
-      throw new Error('保存期间工程已切换或又有修改，请重新保存后复测。');
   } finally { pending = false; }
 }

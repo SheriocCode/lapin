@@ -1,18 +1,22 @@
+import { markText } from './fieldView'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftRight, ArrowRight, ArrowUp, Box, ChevronRight, CircleAlert, Crosshair, FileCheck2, FileSearch, GitBranch, GitCompare, LoaderCircle, Save, Square, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ArrowUp, Box, ChevronRight, CircleAlert, Crosshair, FileCheck2, FileSearch, GitBranch, GitCompare, LoaderCircle, Save, Square, X, MessageCircle, FileText, PencilLine } from 'lucide-react'
 import { useUi, notify } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
 import { saveProject } from '@lapin/engine/files'
 import { Markdown } from '@lapin/assistant/Markdown'
-import { showAstra, showHistory } from '../agentState'
+import { commandScan, showCodex, showHistory } from '../agentState'
 import { setLooks } from '@lapin/platform/looks'
 import { checkDirectPath, verifyDirectCopy } from '../workCopy'
-import { api, count, dateTime } from './runtime'
+import { api, count } from './runtime'
 import { Modal } from './common'
+import { revisit } from './fieldView'
 import { compareWith, baseline, delivery, forgetDelivery, endPair, frameChanges, options, updatePair, useComparisonLooks, usePair, type Diff, type Pair } from './revisionView'
 import { draftLabel, draftKind, draftNumber } from './Direct'
 import { Recovery, ReviewActions } from './DirectActions'
 import { DraftInput } from './CommissionInputs'
+import { MarkList } from './FieldReview'
+import { StationReview } from './StationReview'
 import { DirectCloud } from './DirectCloud'
 import type { DirectDraft, Project } from './types'
 import './astra.css'
@@ -26,7 +30,6 @@ const numberOf=(p:Project,d:DirectDraft)=>draftNumber(p,d.id)
 const childrenOf=({p,draft}:Address)=>p.direct?.filter(x=>x.revision?.id===draft.id)??[]
 const parentOf=({p,draft}:Address)=>p.direct?.find(x=>x.id===draft.revision?.id)
 const fileState=(project:string,id:string,signal?:AbortSignal)=>api<FileState>('direct/context',{project,id},signal)
-const reply=(d:DirectDraft)=>d.message?.replace(/!?\[([^\]\n]{1,250})\]\([^)\n]*\)/g,'$1')??''
 
 function CompareBar({p,draft,pair}:Address&{pair:Pair}){
   const target=p.direct?.find(d=>d.id===pair.after)??draft
@@ -60,13 +63,20 @@ function CompareBar({p,draft,pair}:Address&{pair:Pair}){
 
 function PairPanel({p,draft,pair,open}:Address&{pair:Pair;open:Open}){
   const {diff,mode,only,error}=pair
+  const issue=draft.marks?.find(m=>m.id===pair.mark)
+  const related=(group:'changed'|'removed')=>diff?.[group].filter(item=>issue?.selection.includes(item.id)).length??0
   const target=p.direct?.find(d=>d.id===pair.after)??draft
   const from=pair.before===baseline?'委托基线':draftNumber(p,pair.before)
   const changed=!!diff&&(diff.added.length+diff.changed.length+diff.removed.length)>0
   return <section className="ls-panel astra-panel">
     <header className="ls-panelHead"><GitCompare size={15}/><b>版本对比</b><span className="ls-push"/>{from}<ArrowRight size={13}/>{numberOf(p,target)}</header>
     <div className="ls-scroll astra-body">
-      {error?<><p role="alert">{error}</p><button className="ls-btn" onClick={()=>void compareWith(p,draft,pair.before,pair.after)}>重新对比</button></>:!diff?<div className="ls-line" role="status"><LoaderCircle size={15} className="ls-spin"/>正在核对两份工程…</div>:<>
+      {issue&&<div className="field-context">
+        <b>现场意见</b><button onClick={()=>revisit({p,draft},issue)}><Crosshair size={14}/>回到现场</button>
+        <p style={{width:'100%'}}>{issue.note}</p>
+        {diff&&<small>{related('changed')+related('removed')?'标记构件 · 修改 '+related('changed')+' · 移除 '+related('removed'):'标记构件未检出直接变化，请核对周边'}</small>}
+      </div>}
+      {error?<><p role="alert">{error}</p><button className="ls-btn" onClick={()=>void compareWith(p,draft,pair.before,pair.after,pair.mark)}>重新对比</button></>:!diff?<div className="ls-line" role="status"><LoaderCircle size={15} className="ls-spin"/>正在核对两份工程…</div>:<>
         {changed&&<div className="astra-pairTools">
           <button aria-pressed={only} onClick={()=>updatePair({only:!only})}>仅看变化</button>
           <button onClick={()=>frameChanges(diff)} title="缩放到所有变化的范围"><Crosshair size={13}/>定位变化</button>
@@ -83,7 +93,6 @@ function PairPanel({p,draft,pair,open}:Address&{pair:Pair;open:Open}){
 export function ModelBar({p,draft}:Address) {
   const dirty=useSession(s=>s.doc?.dirty)
   const is3d=useUi(s=>s.view==='3d')
-  const child=childrenOf({p,draft})[0]
   const pair=usePair(s=>s.pair?.mounted===draft.id?s.pair:undefined)
   const {suggested}=options(p,draft)
   useEffect(()=>()=>{endPair();forgetDelivery()},[p.id,draft.id])
@@ -91,20 +100,12 @@ export function ModelBar({p,draft}:Address) {
   useComparisonLooks(is3d&&!dirty?pair:undefined)
   return <div className="astra-bar" data-no-i18n>
     {pair?<CompareBar {...{p,draft,pair}}/>:<>
-    <button title="任务与修订" onClick={showHistory}><GitBranch size={15}/>{numberOf(p,draft)}<ChevronRight size={13}/></button>
+    <button title="版本图" onClick={showHistory}><GitBranch size={15}/>{numberOf(p,draft)}<ChevronRight size={13}/></button>
     <span className="ls-ell" title={p.file}>{p.name}</span>
-    <small>{dirty?'未保存':'工作副本'}</small>
+    <small title="编辑保存在独立副本中，原稿保持不变">{dirty?'编辑未保存':'正在查看'}</small>
     {is3d&&suggested&&<button className="astra-compare" disabled={!!dirty}
       title={dirty?'请先保存当前编辑':'同一视角对照两稿的三维变化'} onClick={()=>void compareWith(p,draft,suggested)}>
       <GitCompare size={15}/>版本对比</button>}
-    <button className="astra-action" onClick={()=>{
-      showAstra()
-      requestAnimationFrame(()=>{
-        if(child&&(!child.ended||child.status==='ready'))document.querySelector('.astra-next')?.scrollIntoView({block:'nearest'})
-        else document.querySelector<HTMLTextAreaElement>('.astra-compose textarea')?.focus()
-      })
-    }}>{child&&!child.ended?<><LoaderCircle size={14} className="ls-spin"/>修订中</>:
-      child?.status==='ready'?<>查看修订<ArrowRight size={14}/></>:<>委托修订<ArrowUp size={14}/></>}</button>
     </>}
     {is3d&&<DirectCloud project={p}/>}
   </div>
@@ -222,17 +223,20 @@ function FollowUp({p,draft,child,open,refresh}:Address&{child:DirectDraft;open:O
   }
   return <section className="astra-next">
     <div className="ls-line" role="status">{!child.ended?<LoaderCircle className="ls-spin" size={14}/>:<GitBranch size={14}/>}
-      <b>{numberOf(p,child)} · {draftLabel(child)}</b>
+      <b>{numberOf(p,child)}</b><small>{draftLabel(child)}</small>
       {!child.ended&&<button className="ls-push ls-btn flat" disabled={pending} onClick={()=>void cancel()}><Square/>取消</button>}
     </div>
-    <p>{child.goal}</p>
+
     {child.status==='ready'?<>
-      {(dirty||stale)&&<p className="ls-warning">来源副本有后续改动或无法核对。新稿不包含这些改动，打开时保留两份文件。</p>}
-      <button className="ls-btn primary full" onClick={()=>open(child.id)}>打开修订副本<ArrowRight/></button>
+      {(dirty||stale)&&<p className="ls-warning">当前副本的后续编辑可能未包含在{numberOf(p,child)}中。</p>}
+      <div className="ls-line">
+        <button className="ls-btn" onClick={()=>open(child.id)}>查看修订<ArrowRight/></button>
+        {childrenOf({p,draft}).length>1&&<button className="ls-btn flat" onClick={showHistory}>查看其他分支</button>}
+      </div>
     </>:<>
       <small>{child.commands} 次执行 · {child.ended?'当前工程未被替换':'可以继续编辑当前工程'}</small>
       <Recovery p={p} draft={child} refresh={refresh} show={open}/>
-      {child.message&&<div className="ls-qa-text"><Markdown text={reply(child)}/></div>}
+      {child.message&&<details><summary>执行记录</summary><div className="ls-qa-text"><Markdown text={child.message.replace(/!?\[([^\]\n]{1,250})\]\([^)\n]*\)/g,'$1')}/></div></details>}
     </>}
     {error&&<p role="alert">{error}</p>}
   </section>
@@ -268,13 +272,28 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
   const [busy,setBusy]=useState(false)
   const active=useRef(false)
   const next=childrenOf({p,draft})[0]
-  const parent=parentOf({p,draft})
   const running=p.direct?.find(x=>!x.ended)
   const scope=viewScope()
   const requested=draft.revision?.selection??[]
   const selection=selected.map(id=>nodes.get(id)?.name||nodes.get(id)?.type||id)
   const viewName=scope?.viewId&&nodes.get(scope.viewId)?.name||({plan:'平面',drawing:'剖面 / 立面','3d':'三维'} as Record<string,string>)[view]
+  const multi=(draft.inputSnapshot?.items.length??0)>1
   const live=!!next&&!next.ended
+  const canRevise=enabled&&!multi
+  const [writing,write]=useState(!!goal)
+  const revising=writing&&canRevise&&!live
+  const parent=parentOf({p,draft})
+  const focus=<div className="astra-focus" title={selection.join('、')}>
+        {selected.length?<Crosshair size={14}/>:<Box size={14}/>}
+        <b className="ls-ell">{selected.length?selection[0]+(selected.length>1?' 等 '+selected.length+' 项':''):'整份工程'}</b>
+        <small className="ls-ell">{viewName}</small>
+        {!!selected.length&&<button aria-label="取消选择" onClick={()=>useUi.setState({selection:null,selected:[]})}><X size={14}/></button>}
+      </div>
+  const decision=<ReviewActions {...{p,draft,refresh,open,continueFrom}} hash={info?.hash} canCompare={!draft.revision||compared}/>
+  const save=<button className="ls-btn full" disabled={busy} onClick={()=>void action(async()=>{
+    await checkDirectPath(p.id,draft.id)
+    if(!await saveProject())throw Error('保存未完成。')
+  })}><Save/>保存当前副本</button>
   useEffect(()=>{
     const abort=new AbortController()
     if(!dirty)void fileState(p.id,draft.id,abort.signal).then(s=>{if(!abort.signal.aborted)setInfo(s)})
@@ -304,26 +323,29 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
     if(useSession.getState().doc?.path!==stage.path||!sameScope(stage.revision,viewScope()))
       throw Error('视图或选择已变化，请重新核对。')
     await api('direct/start',{project:p.id,goal:stage.goal,revision:stage.revision,context:context.trim()||undefined,confirm:true})
-    setGoal('');setStage(undefined)
+    setGoal('');write(false);setStage(undefined)
     await refresh()
     notify('已从当前副本发起修订。可继续编辑，新稿会单独保留。')
   }
   const pair=usePair(s=>s.pair?.mounted===draft.id?s.pair:undefined)
   if(pair)return <PairPanel {...{p,draft,pair,open}}/>
   return <section className="ls-panel astra-panel">
-    <header className="ls-panelHead"><GitBranch size={15}/><b>{numberOf(p,draft)}</b>
-      {parent&&<button className="astra-link" onClick={()=>open(parent.id)}>来自 {numberOf(p,parent)}</button>}
-      <span className="ls-push"/><FileCheck2 size={13}/><small title="已重开读取">{count(draft.elements??0)} 个对象 · {dirty?'未保存':info?.changed?'已编辑':'工作副本'}</small>
+    <header className="ls-panelHead">
+      <FileCheck2 size={15}/><b>{numberOf(p,draft)} · 审查</b>
+      {!draft.review&&<small>{next?.status==='ready'?'已有修订':draftLabel(draft)}</small>}
+      <button className="ls-inline ls-push" onClick={()=>commandScan('task')}><FileText size={13}/>委托与交付</button>
     </header>
-    <div className="ls-scroll astra-body">
-      <details className="astra-intent">
-        <summary>{draft.checkpoint?'人工修改':draft.imported?'接入工程':draft.revision?'修订要求':'建模委托'} · {dateTime(draft.started)}
-          {requested.length>0&&' · 选中 '+requested.length+' 项'}
-        </summary>
-        <p>{draft.goal}</p>
-        <DraftInput p={p} draft={draft} inline/>
-        {draft.context&&<p>沿用约束 · {draft.context}</p>}
-        {requested.length>0&&<div className="astra-targets" role="group" aria-label="委托时的选择">
+    <div className="ls-scroll astra-body" tabIndex={-1}>
+      <div className="astra-review-meta">
+        <b>{draftKind(draft)}{parent&&' · 来自 '+numberOf(p,parent)}</b>
+        <small>{count(draft.elements??0)} 个对象{dirty?' · 未保存':info?.changed?' · 副本已修改':''}</small>
+      </div>
+      {next&&<FollowUp key={next.id} {...{p,draft,child:next,open,refresh}}/>}
+      {draft.survey&&<StationReview p={p} draft={draft}/>}
+      <MarkList a={{p,draft}} refresh={refresh} editable={!!info&&!dirty&&!draft.review&&!info.changed} propose={canRevise&&!live?m=>{setGoal(append(goal,markText(m)));write(true)}:undefined}/>
+      {requested.length>0&&<details className="astra-intent">
+        <summary>委托选区 · {requested.length} 项</summary>
+        <div className="astra-targets" role="group" aria-label="委托时的选择">
           <small>按委托时的编号在当前副本中定位</small>
           {requested.map(id=>{
             const node=nodes.get(id)
@@ -332,41 +354,38 @@ export function AstraPanel({p,draft,enabled,open,refresh,goal,setGoal,continueFr
               <Crosshair size={13}/><span className="ls-ell">{node?node.name||node.type||id:'已不在当前副本 · '+id}</span>
             </button>
           })}
-        </div>}
-      </details>
+        </div>
+      </details>}
 
+      {draft.inputSnapshot&&<DraftInput p={p} draft={draft} inline/>}
       {info?.parentChanged&&<>
         <p className="ls-warning">来源副本已变化或无法核对。交付比对仍以冻结稿为准。</p>
         <SourceChanges {...{p,draft,open}}/>
       </>}
       {draft.revision&&<Changes {...{p,draft,open}} onCompared={setCompared} edited={!!dirty||!!info?.changed}/>}
-      <ReviewActions {...{p,draft,refresh,open,continueFrom}} hash={info?.hash} canCompare={!draft.revision||compared}/>
-      {draft.message&&<details className="astra-notes">
-        <summary>{draft.recoveredFrom?'本机恢复说明':'Astra 交付说明'}
-          <span>{draft.recoveredFrom?'未重复调用模型':draft.commands+' 次执行'}</span></summary>
-        <div className="ls-qa-text"><Markdown text={reply(draft)}/></div>
-      </details>}
-      {next&&<FollowUp key={next.id} {...{p,draft,child:next,open,refresh}}/>}
+      {!dirty&&decision}
     </div>
-    {!live&&<div className="astra-compose">
-      <div className="astra-focus" title={selection.join('、')}>
-        {selected.length?<Crosshair size={14}/>:<Box size={14}/>}
-        <b className="ls-ell">{selected.length?selection[0]+(selected.length>1?' 等 '+selected.length+' 项':''):'整份工程'}</b>
-        <small className="ls-ell">{viewName}</small>
-        {!!selected.length&&<button aria-label="取消选择" onClick={()=>useUi.setState({selection:null,selected:[]})}><X size={14}/></button>}
+    {!revising&&<div className="astra-review-end">
+      {focus}
+      {error&&<p role="alert">{error}</p>}
+      {dirty&&save}
+      <div className="astra-actions">
+        <button className="ls-btn" onClick={showCodex}><MessageCircle/>提问</button>
+        {canRevise&&!live&&<button className="ls-btn primary" onClick={()=>write(true)}><PencilLine/>{goal?'继续修订':'发起修订'}</button>}
       </div>
-      <textarea aria-label="修订要求" placeholder={selected.length?'希望这里怎么改？哪些部分要保留？':'描述要修改的地方，或先在视图里选择构件…'}
+    </div>}
+    {revising&&<div className="astra-compose">
+      <div className="ls-line"><b>修订{numberOf(p,draft)}</b>
+        <button title="收起修订，保留输入" className="ls-icon ls-push" onClick={()=>write(false)}><X size={14}/></button></div>
+      {focus}
+      <textarea autoFocus aria-label="修订要求" placeholder={selected.length?'希望这里怎么改？哪些部分要保留？':'描述要修改的地方，或先在视图里选择构件…'}
         rows={2} maxLength={1500} value={goal} onChange={e=>setGoal(e.target.value)}/>
       {error&&!stage&&<p role="alert">{error}</p>}
-      {!enabled?<small>此工作区仅供审查。启用本机直建后可继续修订。</small>:
-        !scope?<small>切换到三维、平面或剖面后再委托。</small>:
+      {!scope?<small>切换到三维、平面或剖面后再委托。</small>:
         selected.length>100?<small>请减少选择，或取消选择并描述整体意图。</small>:
         running?<small>另有一项建模委托正在进行。</small>:null}
-      {dirty?<button className="ls-btn full" disabled={busy} onClick={()=>void action(async()=>{
-        await checkDirectPath(p.id,draft.id)
-        if(!await saveProject())throw Error('保存未完成。')
-      })}><Save/>保存当前副本</button>:
-      <button className="ls-btn primary full" disabled={!enabled||!!running||!scope||!p.available||selected.length>100||busy||!goal.trim()}
+      {dirty?save:
+      <button className="ls-btn primary full" disabled={multi||!enabled||!!running||!scope||!p.available||selected.length>100||busy||!goal.trim()}
         onClick={()=>void action(preview)}>委托 Astra 修订<ArrowUp/></button>}
     </div>}
     {stage&&<div className="ls-dialog-host"><Modal title="确认本次修订" close={()=>{if(!busy){setStage(undefined);setError('')}}}>

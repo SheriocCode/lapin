@@ -38,7 +38,9 @@ if (import.meta.hot) import.meta.hot.accept()`)
   let loads = 0
   page.on('load', () => loads++)
   await page.goto(origin + '/?view=task', {timeout:90000})
-  await page.locator('.ls-sidebar:visible').first().waitFor({timeout:90000})
+  // Run this before any interaction or hot update. In React 18 development
+  // mode an effect cleanup used to unregister every mounted dock on startup.
+  await page.getByTestId('overlay-docks').getByTestId('view-fit').first().waitFor({timeout:90000})
   await page.evaluate(path => import(path), '/src/'+basename(dir)+'/entry.tsx')
   await page.waitForFunction(()=>document.querySelector('#probe')?.textContent==='before 0')
   await page.locator('#probe').evaluate(el=>el.click())

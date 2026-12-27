@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeOrbitFactor, orbitAbout, orbitAngles, orbitPivot, orbitSpeedAt, orthoZoomShift, zoomAbout, ZOOM_NEAR, type Rig, type V3 } from './navigate3d';
+import { wheelDolly, withOrbitDepth, closeOrbitFactor, orbitAbout, orbitAngles, orbitPivot, orbitSpeedAt, orthoZoomShift, zoomAbout, ZOOM_NEAR, type Rig, type V3 } from './navigate3d';
 
 const sub = (a: V3, b: V3): V3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -57,6 +57,47 @@ describe('zoom to the cursor (report #89)', () => {
   });
 });
 
+describe('perspective wheel navigation through a building', () => {
+  const camera = { position: {x:0,y:0,z:1.6}, target: {x:0,y:6,z:1.6} };
+  const step = Math.exp(.2);
+
+  it('approaches an off-centre wall under the cursor and continues through it without turning around', () => {
+    const wall = {x:1,y:6,z:2};
+    let r: Rig = camera;
+    const before = screen(r, wall);
+    for (let i = 0; i < 20; i++) {
+      const result = wheelDolly(r, wall, step);
+      const next = result.rig;
+      expect(next.position.y).toBeGreaterThan(r.position.y);
+      expect(next.target.y - next.position.y).toBeGreaterThanOrEqual(.99999);
+      expect(next.target.x).toBeCloseTo(next.position.x, 9);
+      expect(next.target.z).toBeCloseTo(next.position.z, 9);
+      if (result.passed) {
+        expect(next.position.y).toBeGreaterThanOrEqual(wall.y);
+        const inside = wheelDolly(next, {x:0,y:80,z:1.6}, step).rig;
+        expect(inside.position.y).toBeGreaterThan(next.position.y);
+        expect(dist(next.position, inside.position)).toBeLessThan(.23);
+        return;
+      }
+      expect(screen(next, wall).x).toBeCloseTo(before.x, 9);
+      expect(screen(next, wall).y).toBeCloseTo(before.y, 9);
+      r = next;
+    }
+    throw Error('Stopped at the wall');
+  });
+
+  it('keeps small trackpad steps proportional through the near transition and reverses smoothly', () => {
+    const point = {x:0,y:1.08,z:1.6};
+    const one = wheelDolly(camera, point, step).rig;
+    let many: Rig = camera;
+    for (let i=0; i<20; i++) many = wheelDolly(many, point, Math.exp(.01)).rig;
+    expect(many.position.y).toBeCloseTo(one.position.y, 9);
+    expect(wheelDolly(one, point, 1/step).rig.position.y).toBeCloseTo(0, 9);
+    expect(wheelDolly(camera, {x:0,y:.25,z:1.6}, step).rig.position.y).toBeCloseTo(.2, 9);
+    expect(wheelDolly(camera, {x:0,y:4000,z:1.6}, 1/step).rig.position).toEqual(camera.position);
+  });
+});
+
 describe('orbit around the selection (report #89)', () => {
   it('turns about the selection\'s middle, else the point under the cursor, else the view\'s own centre', () => {
     expect(orbitPivot({ min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 4, z: 3 } }, { x: 9, y: 9, z: 9 })).toEqual({ x: 1, y: 2, z: 1.5 });
@@ -110,4 +151,20 @@ describe('the orbit\'s speed (forum topic 405, decision 2190)', () => {
     expect(orbitSpeedAt({ orbitSpeed: 0.5, orbitSlowerClose: false }, 2.5)).toBe(0.5);
     expect(orbitSpeedAt({ orbitSpeed: 1, orbitSlowerClose: true }, 30)).toBe(1);
   });
+});
+
+it('replaces a distant target without a perspective jump and keeps repeated close orbits stable', () => {
+  const far = { position: {x:0,y:0,z:2}, target: {x:0,y:900,z:2} };
+  const sample = {x:.4,y:3,z:2.6};
+  let camera: Rig = far;
+  const before = screen(far, sample);
+  for (let i=0; i<24; i++) {
+    const adjusted = withOrbitDepth(camera, sample);
+    expect(adjusted.position).toEqual(camera.position);
+    expect(dist(adjusted.target, adjusted.position)).toBeCloseTo(3, 8);
+    camera = orbitAbout(adjusted, sample, Math.PI / 12, i % 2 ? .02 : -.02);
+    expect(screen(camera, sample).x).toBeCloseTo(before.x, 8);
+    expect(screen(camera, sample).y).toBeCloseTo(before.y, 8);
+  }
+  expect(withOrbitDepth(far, {x:0,y:-1,z:0})).toBe(far);
 });

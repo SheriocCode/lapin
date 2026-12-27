@@ -21,7 +21,7 @@ export type Diff=Record<'added'|'changed'|'removed',Part[]>&{
   replacement?:{hidden:string[];meshes:Original[]}
 }
 export type Mode='before'|'delta'|'after'
-export type Pair={path:string;mounted:string;before:string;after:string;mode:Mode;only:boolean;diff?:Diff;error?:string}
+export type Pair={mark?:string;path:string;mounted:string;before:string;after:string;mode:Mode;only:boolean;diff?:Diff;error?:string}
 export const usePair=create<{pair?:Pair}>(()=>({}))
 export function updatePair(change:Partial<Pick<Pair,'only'|'mode'>>){
   const {pair}=usePair.getState()
@@ -52,12 +52,12 @@ export function options(p:Project,d:DirectDraft) {
   const suggested=d.revision?(frozen?baseline:parent!.id):(drafts.find(x=>x.started<=d.started)??drafts.at(-1))?.id
   return {drafts,frozen,suggested}
 }
-export async function compareWith(p:Project,d:DirectDraft,before:string,after=d.id) {
+export async function compareWith(p:Project,d:DirectDraft,before:string,after=d.id,mark?:string) {
   const path=useSession.getState().doc?.path
   if(!path||useSession.getState().doc?.dirty)return
   endPair()
   const controller=request=new AbortController()
-  const pair:Pair={path,mounted:d.id,before,after,only:false,mode:'delta'}
+  const pair:Pair={path,mounted:d.id,before,after,only:false,mode:'delta',mark}
   usePair.setState({pair})
   showAstra()
   try{

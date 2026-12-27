@@ -4,6 +4,7 @@ import type { Points, ShaderMaterial } from 'three';
 import type { SessionState } from '@lapin/engine/session';
 import { checkDirectPath } from '../workCopy';
 import { decodeCloud } from './viewer/cloud';
+import { draftPlacements, rigid } from './surveyPlacement';
 import { budgets } from './scanSources';
 import type { Project } from './types';
 import { readLayers, visibleSources, emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay } from './cloudOverlay';
@@ -18,6 +19,28 @@ describe('native Astra preview', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     useCloudOverlay.setState(useCloudOverlay.getInitialState(), true);
+  });
+
+  it('applies only matching draft placements to previews and leaves raw samples intact',async()=>{
+    const transform=[0,-1,0,100,1,0,0,-10,0,0,1,5];
+    expect(rigid(transform)).toBe(true);
+    for(const bad of [[],[...transform,1],[-1,...transform.slice(1)],transform.map(x=>x*2),
+      transform.map((x,i)=>i===3?Infinity:x),transform.map((x,i)=>i===10?-1:x)]) expect(rigid(bad)).toBe(false);
+    const source={id:'abc',available:true,scan:{samples:2,points:2},file:'one',bytes:32};
+    const project={...source,references:[{...source,id:'bb'}],direct:[{id:'review',status:'ready',
+      inputSnapshot:{items:[{...source,revision:0,points:2}]},
+      survey:{stations:[{source:source.id,transform}]}}]} as unknown as Project;
+    const map=draftPlacements(project,'review');
+    expect(visibleSources(project,undefined,map)).toEqual([project]);
+    expect(draftPlacements(project,'review','review')).toBeUndefined();
+    expect(draftPlacements(project,'other')).toBeUndefined();
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(sample())));
+    const load=(poses?:Map<string,number[]>)=>readLayers(project.id,'review',[project],
+      new AbortController().signal,vi.fn(),poses);
+    expect(Array.from((await load(map)).xyz)).toEqual([120.5,803,6.5,0,123,801,7,0]);
+    expect(Array.from((await load()).xyz)).toEqual(Array.from(new Float32Array(sample())));
+    project.revision=1;
+    expect(visibleSources(project,undefined,draftPlacements(project,'review'))).toEqual([]);
   });
 
   it('keeps shared coordinates, capacity and a failed reference independent', async () => {

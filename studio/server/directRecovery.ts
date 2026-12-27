@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { carryPending } from './fieldLineage.ts'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -96,6 +97,7 @@ async function restore(store:Store,p:Project,attempt:DirectDraft) {
       recoveredFrom:attempt.id,goal:attempt.goal,context:attempt.context,revision:structuredClone(revision),
       message:'本机已核验点云与工程，并用 Lapin 重新打开。原执行记录与人工编辑均保留，请审查恢复稿。'
     }
+    carryPending(p,restored)
     drafts.unshift(restored)
     try {store.persist()} catch(error){drafts.shift();throw error}
     return id

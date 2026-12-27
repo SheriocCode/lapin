@@ -1,0 +1,47 @@
+.revision-graph {
+  --rev-blue: #468bd1; --rev-green: #219b80;
+  display:flex; flex-direction:column; flex:1; min-height:0; min-width:0;
+  font-size:12px; color:var(--ink); container:revisions / inline-size;
+}
+.revision-graph :is(header,nav,footer),.rev-tools,.rev-head,.rev-search,.rev-trail {
+  display:flex; align-items:center; min-width:0; gap:6px;
+}
+.revision-graph :is(header,footer),.rev-trail {
+  padding:9px 11px; flex:none; font-size:13px;
+}
+.revision-graph footer {border-top:1px solid var(--rule)}
+.revision-graph :is(header,footer) button,.rev-trail button:last-child {margin-left:auto;color:var(--accent)}
+.revision-graph button,.revision-graph a,.rev-trail button {
+  display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  padding:3px; color:inherit; font-size:12px; white-space:nowrap; border-radius:4px;
+}
+.revision-graph :is(button,a):hover,.rev-trail button:hover {background:var(--wash);color:var(--accent)}
+.revision-graph button:disabled {opacity:.5;cursor:wait}
+.revision-graph small,.rev-summary,.rev-tools,.rev-search,.rev-trail {font-size:11px;color:var(--ink-muted)}
+.rev-search {border:1px solid var(--rule);border-radius:4px;margin:0 10px;padding:4px 7px}
+.rev-search:focus-within {border-color:var(--accent)}
+.rev-search input {width:100%;min-width:0;padding:2px;background:none;outline:none;border:none;color:var(--ink);font-size:12px}
+.revision-graph nav {flex-wrap:wrap;gap:0 7px;padding:4px 10px 0;border-bottom:1px solid var(--rule)}
+.revision-graph nav button {border-radius:0;border-bottom:2px solid transparent;padding:7px 2px}
+.revision-graph nav [aria-pressed=true] {border-color:var(--accent);font-weight:600}
+.revision-graph .rev-list {padding:0 5px;flex:1;min-height:0;overflow:auto}
+.rev-row {display:flex;align-items:center;gap:4px;height:76px;border-radius:5px;padding:0 5px}
+.rev-row:hover {background:var(--wash)}
+.rev-row[data-current=true] {background:var(--accent-wash)}
+.rev-row>svg {flex:none;overflow:visible}
+.rev-entry {min-width:0;flex:1}
+.revision-graph .rev-open {display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:left;padding:3px 0}
+.rev-head small {margin-left:auto;flex:none}
+.rev-head [data-status=merged] {color:var(--rev-green)}
+.rev-head [data-status=failed],.rev-tools strong,.rev-trail b {color:var(--accent)}
+.rev-tools {gap:4px;height:22px;white-space:nowrap}
+.rev-tools i {flex:1}
+.rev-tools a {text-decoration:none}
+.rev-tools span,.rev-tools time {overflow:hidden;text-overflow:ellipsis}
+.rev-empty {padding:24px 4px;display:grid;gap:10px;text-align:center;color:var(--ink-muted)}
+.rev-trail {padding:0;font-size:12px}
+@container revisions (max-width:270px) {
+  .rev-tools time, .revision-graph nav small {display:none}
+  .rev-tools {gap:2px}
+  .rev-tools button {font-size:11px}
+}

@@ -7,12 +7,13 @@ import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { labFile, listLabs, runLab } from './labService.ts'
+import { MultiCommission, type MultiProducer } from './multiCommission.ts'
 import { checkInputs } from './scanPreparation.ts'
 import { saveInputs } from './scanInputs.ts'
 import { directConfig } from './directWorkspace.ts'
 import { DirectService, directContext, directCopy } from './direct.ts'
 import { recoverDirect, recoveryBusy } from './directRecovery.ts'
-import { checkpointDirect, reviewBusy, reviewDirect, reviewState } from './directReview.ts'
+import { checkpointDirect, markField, reviewBusy, reviewDirect, reviewState, reviewStation } from './directReview.ts'
 import { directCompare, directDiff } from './directDiff.ts'
 import { serveScanTiles } from './scanTiles.ts'
 import { Store, digestFile } from './store.ts'
@@ -96,10 +97,11 @@ type DevUI = {
   serve(req: IncomingMessage, res: ServerResponse): void
   close(): Promise<void>
 }
-export function createStudio(port:number, store=new Store(), dev?:DevUI) {
+export function createStudio(port:number, store=new Store(), dev?:DevUI, producer?:MultiProducer) {
   const hostname='127.0.0.1:'+port
   const runner=new Runner(store)
   const direct=new DirectService()
+  const multi=new MultiCommission(store,direct,producer)
   let inputCheck:AbortController|undefined
   const slabJobs=new Set<string>()
   const assets=new Map<string,string>()
@@ -127,7 +129,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
         insist(req.headers['x-lapin-studio']==='1','请求无效',403)
         return json(res,await engineAddress())
       }
-      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers(),directEnabled:!!directConfig(),inputLibrary:true})
+      if (key==='/api/state') return json(res,{...store.publicState(),providers:providers(),directEnabled:!!directConfig(),inputLibrary:true,attachInputs:true})
       if (key==='/api/events') {
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'})
         const push=(revision:number)=>res.write('data: '+revision+'\n\n')
@@ -234,7 +236,23 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
       const project=store.project(data.project)
       if(key==='/api/direct/inputs'){
         const digest=store.expectedHash(project,project)
-        return json(res,{canCheck:true,sets:store.data.inputSets?.[project.id]??[],trusted:digest?directConfig()?.digest===digest:undefined})
+        return json(res,{canCheck:true,multi:multi.status(project),sets:store.data.inputSets?.[project.id]??[],trusted:digest?directConfig()?.digest===digest:undefined})
+      }
+      if(key==='/api/direct/multi/authorize')return json(res,multi.authorize(project,data))
+      if(key==='/api/direct/multi/revoke'){
+        multi.revoke(project,data)
+        return json(res,{ok:true})
+      }
+      if(key==='/api/direct/multi/launch'){
+        const cancel=new AbortController()
+        const interrupt=()=>cancel.abort()
+        res.once('close',interrupt)
+        if(res.destroyed)interrupt()
+        try{
+          const id=await multi.launch(project,data,cancel.signal)
+          if(!res.destroyed)return json(res,{id})
+          return
+        }finally{res.off('close',interrupt)}
       }
       if(key==='/api/direct/inputs/save')return json(res,await saveInputs(store,project,data))
       if(key==='/api/direct/inputs/check'){
@@ -252,6 +270,8 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
           inputCheck=undefined
         }
       }
+      if(key==='/api/direct/mark')return json(res,await markField(store,project,data))
+      if(key==='/api/direct/station-review')return json(res,await reviewStation(store,project,data))
       if(key==='/api/direct/review-state')return json(res,reviewState(store,project,data.id))
       if(['/api/direct/recover','/api/direct/review','/api/direct/checkpoint'].includes(key)){
         insist(!reviewBusy(store)&&(key==='/api/direct/recover'||!recoveryBusy(store)),'正在核验其他稿件，请稍候。',409)
@@ -399,6 +419,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI) {
     await closeEditors()
   }
   function shutdown() {
+    multi.clear()
     inputCheck?.abort()
     server.close()
     server.closeAllConnections()

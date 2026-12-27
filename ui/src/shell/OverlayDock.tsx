@@ -12,12 +12,11 @@
  * What the user can drag (the floating command line, the panels) keeps its own freedom; only its default place comes from a dock.
  */
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useUi } from '../app/store';
 import { InPaneContext, PaneContext } from '../app/pane';
-import { useContext } from 'react';
 
 export type DockSlot = 'tf' | 'tl' | 'tb' | 'tc' | 'tr' | 'bl' | 'bc' | 'br';
 export const DOCK_SLOTS: readonly DockSlot[] = ['tf', 'tl', 'tb', 'tc', 'tr', 'bl', 'bc', 'br'];
@@ -46,12 +45,18 @@ export function pickHost(hosts: Record<number, Hosts>, where: { inPane: boolean;
 /** Whether a stack of this natural height must give up its `low` slots in a view of that height. */
 export const squeezes = (stackHeight: number, viewHeight: number, share: number): boolean => stackHeight > viewHeight * share;
 
+// Let the DOM ref own both registration and removal. React 18 StrictMode
+// replays layout effects without detaching refs, so a separate effect cleanup
+// would leave all mounted stacks unregistered until the next pane render.
+function DockStack({ at }: { at: DockSlot }) {
+  const pane = useContext(PaneContext);
+  const ref = useCallback((el: HTMLDivElement | null) => setHost(pane, at, el), [pane, at]);
+  return <div className={`odock odock-${at}`} data-dock={at} ref={ref} />;
+}
+
 /** The stacks of one pane's view area; rendered once in it, empty stacks take no room and no pointer. */
 export function OverlayDocks() {
-  const pane = useContext(PaneContext);
   const root = useRef<HTMLDivElement>(null);
-  const ref = (at: DockSlot) => (el: HTMLElement | null) => setHost(pane, at, el);
-  useLayoutEffect(() => () => { for (const at of DOCK_SLOTS) setHost(pane, at, null); }, [pane]);
   // A stack that would pass its share of the view's height is squeezed: its `low` slots hide (and what is marked `whenSqueezed` shows in
   // their place) until it fits again. Measured with the squeeze off, in one frame, so nothing flickers.
   useEffect(() => {
@@ -83,17 +88,17 @@ export function OverlayDocks() {
   }, []);
   return (
     <div ref={root} className="odocks" data-testid="overlay-docks">
-      <div className="odock odock-tf" data-dock="tf" ref={ref('tf')} />
+      <DockStack at="tf" />
       <div className="odock-top">
-        <div className="odock odock-tl" data-dock="tl" ref={ref('tl')} />
-        <div className="odock odock-tb" data-dock="tb" ref={ref('tb')} />
-        <div className="odock odock-tc" data-dock="tc" ref={ref('tc')} />
-        <div className="odock odock-tr" data-dock="tr" ref={ref('tr')} />
+        <DockStack at="tl" />
+        <DockStack at="tb" />
+        <DockStack at="tc" />
+        <DockStack at="tr" />
       </div>
       <div className="odock-bottom">
-        <div className="odock odock-bl" data-dock="bl" ref={ref('bl')} />
-        <div className="odock odock-bc" data-dock="bc" ref={ref('bc')} />
-        <div className="odock odock-br" data-dock="br" ref={ref('br')} />
+        <DockStack at="bl" />
+        <DockStack at="bc" />
+        <DockStack at="br" />
       </div>
     </div>
   );

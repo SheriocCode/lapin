@@ -47,6 +47,8 @@
 .astra-cloud-options output { width: 41px; text-align: end; font-variant-numeric: tabular-nums; }
 .astra-cloud-options select { margin-inline-start: auto; width: 110px; padding: 3px; }
 .astra-sources { min-width: 0; flex: none; padding: 6px 0; color: var(--ink); border-block: 1px solid var(--rule); }
+.astra-sources > label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; font-size: var(--text-sm); }
+.astra-sources > label select { min-width: 0; flex: 1; color: inherit; background: var(--raised); border: 1px solid var(--rule); padding: 4px; }
 .astra-sources > div { display: flex; align-items: center; min-width: 0; padding: 2px 4px; }
 .astra-sources > div:hover { background: var(--wash); }
 .astra-sources > div > button {
@@ -60,11 +62,8 @@
   color: var(--accent); background: var(--accent-wash);
 }
 .astra-sources svg { width: 14px; height: 14px; flex: none; }
-.astra-sources > div:first-child button:first-child { flex: 1; font-weight: 600; }
+.astra-sources > div:first-child button:first-child { justify-content:flex-start; flex: 1; font-weight: 600; }
 .astra-sources > div:first-child button:first-child small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.astra-cloud-options .astra-sources { max-height: min(46vh, 410px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.astra-cloud-options .astra-sources > div:first-child { position: sticky; top: -6px; background: var(--raised); z-index: 1; }
-.astra-cloud-options .astra-sources > div > button { padding: 4px; border: none; box-shadow: none; }
 .astra-sources > div > button.astra-source-label { flex: 1; flex-direction: column; align-items: stretch; text-align: left; gap: 2px; }
 .astra-source-label span, .astra-source-label small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .astra-sources small { color: var(--ink-muted); font-size: 11px; font-weight: 400; }
@@ -87,6 +86,10 @@
 .ls-inputs input[type=checkbox] { min-height: 0; margin: 0; }
 .ls-inputs label { cursor: pointer; min-height: 30px; }
 .ls-input-record { overflow-wrap: anywhere; }
+.ls-draft-sources > .ls-stack { padding-block: 8px; gap: 6px; }
+.ls-draft-sources .ls-library-list { max-height: 28vh; }
+.ls-draft-sources .ls-input-record { padding: 7px 9px; border-bottom: 1px solid var(--rule); }
+.ls-draft-sources .ls-input-record:last-child { border: 0; }
 .ls-inputs .ls-input-record { padding: 9px 12px; border-bottom: 1px solid var(--rule); }
 .ls-input-record summary { cursor: pointer; }
 .ls-input-record small { display: block; font-variant-numeric: tabular-nums; margin-top: 6px; }

@@ -9,7 +9,7 @@ import { connect, useSession } from './engine/session';
 import { hideSplash, watchStartup } from './app/splash';
 import { startNativeMenu } from './shell/nativeMenuSync';
 import { enter, guardWindowClose, openStartupFile } from './engine/files';
-import { agentsEnabled, pages, showScan, type ScanPage } from './modules/scan/agentState';
+import { agentsEnabled, showScan } from './modules/scan/agentState';
 import { useInterface, withPreset } from './app/interface';
 import './theme.css';
 import { languageReady, startTranslator, setLang } from './i18n';
@@ -41,12 +41,12 @@ if (isGuest()) {
   void connect().then(() => {
     if (detached) return;
     const view = new URLSearchParams(location.search).get('view');
-    if (agentsEnabled && view && Object.hasOwn(pages, view)) {
+    if (agentsEnabled && (view === 'task' || (view && new URLSearchParams(location.search).has('project')))) {
       // Enter the current document, including any unsaved edits. No project.new, no project.open.
       if (localStorage.getItem('lapin.interface') == null)
         useInterface.setState({ ...withPreset('comfortable'), workspace: 'architecture' });
       enter();
-      showScan(view as ScanPage, view === 'task' && new URLSearchParams(location.search).get('workflow') === '1');
+      showScan();
     } else void openStartupFile();
   });
   if (!detached) void guardWindowClose();

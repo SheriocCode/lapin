@@ -1,6 +1,6 @@
 # 用真实委托验证 Scan2BIM
 
-[产品原则](../PRODUCT.md) · [基准证据 B0](B0.md) · [独立直建 B1](B1.md) · [应用内直建 B2](B2.md) · [大厅梯间复核 B2R](B2R.md) · [主入口协作 B3](B3.md) · [开发交接](../docs/ai/development/CURRENT.md)
+[产品原则](../PRODUCT.md) · [基准证据 B0](B0.md) · [独立直建 B1](B1.md) · [应用内直建 B2](B2.md) · [大厅梯间复核 B2R](B2R.md) · [主入口协作 B3](B3.md) · [已知案例的多站建模](MULTI.md) · [开发交接](../docs/ai/development/CURRENT.md)
 
 ## 五组实验
 

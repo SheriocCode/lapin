@@ -7,13 +7,9 @@ import { offsetRoom, settled } from './offsetRoom.mjs'
 
 test('有意错移 45 mm 的原生墙自动复位，保留初检，受人工核对保护，正式版不变', {timeout:210000},async()=>{
   await withStudio(async world=>{
-    const {browser,origin,store,runner,project}=world
+    const {origin,store,runner,project}=world
     const original=await offsetRoom(world)
     const bytes=readFileSync(join(store.runDir(original),'draft.lapin'))
-    const page=await browser.newPage({viewport:{width:1440,height:900}})
-    page.setDefaultTimeout(65000)
-    const errors=[]
-    page.on('pageerror',err=>errors.push(err.message))
     const api=(path,data)=>fetch(origin+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Lapin-Studio':'1'},body:JSON.stringify(data)})
     const request={id:original.id,hash:original.draftHash}
     assert.equal((await api('refine',{...request,hash:'stale'})).status,409)
@@ -28,18 +24,13 @@ test('有意错移 45 mm 的原生墙自动复位，保留初检，受人工核�
       runner.action(current,'pause')
     }
     store.on('changed',pauseBeforeTrial)
-    await page.goto(origin+'/?view=task&run='+original.id)
-    await page.locator('.ls-refineBody').getByRole('button',{name:'自查并试修'}).click()
-    await page.getByRole('button',{name:'跟随 Agent',exact:true}).click()
-    await page.getByRole('button',{name:'停止跟随',exact:true}).waitFor()
-    assert.match(await page.locator('.ls-liveModel:visible').first().innerText(),/初检模型/)
-    const live=store.data.runs[0]
+    const live=runner.refine(original,original.draftHash,'local',false)
+    for(let i=0;i<600&&['queued','running'].includes(live.status);i++)await new Promise(res=>setTimeout(res,100))
     assert.equal(live.status,'paused')
     const endpoint=origin+'/api/runs/'+live.id+'/progress/'
     assert.equal((await fetch(endpoint+'0/mesh.json')).status,200)
     assert.equal((await fetch(endpoint+'1/mesh.json')).status,404)
     runner.action(live,'resume')
-    await page.locator('.ls-runPanel .ls-outcome').getByText('保留稿已重开复测').waitFor()
     const r=await settled(runner,store.data.runs[0])
     assert.equal(original.status,'superseded')
     assert.equal(original.replacedBy,r.id)
@@ -58,13 +49,6 @@ test('有意错移 45 mm 的原生墙自动复位，保留初检，受人工核�
     assert.match(await (await fetch(url+'handoff.md')).text(),/第 1 轮/)
     assert.equal((await (await fetch(url+'audit.json')).json()).verified,true)
     assert.equal((await fetch(url+'alternatives/O003/mesh.json')).status,404)
-    await page.getByRole('button',{name:'初检',exact:true}).click()
-    await page.locator('.ls-initialNotice').click()
-    await page.locator('.ls-notable').click()
-    await page.locator('.ls-profile:visible').first().waitFor()
-    await page.locator('.ls-panelTabs').getByText('执行过程').click()
-    await page.locator('.ls-round:visible').first().locator('summary').click()
-    await page.locator('.ls-round[open]:visible').getByText(/固定采样点/).first().waitFor()
     store.inspect(r,r.draftHash,'W001',true,'保留此墙')
     const rerun=runner.refine(r,r.draftHash,'local',false,['W001'],1)
     assert.throws(()=>runner.refine(r,r.draftHash,'local',false))
@@ -83,6 +67,5 @@ test('有意错移 45 mm 的原生墙自动复位，保留初检，受人工核�
     assert.equal(rerun.status,'review')
     assert.deepEqual(readFileSync(join(store.runDir(original),'draft.lapin')),bytes)
     assert.equal(project.versions.length,0)
-    assert.deepEqual(errors,[])
   })
 })

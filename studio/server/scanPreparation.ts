@@ -9,8 +9,8 @@ import type { Store } from './store.ts'
 
 // A local check has no model capability. Its only consumer is a server-side
 // reader. Never accept a directory, a command, or extra files from the browser.
-function resolveSelection(store:Store,p:Project,data:Record<string,unknown>) {
-  insist(data.project===p.id&&data.scope==='local-check'&&
+function resolveSelection(store:Store,p:Project,data:Record<string,unknown>,scope:'local-check'|'local-draft') {
+  insist(data.project===p.id&&data.scope===scope&&
     Object.keys(data).every(k=>['project','inputSet','scope','selection'].includes(k)),'请确认本次仅在本机核验。',403)
   const set=store.data.inputSets?.[p.id]?.find(s=>s.id===data.inputSet)
   insist(set&&set.scope==='local','此工程没有这份清单。',404)
@@ -50,13 +50,13 @@ function resolveSelection(store:Store,p:Project,data:Record<string,unknown>) {
 }
 
 export async function withLocalInputs<T>(store:Store,p:Project,data:Record<string,unknown>,signal:AbortSignal,
-  consume:(work:string,signal:AbortSignal)=>Promise<T>) {
+  consume:(work:string,signal:AbortSignal)=>Promise<T>,scope:'local-check'|'local-draft'='local-check') {
   let base:string|undefined
   let root:string|undefined
   try {
     signal.throwIfAborted()
     root=realpathSync.native(store.dir)
-    const choices=resolveSelection(store,p,data)
+    const choices=resolveSelection(store,p,data,scope)
     const space=await statfs(root,{bigint:true})
     const bytes=choices.reduce((n,c)=>n+BigInt(c.entry.bytes),0n)
     insist(space.bavail*space.bsize>bytes,'工作区磁盘空间不足，无法创建本机核验副本。',409)

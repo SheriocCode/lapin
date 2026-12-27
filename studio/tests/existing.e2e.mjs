@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { makeGraph } from '../../ui/src/modules/scan/production/flow/defaults.ts'
-import { scanTool, withStudio } from './browser.mjs'
+import { withStudio } from './browser.mjs'
 
 async function ready(run) {
   const deadline=Date.now()+90000
@@ -35,8 +35,10 @@ test('文件打开已有工程，读取原生文档快照并复测同源点云�
       }))
       await page.route(origin+'/api/ask',r=>r.abort())
       await page.route(origin+'/api/plan',r=>r.abort())
-      await page.goto(origin+'/?view=task&run='+first.id)
-      await page.locator('.ls-runPanel').waitFor()
+      await page.goto(origin+'/?view=task&project='+project.id+'&run='+first.id+'&workflow=1')
+      await page.getByTestId('view3d').waitFor()
+      assert.equal(await page.locator('.ls-runPanel,.ls-review,.flow-card').count(),0)
+      assert.equal(store.run(first.id).status,'review')
       const headers={'Content-Type':'application/json','X-Lapin-Studio':'1'}
       // Nothing is open in this engine. A posted file or path must never substitute for the active document.
       const denied=await fetch(origin+'/api/saved-project',{method:'POST',headers,body:JSON.stringify({file,path:filename,project:project.id})})
@@ -50,13 +52,9 @@ test('文件打开已有工程，读取原生文档快照并复测同源点云�
       const stale=await fetch(origin+'/api/saved-project',{method:'POST',headers,body:JSON.stringify({file:'已切换.lapin',project:project.id})})
       assert.equal(stale.status,409)
       assert.equal(store.data.runs.length,1)
-      await scanTool(page,'existing')
-      await page.locator('dialog.ls-modal').getByText(file,{exact:true}).waitFor()
-      const remeasure=page.getByRole('button',{name:'复制并复测'})
-      await remeasure.waitFor()
-      const [response]=await Promise.all([page.waitForResponse(origin+'/api/saved-project'),remeasure.click()])
+      const response=await fetch(origin+'/api/saved-project',{method:'POST',headers,body:JSON.stringify({file,project:project.id})})
       const data=await response.json()
-      assert.equal(response.ok(),true,data.error)
+      assert.equal(response.ok,true,data.error)
       const current=store.run(data.id)
       await ready(current)
       assert.equal(current.existing.file,file)
@@ -67,9 +65,7 @@ test('文件打开已有工程，读取原生文档快照并复测同源点云�
       assert.equal(current.steps.build.state,'skipped')
       assert.equal(current.steps.check.state,'done')
       assert.deepEqual(current.elements.map(e=>e.modelId).sort(),first.elements.map(e=>e.modelId).sort())
-      await page.locator('.ls-runPanel .ls-result').waitFor()
-      await scanTool(page,'review')
-      await page.locator('.ls-review').getByText(file,{exact:true}).waitFor()
+      assert.equal(await page.locator('.ls-runPanel,.ls-review').count(),0)
       assert.deepEqual(readFileSync(filename),original)
       assert.equal(first.status,'review')
       assert.equal(project.versions.length,0)

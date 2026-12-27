@@ -6,29 +6,7 @@ import { test } from 'node:test'
 
 // Exercise a real Lapin host with a private user directory and a synthetic
 // document. No real scan, external service, or existing workspace is involved.
-async function command(url: string, method: string, params: Record<string, unknown>) {
-  const socket = new WebSocket(url)
-  socket.binaryType = 'arraybuffer'
-  let timeout: NodeJS.Timeout | undefined
-  try {
-    await new Promise<void>((done, fail) => {
-      timeout = setTimeout(() => fail(new Error(method + ' timed out')), 30000)
-      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method, params }))
-      socket.onerror = socket.onclose = () => fail(new Error(method + ' disconnected'))
-      socket.onmessage = ({data}) => {
-        const bytes = Buffer.from(data)
-        const reply = JSON.parse(bytes.toString('ascii', 0, 4) === 'LPF1'
-          ? bytes.toString('utf8', 8, 8 + bytes.readUInt32LE(4)) : bytes.toString('utf8'))
-        if (reply.event || reply.id !== 1) return
-        if (reply.error) fail(new Error(reply.error))
-        else done()
-      }
-    })
-  } finally {
-    clearTimeout(timeout)
-    socket.close()
-  }
-}
+import { command } from './nativeCommand.ts'
 
 test('only the clean, local Lapin document in the current session can enter project review', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'lapin-saved-'))

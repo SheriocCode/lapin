@@ -88,8 +88,8 @@ import { SheetView } from './viewport/SheetView';
 import { ScheduleView } from './viewport/ScheduleView';
 import { GuestBar, JoinDialog, JoinGate, PresenceReporter, ShareDialog } from './shell/Sharing';
 import { isGuest } from './engine/share';
-import { AgentBar, AgentDock, AgentStatus, ScanWorkspace } from './modules/scan/agentSlots';
-import { agentsEnabled, scanColumns, scanPage } from './modules/scan/agentState';
+import { AgentBar, AgentDock, ScanWorkspace } from './modules/scan/agentSlots';
+import { agentsEnabled, scanColumns } from './modules/scan/agentState';
 import { connect } from './engine/session';
 import { dropPackage, packageOf } from './platform/extensions/sideload';
 import { AskBox } from './shell/AskBox';
@@ -176,7 +176,6 @@ function StatusBar() {
   const units = useStandards((s) => s.units);
   const connected = useSession((s) => s.connected);
   const elements = useSession((s) => s.render.size);
-  const inScan = useUi((s) => agentsEnabled && !!scanPage(s.view));
   const doc = useSession((s) => s.doc);
   const parts = useInterface((s) => s.parts);
   const soundsOn = usePrefs((p) => p.tactileSounds);
@@ -204,23 +203,22 @@ function StatusBar() {
       <UpdatingChip />
       {merged && <CadPrompt inline />}
       {parts.hud === 'status' && <span className="status-hud">{facts.level} <span className="accent">{facts.elevation}</span> · {facts.view}</span>}
-      <AgentStatus />
       <CursorCoords />
       <NavStyleMenu />
-      {healthOn && !inScan && <HealthRadar />}
+      {healthOn && <HealthRadar />}
       {/* Shown only while the sounds are on (Preferences → General → Flow extras): a click mutes them. */}
       {soundsOn && <button type="button" className="status-link sound-toggle" data-testid="sound-toggle"
         title="Tactile sounds on: click to mute" aria-label="Mute tactile sounds"
         onClick={toggleTactileSounds}><Volume2 size={12} /></button>}
-      {(!inScan || doc?.dirty) && <span className="status-file" title={`${projectTitle(doc?.path)}${doc?.dirty ? ' · unsaved' : ''}`}>{projectTitle(doc?.path)}{doc?.dirty ? ' · unsaved' : ''}</span>}
+      {<span className="status-file" title={`${projectTitle(doc?.path)}${doc?.dirty ? ' · unsaved' : ''}`}>{projectTitle(doc?.path)}{doc?.dirty ? ' · unsaved' : ''}</span>}
       <CdeServerStatus />
       <ReferencesStatus />
       <RenderLinksStatus />
       {statusItems().map((S, i) => <S key={i} />)}
       <StatusQuick />
-      {!inScan && <span>{elements} elements</span>}
+      {<span>{elements} elements</span>}
       <button type="button" className="status-link" title="The project's units: change them in Drafting standards → Project" onClick={() => openStandards('project')}>Units: {unitLabel(units) || units}</button>
-      {!merged && !inScan && <><span className="grow" /><span className="mods" title={`${productInfo.name} · ${modules.map((m) => m.id).join(' · ')}`}>{productInfo.name} · {modules.map((m) => m.id).join(' · ')}</span></>}
+      {!merged && <><span className="grow" /><span className="mods" title={`${productInfo.name} · ${modules.map((m) => m.id).join(' · ')}`}>{productInfo.name} · {modules.map((m) => m.id).join(' · ')}</span></>}
     </footer>
   );
 }
@@ -698,7 +696,7 @@ function Workspace() {
   useOpenPropsOnSelect();
   const Dialog = open ? dialog(open, shareDialogs) : null;
   const panels = usePanels();
-  const inScan = useUi(s => agentsEnabled && !!scanPage(s.view));
+  const inScan = useUi(s => agentsEnabled && s.tab === 'scanAgent');
   const [, resized] = useState(0);
   useEffect(() => {
     if (!inScan) return;
@@ -714,6 +712,7 @@ function Workspace() {
       {/* The optional layout's parts (app/layoutStyle.ts): nothing is drawn while it is off. */}
       <LayoutSlot at="aboveRibbon" />
       <Ribbon />
+      <SafeModeBand />
       <ToolTipHost />
       <LayoutSlot at="underRibbon" />
       {/* The tool rails at the window's edges (decision 2430): the quick tools at the far left, the general tools at the far right. */}
@@ -764,6 +763,7 @@ function ViewWindow() {
   const Dialog = open ? dialog(open) : null;
   return (
     <div className="workspace view-window">
+      <SafeModeBand />
       <main className="views"><PaneBody i={0} /></main>
       {Dialog && <PartBoundary part={`Dialog ${open}`} overlay onClose={() => useUi.setState({ dialog: null })} resetKey={open}><Dialog /></PartBoundary>}
       <AskBox />
@@ -818,7 +818,7 @@ export function App() {
   }, [screen, doc, doc?.path, doc?.dirty, lang]);
   if (screen === 'join') return <JoinGate onJoin={() => void connect()} />;
   // The start screen asks in Lapin's own box too (New project over unsaved changes, decision 1820).
-  return <>{screen === 'start' ? <><StartScreen /><AskBox /></> : role === 'view' ? <ViewWindow /> : isGuest() ? <Workspace /> : <ScanWorkspace><Workspace /></ScanWorkspace>}<SafeModeBand /><EngineNotice /><BusyOverlay /><ContextMenuHost /><QuadPanel /></>;
+  return <>{screen === 'start' ? <><StartScreen /><AskBox /><SafeModeBand /></> : role === 'view' ? <ViewWindow /> : isGuest() ? <Workspace /> : <ScanWorkspace><Workspace /></ScanWorkspace>}<EngineNotice /><BusyOverlay /><ContextMenuHost /><QuadPanel /></>;
 }
 
 /**

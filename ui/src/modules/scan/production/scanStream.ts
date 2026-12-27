@@ -3,14 +3,15 @@ import { PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin
 import type { DisplayQuality, LodCamera } from '@lapin/viewport/lod'
 import { checkDirectPath } from '../workCopy'
 import { readLayers, useCloudOverlay } from './cloudOverlay'
+import { placedBox, placePoints, type Placements } from './surveyPlacement'
 import type { ScanSource } from './types'
 
 type Index = { min:number[]; step:number[]; size:number; intensityRange:[number,number]; nodes:[string,number][] }
-type Resource = { url:string; index:Index; tree:Hierarchy; counts:Map<string,number> }
+type Resource = { url:string; index:Index; tree:Hierarchy; counts:Map<string,number>; placement?:number[] }
 export type Stream = { resources:Map<string,Resource>; fallback:()=>void }
 
 // Same cube ordering and grid spacing as Lapin.PointClouds.PointStore v1.
-export function hierarchy(index:Index,s:ScanSource):Hierarchy {
+export function hierarchy(index:Index,s:ScanSource,placement?:number[]):Hierarchy {
   const scan=s.scan!
   const nodes=index.nodes.map(([name,count]):NodeRow=>{
     let [x,y,z]=index.min, size=index.size
@@ -21,13 +22,13 @@ export function hierarchy(index:Index,s:ScanSource):Hierarchy {
       if(k&2)y+=size
       if(k&1)z+=size
     }
-    return [name,count,x,y,z,x+size,y+size,z+size,size/128]
+    return [name,count,...placedBox([x,y,z,x+size,y+size,z+size],placement),size/128]
   })
-  return {id:s.id,nodes,points:scan.points,box:scan.bounds,core:scan.core,intensityRange:index.intensityRange,
+  return {id:s.id,nodes,points:scan.points,box:placedBox(scan.bounds,placement),core:scan.core&&placedBox(scan.core,placement),intensityRange:index.intensityRange,
     color:scan.hasColor,intensity:true,classification:true}
 }
 
-export function unpack(id:string,names:string[],data:ArrayBuffer,index:Index,counts:Map<string,number>):Tile[] {
+export function unpack(id:string,names:string[],data:ArrayBuffer,index:Index,counts:Map<string,number>,placement?:number[]):Tile[] {
   let at=0
   const bytes=new DataView(data)
   const tiles=names.map(name=>{
@@ -40,6 +41,7 @@ export function unpack(id:string,names:string[],data:ArrayBuffer,index:Index,cou
       colors[i]=bytes.getUint8(rgb)<<16|bytes.getUint8(rgb+1)<<8|bytes.getUint8(rgb+2)
       values[i]=bytes.getUint16(at+15*n+2*i,true)|bytes.getUint8(at+17*n+i)<<16
     }
+    if(placement)placePoints(positions,3,placement)
     at+=18*n
     return {link:id,name,positions,colors,values}
   })
@@ -54,7 +56,7 @@ async function request(url:string,signal:AbortSignal) {
 }
 
 export async function readDisplay(project:string,draft:string|undefined,sources:ScanSource[],signal:AbortSignal,
-  report:(msg:string)=>void,fallback:()=>void,previewOnly:boolean) {
+  report:(msg:string)=>void,fallback:()=>void,previewOnly:boolean,placements?:Placements) {
   const large=sources.some(s=>s.scan!.points>s.scan!.samples)||sources.reduce((n,s)=>n+s.scan!.points,0)>2_000_000
   if(large&&!previewOnly){
     if(draft)await checkDirectPath(project,draft)
@@ -63,7 +65,9 @@ export async function readDisplay(project:string,draft:string|undefined,sources:
       for(const s of sources){
         const url='/api/projects/'+project+'/scans/'+s.id+'/tiles'
         const index:Index=await (await request(url,signal)).json()
-        resources.set(s.id,{url,index,tree:hierarchy(index,s),counts:new Map(index.nodes)})
+        const placement=placements?.get(s.id)
+        if(placements&&!placement)throw Error('本稿缺少该站的坐标变换。')
+        resources.set(s.id,{url,index,tree:hierarchy(index,s,placement),counts:new Map(index.nodes),placement})
       }
       return {resources,fallback}
     } catch {
@@ -71,7 +75,7 @@ export async function readDisplay(project:string,draft:string|undefined,sources:
       report('分块索引缺失，已切换为抽样预览。可在点云资料中重建索引。')
     }
   }
-  return readLayers(project,draft,sources,signal,report)
+  return readLayers(project,draft,sources,signal,report,placements)
 }
 
 export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,standalone:boolean,invalidate:()=>void) {
@@ -86,7 +90,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
         const res=await request(source.url+'?nodes='+names.join(','),abort.signal)
         const data=await res.arrayBuffer()
         abort.signal.throwIfAborted()
-        return unpack(id,names,data,source.index,source.counts)
+        return unpack(id,names,data,source.index,source.counts,source.placement)
       } catch {
         if(!abort.signal.aborted){abort.abort();stream.fallback()}
         return []
@@ -121,6 +125,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
     if(host)host.dataset.directCloud=String(count)
     useCloudOverlay.setState({drawn:count})
   }
+  layer.group.name='astra-scan-preview'
   scene.add(layer.group)
   sync()
   return ()=>{
