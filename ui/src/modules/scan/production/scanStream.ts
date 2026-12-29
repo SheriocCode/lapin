@@ -1,6 +1,8 @@
 import { studioFetch } from '../../../engine/studio'
 import { Box3, Vector3, type Camera, type Scene } from 'three'
-import { PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
+import { densityPolicy, insideCut } from './cloudDensity'
+import { useClip3d } from '@lapin/viewport/section3d'
+import { pointBudget, PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
 import type { DisplayQuality, LodCamera } from '@lapin/viewport/lod'
 import { checkDirectPath } from '../workCopy'
 import { readLayers, useCloudOverlay } from './cloudOverlay'
@@ -112,25 +114,43 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
       overlay:{opacity:style.opacity,through:style.through,mono:style.color==='mono'},
     })))
   }
-  const stop=useCloudOverlay.subscribe((s,prev)=>{if(s.style!==prev.style)sync()})
-  const drawn=new Map<string,number>()
-  layer.onStatus=(id,state)=>{if(state.drawn!=null)drawn.set(id,state.drawn)}
-  let last=-1
-  scene.userData.lapinSurveyUpdate=(camera:Camera,lod:LodCamera,quality:DisplayQuality,ratio:number)=>{
+  const stop=useCloudOverlay.subscribe((s,prev)=>{
+    if(s.style!==prev.style)sync()
+    if(s.density!==prev.density||s.limit!==prev.limit)invalidate()
+  })
+  const stats=new Map<string,{drawn:number;wanted:number;limited:boolean}>()
+  layer.onStatus=(id,state)=>{
+    if(state.drawn!=null)stats.set(id,{drawn:state.drawn,wanted:state.wanted??0,limited:!!state.limited})
+  }
+  let last='',settle:ReturnType<typeof setTimeout>|undefined
+  scene.userData.lapinSurveyUpdate=(camera:Camera,lod:LodCamera,quality:DisplayQuality,ratio:number,moving=false)=>{
     if(abort.signal.aborted)return
+    if(moving){
+      clearTimeout(settle)
+      settle=setTimeout(()=>{settle=undefined;invalidate()},180)
+    }
+    const {density,limit}=useCloudOverlay.getState()
+    const active=moving||settle!==undefined
+    const policy=densityPolicy(density,limit,pointBudget(quality),active)
+    const {planes}=useClip3d.getState()
     layer.setPixelRatio(ratio)
-    layer.update(camera,lod,quality)
-    const count=[...drawn.values()].reduce((a,b)=>a+b,0)
-    if(last===count)return
-    last=count
+    layer.update(camera,lod,quality,false,{...policy,intersects:planes.length?box=>insideCut(box,planes):undefined})
+    if(stats.size!==resources.size)return
+    let count=0,wanted=0,limited=false
+    for(const row of stats.values()){count+=row.drawn;wanted+=row.wanted;limited||=row.limited}
+    const detail={budget:policy.budget,full:policy.full,moving:active,wanted,limited}
+    const key=[count,wanted,limited,active,policy.budget,policy.full].join('/')
+    if(last===key)return
+    last=key
     if(host)host.dataset.directCloud=String(count)
-    useCloudOverlay.setState({drawn:count})
+    useCloudOverlay.setState({drawn:count,detail})
   }
   layer.group.name='astra-scan-preview'
   scene.add(layer.group)
   sync()
   return ()=>{
     abort.abort()
+    clearTimeout(settle)
     stop()
     delete scene.userData.lapinSurveyUpdate
     if(scene.userData.lapinSurveyFit===bounds)delete scene.userData.lapinSurveyFit

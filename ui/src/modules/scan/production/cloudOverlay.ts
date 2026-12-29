@@ -1,3 +1,4 @@
+import type { Density, DetailState } from './cloudDensity'
 import { studioFetch } from '../../../engine/studio'
 import { create } from 'zustand';
 import { Box3, Vector3, type Scene } from 'three';
@@ -22,10 +23,14 @@ export const useCloudOverlay = create<{
   layers?: Layers;
   rawDraft?: string;
   framed?: string;
+  density: Density;
+  limit: number;
+  detail?: DetailState;
   drawn?: number;
   preview?: Preview;
   style: Appearance;
 }>(() => ({
+  density: 'auto', limit: 300,
   style: { color: 'height', size: 2, opacity: .75, through: false },
 }));
 

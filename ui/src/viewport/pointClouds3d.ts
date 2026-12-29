@@ -73,7 +73,14 @@ export const CLASS_NAMES: Record<number, string> = {
   15: 'Transmission tower', 16: 'Wire connector', 17: 'Bridge deck', 18: 'High noise',
 };
 
-interface Choice { names: string[]; points: number }
+interface Choice { names: string[]; points: number; limited?: boolean }
+
+/** Optional per-overlay policy. Document point-cloud links use the native defaults. */
+export interface TileDetail {
+  budget: number;
+  spacing?: number;
+  intersects?: (box: THREE.Box3) => boolean;
+}
 
 /**
  * The nodes to draw: from the root, nearest first, each in the frustum; a node's children too while its spacing covers
@@ -104,11 +111,12 @@ export function chooseNodes(nodes: readonly NodeRow[], cam: LodCamera, inView: (
     queue[best] = queue[queue.length - 1];
     queue.pop();
     if (!inView(n)) continue;
-    if (out.points + n[1] > budget && out.names.length > 0) break;
+    if (out.points + n[1] > budget && out.names.length > 0) { out.limited = true; break; }
+    if (n[1] > budget) out.limited = true; // The indivisible root is always needed.
     out.names.push(n[0]);
     out.points += n[1];
     const px = n[8] * ppmOf(n);
-    if (px <= pointPx * 0.75) continue;
+    if (pointPx > 0 && px <= pointPx * 0.75) continue;
     for (const c of children.get(n[0]) ?? []) queue.push({ n: c, px: c[8] * ppmOf(c) });
   }
   return out;
@@ -239,7 +247,7 @@ export class PointCloudLayer {
   /** The drawing's pixels per CSS pixel (lower while the camera moves, decision 1229): a point keeps its size on screen. */
   private pixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   /** Called when a cloud's state changes (its index's progress, its points drawn), for the panels. */
-  onStatus: (id: string, status: { state: string; stage?: string; done?: number; error?: string; drawn?: number }) => void = () => undefined;
+  onStatus: (id: string, status: { state: string; stage?: string; done?: number; error?: string; drawn?: number; wanted?: number; limited?: boolean }) => void = () => undefined;
 
   constructor(private readonly source: CloudSource, private readonly invalidate: () => void) {
     this.group.name = 'point-clouds';
@@ -350,9 +358,9 @@ export class PointCloudLayer {
   }
 
   /** A frame: the nodes in view chosen for every cloud, those here shown, those missing asked for. */
-  update(camera: THREE.Camera, lod: LodCamera, quality: DisplayQuality, browser = false): void {
+  update(camera: THREE.Camera, lod: LodCamera, quality: DisplayQuality, browser = false, detail?: TileDetail): void {
     this.frameNo++;
-    this.budget = pointBudget(quality, browser);
+    this.budget = detail?.budget ?? pointBudget(quality, browser);
     camera.updateMatrixWorld();
     const m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.lastFrustum.setFromProjectionMatrix(m);
@@ -360,7 +368,10 @@ export class PointCloudLayer {
     let left = this.budget;
     for (const c of shown) {
       const share = Math.max(100_000, Math.round(left / Math.max(1, shown.length - shown.indexOf(c))));
-      const choice = chooseNodes(c.hierarchy!.nodes, lod, (n) => this.lastFrustum.intersectsBox(c.boxes.get(n[0])!), share, c.spec.pointSize);
+      const choice = chooseNodes(c.hierarchy!.nodes, lod, (n) => {
+        const box = c.boxes.get(n[0])!;
+        return this.lastFrustum.intersectsBox(box) && (!detail?.intersects || detail.intersects(box));
+      }, share, detail?.spacing ?? c.spec.pointSize);
       left -= Math.min(choice.points, share);
       const wanted = new Set(choice.names);
       let drawn = 0;
@@ -371,7 +382,7 @@ export class PointCloudLayer {
       const missing = choice.names.filter((n) => !c.tiles.has(n) && !c.loading.has(n));
       this.fetch(c, missing);
       this.evict(c, c.spec.overlay ? share : this.budget);
-      this.onStatus(c.spec.id, { state: 'ready', drawn });
+      this.onStatus(c.spec.id, { state: 'ready', drawn, ...(detail && { wanted: choice.points, limited: !!choice.limited }) });
     }
   }
 

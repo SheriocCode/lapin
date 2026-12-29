@@ -41,6 +41,15 @@ describe('the nodes a frame draws', () => {
     expect(c.names).toContain('r7');
   });
 
+  it('can request every visible depth even when the spacing is subpixel and report saturation', () => {
+    const all = chooseNodes(tree(), far, () => true, 12_200, 0);
+    expect(all.names).toHaveLength(17);
+    expect(all.points).toBe(12_200);
+    expect(all.limited).toBeFalsy();
+    expect(chooseNodes(tree(), far, () => true, 12_199, 0).limited).toBe(true);
+    expect(chooseNodes(tree(), far, n => !n[0].startsWith('r0'), 12_200, 0).points).toBe(6_600);
+  });
+
   it('draws fewer points in a browser and at the fast quality', () => {
     expect(pointBudget('balanced', true)).toBeLessThan(pointBudget('balanced'));
     expect(pointBudget('fast')).toBeLessThan(pointBudget('precise'));
