@@ -4,19 +4,21 @@ import { useCamera, type Vec3 } from '@lapin/viewport/camera'
 import { useSectionBox } from '@lapin/viewport/sectionBox'
 import { restoreCamera } from '@lapin/viewport/viewState3d'
 import { useCloudOverlay, visibleSources } from './cloudOverlay'
-import { draftPlacements, placedBox, sampleFrame, sameSampleFrame } from './surveyPlacement'
+import { displayPlacements } from './displayClouds'
+import { placedBox, sampleFrame, sameSampleFrame } from './surveyPlacement'
 import { currentFloor } from './reviewFloors'
 import { sourcesOf } from './scanSources'
 import type { DirectDraft, FieldMark, Project } from './types'
 
 export type Address={p:Project;draft:DirectDraft}
 export function placedStations({p,draft}:Address){
-  const placements=draftPlacements(p,draft.id)
+  const placements=displayPlacements(p,draft.id)
   const all=sourcesOf(p)
   return draft.inputSnapshot?.items.map((item,i)=>{
     const source=all.find(s=>s.id===item.id)
     const matrix=placements?.get(item.id)
-    const bounds=source?.available&&!source.error&&source.scan?.samples&&matrix?placedBox(source.scan.core,matrix):undefined
+    const bounds=source?.available&&!source.error&&source.scan?.samples&&
+      (draft.matchingSources?.includes(item.id)??(source.revision??0)===item.revision)?placedBox(source.scan.core,matrix):undefined
     const record=draft.stationReview?.find(s=>s.source===item.id)
     return {item,number:i+1,bounds,record}
   })??[]
@@ -26,9 +28,9 @@ export function placedStations({p,draft}:Address){
 export function useStation({p,draft}:Address){
   const layers=useCloudOverlay(s=>s.layers)
   const visible=useCloudOverlay(s=>s.visibility?.project===p.id&&s.visibility.on)
-  const raw=useCloudOverlay(s=>s.rawDraft===draft.id)
-  if(!draft.survey||!visible||raw)return
-  const list=visibleSources(p,layers,draftPlacements(p,draft.id))
+  useCloudOverlay(s=>s.temporary)
+  if(!draft.survey||!visible)return
+  const list=visibleSources(p,layers)
   if(list.length===1)return placedStations({p,draft}).find(s=>s.item.id===list[0].id)
 }
 export function displayStation(a:Address,source?:string,fit=false){
@@ -37,7 +39,7 @@ export function displayStation(a:Address,source?:string,fit=false){
   if(source&&!station?.bounds){notify('本站资料或定位已变化，请先核对资料。');return false}
   const project=a.p.id
   const ids=new Set(stations.map(s=>s.item.id))
-  useCloudOverlay.setState({visibility:{project,on:true},rawDraft:undefined,
+  useCloudOverlay.setState({visibility:{project,on:true},
     layers:{project,hidden:sourcesOf(a.p).filter(s=>!ids.has(s.id)).map(s=>s.id),solo:source}})
   if(fit){
     const boxes=stations.flatMap(s=>s.bounds&&(!source||s===station)?[s.bounds]:[])
@@ -59,7 +61,7 @@ export function snapshot(point:FieldMark['point'],selection:string[],source?:str
     cut:box?{min:box.min,max:box.max,rot:box.rot??0,hidden}:undefined}
 }
 export function sampleAvailable({p,draft}:Address,m:Pick<FieldMark,'source'|'sample'>){
-  return !m.sample||!!m.source&&sameSampleFrame(sampleFrame(p,draft,m.source),m.sample)
+  return !m.sample||!!m.source&&!displayPlacements(p,draft.id)?.has(m.source)&&sameSampleFrame(sampleFrame(p,draft,m.source),m.sample)
 }
 
 export function markText(m:FieldMark){
@@ -76,7 +78,7 @@ export function revisit(a:Address,m:FieldMark){
   }
   if(m.sample){
     const project=a.p.id
-    useCloudOverlay.setState({visibility:{project,on:true},rawDraft:undefined,layers:{project,hidden:[],solo:m.source}})
+    useCloudOverlay.setState({visibility:{project,on:true},layers:{project,hidden:[],solo:m.source}})
   }else if(m.source&&(!a.draft.survey||!displayStation(a,m.source))){
     useCloudOverlay.setState({visibility:{project:a.p.id,on:false}})
   }

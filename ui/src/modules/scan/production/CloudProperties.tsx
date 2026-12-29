@@ -5,7 +5,6 @@ import { showTool } from '../agentState'
 import { api } from './runtime'
 import { useCloudOverlay } from './cloudOverlay'
 import { displayPlacements,loadResult,useDisplayProject } from './displayClouds'
-import { draftPlacements } from './surveyPlacement'
 import { sourcesOf,sourceState } from './scanSources'
 import type { EngineeringProject,Project,ScanSource } from './types'
 
@@ -31,9 +30,8 @@ function Properties({engineering,base,draft,s,refresh}:{engineering:EngineeringP
   const [target,select]=useState('')
   const [confirm,ask]=useState('')
   const path=s.output??engineering.paths?.[s.id]
-  const raw=useCloudOverlay(state=>state.rawDraft)
-  const temporary=useCloudOverlay(state=>state.temporary)
-  const matrix=displayPlacements(useDisplayProject(base),draft,raw)?.get(s.id)
+  useCloudOverlay(state=>state.temporary)
+  const matrix=displayPlacements(useDisplayProject(base),draft)?.get(s.id)
   const results=useCloudOverlay(state=>state.results)
   const files=results?.project===base.id?results.items.filter(f=>f.file.split('.').pop()?.toLowerCase()===s.file.split('.').pop()?.toLowerCase()):[]
   const options=[...files.map(f=>({id:f.id,name:f.output!,args:{output:f.id,preview:f.previewId}})),
@@ -59,7 +57,7 @@ function Properties({engineering,base,draft,s,refresh}:{engineering:EngineeringP
       <dt>坐标系</dt><dd>{s.scan?.crs||'未声明'}</dd>
       <dt>文件范围</dt><dd>{s.scan?.bounds.map(n=>n.toFixed(3)).join(' / ')}</dd>
       <dt>索引</dt><dd>{s.tilesMissing?'分块异常':sourceState(s)}</dd>
-      <dt>视口位置</dt><dd>{matrix?temporary?.project===base.id&&temporary.draft===draft&&temporary.matrices.get(s.id)?.matrix===matrix?'临时配准':'模型配准':!s.output&&draftPlacements(base,draft,raw)?'缺少有效配准':'文件坐标'}</dd>
+      <dt>视口位置</dt><dd>{matrix?'临时配准':'文件坐标'}</dd>
     </dl>
     {matrix&&<details><summary>显示变换 · 文件未改写</summary>{[0,4,8].map(i=><p key={i}>{matrix.slice(i,i+4).join('　')}</p>)}</details>}
     <button disabled={busy||!path} onClick={()=>void run(async()=>{await api('engineering/reveal',{id,name:path});return ''})}>定位文件</button>
@@ -70,7 +68,7 @@ function Properties({engineering,base,draft,s,refresh}:{engineering:EngineeringP
     })}>{s.output?'重新加载':'重建索引'}</button>
     {!s.output&&!!options.length&&<details>
       <summary>替换工程内文件或恢复备份</summary>
-      <p>仅列出已加载的同格式工作区结果和本站备份。替换会先备份当前文件，旧配准可能失效。</p>
+      <p>仅列出已加载的同格式工作区结果和本站备份。替换会先备份当前文件，替换后按新文件坐标显示。</p>
       <select disabled={busy} aria-label="选择写入内容" value={target} onChange={e=>{select(e.target.value);ask('')}}>
         <option value="">选择结果或备份</option>
         {options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}

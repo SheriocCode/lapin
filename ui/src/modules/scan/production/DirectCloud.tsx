@@ -10,7 +10,6 @@ import type { Overlay3DProps } from '@lapin/platform/module';
 import { useClip3d } from '@lapin/viewport/section3d';
 import { SamplePicker, pickSample } from './samplePick';
 import { useDisplayProject, displayPlacements } from './displayClouds';
-import { draftPlacements } from './surveyPlacement';
 import { sourcesOf } from './scanSources';
 import { AgentContext } from '../agentState';
 import { currentDirectCopy } from '../workCopy';
@@ -107,10 +106,9 @@ export function SurveyCloud({ project:base }: { project: Project }) {
 function CloudControls({ path, input, id }: { path: string | null; input: Project; id?: string }) {
   const project = input.id;
   const layers = useCloudOverlay(s => s.layers);
-  const raw = useCloudOverlay(s => s.rawDraft);
   useCloudOverlay(s=>s.temporary)
-  const placements = displayPlacements(input, id, raw);
-  const sources = visibleSources(input, layers, placements);
+  const placements = displayPlacements(input, id);
+  const sources = visibleSources(input, layers);
   const indexing = sourcesOf(input).some(s => s.available && !s.scan && !s.error);
   const key = sources.map(s => s.id + '/' + (s.previewId??s.revision??0) + '/' + !!s.tilesMissing + '/' + s.scan!.samples + '/' + (placements?.get(s.id)?.join(':') ?? '')).join(',');
   const samples = Math.min(2_000_000, sources.reduce((n,s) => n+s.scan!.samples, 0));
@@ -170,23 +168,21 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     <button type="button" aria-label="叠加点云" aria-pressed={on} aria-busy={loading}
       title={on ? '关闭点云预览' : '在三维中叠加 ' + total + ' 个点'} onClick={() => setOn(!on)}>
       {loading ? <LoaderCircle size={14} className="ls-spin" /> : <Scan size={14} />}
-      {loading ? '读取中' : on&&issues?.size ? '异常 '+issues.size+' 份' : placements&&sources.some(s=>placements.has(s.id)) ? '点云 · 已应用配准' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+Number(!!input.file)) : ''}
+      {loading ? '读取中' : on&&issues?.size ? '异常 '+issues.size+' 份' : placements&&sources.some(s=>placements.has(s.id)) ? '点云 · 临时配准' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+Number(!!input.file)) : ''}
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
-    {settings && <CloudSettings input={input} project={project} draft={id} survey={input.direct?.find(d=>d.id===id)?.survey?id:undefined} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
+    {settings && <CloudSettings input={input} placements={placements} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
   </div>;
 }
 
-function CloudSettings({ input, project, draft, survey, anchor, scan, close }: { input:Project; draft?:string; project:string; survey?:string; anchor: HTMLElement | null; scan: Pick<ScanInfo,'points'|'samples'|'hasColor'>; close: () => void }) {
-  const temporary=useCloudOverlay(s=>s.temporary?.project===project&&s.temporary.draft===draft?s.temporary:undefined)
+function CloudSettings({ input, placements, anchor, scan, close }: { input:Project; placements?:Map<string,number[]>; anchor: HTMLElement | null; scan: Pick<ScanInfo,'points'|'samples'|'hasColor'>; close: () => void }) {
+  const project=input.id;
   const box = useRef<HTMLDivElement>(null);
-  const raw = useCloudOverlay(s => s.rawDraft);
   const style = useCloudOverlay(s => s.style);
   const preview = useCloudOverlay(s => s.preview?.project===project?s.preview.cloud:undefined);
   const streamed = useCloudOverlay(s => s.drawn??0);
   const issues=useCloudOverlay(s=>s.preview?.project===project?s.issues:undefined)
-  const registered=draftPlacements(input,survey)
   const affected=issues?.size??0
   const missing=[...issues?.values()??[]].filter(v=>v==='missing').length
   const indexed=preview&&'resources' in preview?preview.resources.size-affected:0
@@ -221,23 +217,9 @@ function CloudSettings({ input, project, draft, survey, anchor, scan, close }: {
     };
   }, [anchor, close]);
   return createPortal(<div className="astra-cloud-options" data-no-i18n ref={box} role="dialog" aria-label="点云显示设置">
-    {temporary&&<details open><summary>临时配准 · 未改写文件</summary>
-      {sourcesOf(input).filter(s=>temporary.matrices.has(s.id)&&temporary.matrices.get(s.id)?.preview===s.previewId).map(s=><div key={s.id}>{s.output??s.file}</div>)}
+    {placements&&<details open><summary>临时配准 · 未改写文件</summary>
+      {sourcesOf(input).filter(s=>placements.has(s.id)).map(s=><div key={s.id}>{s.output??s.file}</div>)}
       <button onClick={()=>useCloudOverlay.setState({temporary:undefined})}>清除临时配准</button></details>}
-    {survey&&<label>显示坐标
-      <select aria-label="点云显示坐标" value={raw===survey?'raw':'draft'} onChange={e=>useCloudOverlay.setState({
-        rawDraft:e.target.value==='raw'?survey:undefined,temporary:undefined
-      })}>
-        <option value="draft">模型配准</option>
-        <option value="raw">文件坐标</option>
-      </select>
-    </label>}
-    {survey&&<details><summary>配准来源与范围</summary>
-      <p>当前工作模型所附的变换仅用于显示。工作区结果使用文件坐标。切换到「文件坐标」可还原显示位置。</p>
-      {input.direct?.find(d=>d.id===survey)?.survey?.stations.map(row=><div key={row.source}>
-        {sourcesOf(input).find(s=>s.id===row.source)?.file} · {registered?.has(row.source)?raw===survey?'未应用':'已应用':'不可用'}
-        <small> {row.note}</small></div>)}
-    </details>}
     <strong>点云预览</strong>
     {preview&&<span>{'resources' in preview?affected?'当前绘制':'按需加载':preview.count<scan.points?'抽样预览':'完整预览'} {('resources' in preview?streamed:preview.count).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>}
     {!!affected&&<span className="survey-warning">按需加载 {indexed} 份 · 固定预览 {affected-missing} 份 · 未显示 {missing} 份。可在工程树修复异常索引。</span>}

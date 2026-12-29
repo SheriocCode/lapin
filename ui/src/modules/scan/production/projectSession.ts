@@ -102,7 +102,7 @@ export function useProjectSession(state?:StudioState){
         if(!emptySurveyView(useSession.getState())&&!await newProject(undefined,true))return
         if(!emptySurveyView(useSession.getState()))throw Error('当前文档仍有模型，无法切换到点云预览。')
         endPair()
-        useCloudOverlay.setState({framed:undefined,layers:undefined,rawDraft:undefined,visibility:{project:next.id,on:true}})
+        useCloudOverlay.setState({framed:undefined,layers:undefined,temporary:undefined,visibility:{project:next.id,on:true}})
         choose(next.id)
         showScan()
         if(state)record(state,{kind:'survey',group:next.id},next.name+' · 点云')

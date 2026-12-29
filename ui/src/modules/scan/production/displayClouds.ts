@@ -5,7 +5,7 @@ import { useEffect } from 'react'
 import { notifyProblem, useUi } from '@lapin/app/store'
 import { api } from './runtime'
 import { filterStations, useCloudOverlay, visibleSources } from './cloudOverlay'
-import { placedBox, draftPlacements, type Placements } from './surveyPlacement'
+import { placedBox, type Placements } from './surveyPlacement'
 import { sourcesOf } from './scanSources'
 import type { Project,ScanSource } from './types'
 
@@ -29,9 +29,9 @@ export function setShown(p:Project,ids:Set<string>){
 }
 
 export function shown(p:Project,draft?:string){
-  const {layers,visibility,rawDraft}=useCloudOverlay.getState()
+  const {layers,visibility}=useCloudOverlay.getState()
   const on=visibility?.project===p.id?visibility.on:!draft
-  return new Set(on?visibleSources(p,layers,displayPlacements(p,draft,rawDraft)).map(s=>s.id):[])
+  return new Set(on?visibleSources(p,layers).map(s=>s.id):[])
 }
 
 const pending=new Map<string,Promise<ScanSource>>()
@@ -77,17 +77,16 @@ export function useResultRefresh(id:string|undefined,p:Project){
   },[id,p.id,results])
 }
 
-export function displayPlacements(p:Project,draft?:string,raw?:string){
-  const stored=draftPlacements(p,draft,raw)
+// Only explicit, live previews can override a file's coordinates.
+export function displayPlacements(p:Project,draft?:string):Placements|undefined{
   const {temporary}=useCloudOverlay.getState()
-  if(!temporary||temporary.project!==p.id||temporary.draft!==draft)return stored
-  const result:Placements=stored??new Map()
-  if(!stored)result.allowFileCoordinates=true
+  if(!temporary||temporary.project!==p.id||temporary.draft!==draft)return
+  const result:Placements=new Map()
   for(const s of sourcesOf(p)){
     const temp=temporary.matrices.get(s.id)
     if(temp&&temp.preview===s.previewId)result.set(s.id,temp.matrix)
   }
-  return result
+  return result.size?result:undefined
 }
 
 export function applyCloudView(base:Project,request:CloudViewRequest){
@@ -119,8 +118,8 @@ export function applyCloudView(base:Project,request:CloudViewRequest){
   for(const s of items)if(action==='hide')ids.delete(s.id);else ids.add(s.id)
   setShown(p,ids)
   if(action!=='focus')return
-  const placements=displayPlacements(p,draft,state.rawDraft)
-  const boxes=visibleSources(p,undefined,placements).filter(s=>items.some(i=>i.id===s.id))
+  const placements=displayPlacements(p,draft)
+  const boxes=visibleSources(p).filter(s=>items.some(i=>i.id===s.id))
     .map(s=>placedBox(s.scan!.core,placements?.get(s.id)))
   if(!boxes.length)return
   const edge=(i:number)=>i<3?Math.min(...boxes.map(b=>b[i])):Math.max(...boxes.map(b=>b[i]))

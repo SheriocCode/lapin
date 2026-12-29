@@ -98,7 +98,6 @@ export async function readDisplay(project:string,draft:string|undefined,sources:
     while(next<sources.length){
       signal.throwIfAborted()
       const i=next++,source=sources[i],placement=placements?.get(source.id)
-      if(placements&&!placements.allowFileCoordinates&&!placement&&!source.output)throw Error('本稿缺少该站的坐标变换。')
       const rev=[source.id,source.previewId??source.revision,placement?.join(':')].join('/')
       const station={source,placement,rev,limit:Math.floor(2_000_000/sources.length)}
       const cached=previous?.resources.get(source.id)

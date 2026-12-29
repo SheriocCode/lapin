@@ -314,23 +314,22 @@ test('a replacement scan of the same size cannot support a station decision',asy
   assert.equal(draft.stationReview,undefined)
 })
 
-test('registration survives reindex and grouping only while the registered content matches',async t=>{
+test('file-coordinate marks retain their source identity on reindex but reject changed content',async t=>{
   const {store,p,ref,draft,request,verify}=await multi(t)
   ref.scan!.samples=2
   const transform=[1,0,0,1,0,1,0,0,0,0,1,0]
   draft.survey={input:'density',cellM:.1,stations:[{source:ref.id,note:'upper',transform}]}
-  const {draftPlacements,sampleFrame}=await import('../../ui/src/modules/scan/production/surveyPlacement.ts')
-  const view=()=>store.publicState().projects.find(s=>s.id===p.id)!
+  const {sampleFrame}=await import('../../ui/src/modules/scan/production/surveyPlacement.ts')
   const snapshot=JSON.stringify(draft.inputSnapshot)
   store.editScan(p,{action:'edit',source:ref.id,revision:0,label:'hall',group:'upper'})
   ref.revision!++
-  assert.deepEqual(draftPlacements(view(),draft.id)?.get(ref.id),transform)
+  assert.equal(sampleFrame(p,store.surveyView(p,draft),ref.id)?.transform,undefined)
   assert.equal(sampleFrame(p,store.surveyView(p,draft),ref.id)?.revision,0)
   assert.equal(JSON.stringify(draft.inputSnapshot),snapshot)
   const data={...request(draft.id),project:p.id,state:'checked',source:ref.id,revision:null,note:''}
   const saved=await reviewStation(store,p,data,verify)
   store.data.hashes![ref.id]='0'.repeat(64)
-  assert.equal(draftPlacements(view(),draft.id)?.has(ref.id),false)
+  assert.equal(sampleFrame(p,store.surveyView(p,draft),ref.id),undefined)
   await assert.rejects(reviewStation(store,p,{...data,revision:saved.revision},verify),/来源已变化/)
 })
 
@@ -400,11 +399,11 @@ test('scan marks bind a rendered sample to one frozen source and never accept a 
   ref.scan!.samples=2
   const transform=[1,0,0,1,0,1,0,0,0,0,1,0]
   draft.survey={input:'density',cellM:.1,stations:[{source:ref.id,note:'source',transform}]}
-  const sample={revision:0,digest:digestFile(path),transform}
+  const sample={revision:0,digest:digestFile(path)}
   const data={...request(draft.id),project:p.id,source:ref.id,sample,note:'missing',selection:[],point:[1,2,3],
     view:{azimuth:1,pitch:-.3,distance:9,zoom:1,fov:.8,ortho:true,twoPoint:false,target:[0,1,2]}}
   for(const patch of [{source:'other'},{selection:['wall']},{sample:{...sample,revision:2}},
-    {sample:{...sample,transform:[]}},{sample:{...sample,digest:'bad'}}])
+    {sample:{...sample,transform}},{sample:{...sample,transform:[]}},{sample:{...sample,digest:'bad'}}])
     await assert.rejects(markField(store,p,{...data,...patch},verify),/扫描来源/)
   const mark=await markField(store,p,data,verify)
   assert.deepEqual(new Store(store.dir).project(p.id).direct![0].marks,[mark])

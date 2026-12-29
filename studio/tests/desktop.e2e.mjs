@@ -453,6 +453,11 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           const hadCloud=await cloudToggle.getAttribute('aria-pressed')==='true'
           if(!hadCloud)await cloudToggle.click()
           await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
+          await page.getByRole('button',{name:'点云显示设置',exact:true}).click()
+          const cloudMenu=page.getByRole('dialog',{name:'点云显示设置'})
+          await cloudMenu.getByLabel('显示密度').waitFor({timeout:5000})
+          assert.equal(await cloudMenu.getByText(/显示坐标|配准来源与范围|清除临时配准/).count(),0)
+          await page.getByRole('button',{name:'点云显示设置',exact:true}).click()
           await delay(500)
           await mapTools.getByText('附视口图',{exact:true}).click({timeout:5000})
           const image=right.getByAltText('视口附图 1')

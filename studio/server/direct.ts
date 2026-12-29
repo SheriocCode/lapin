@@ -7,9 +7,7 @@ import { copyFile, mkdir, mkdtemp, realpath, rmdir, unlink, writeFile } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { DirectDraft, Project, SurveyEvidence, InputSet } from '../../ui/src/modules/scan/production/types.ts'
-import { rigid } from '../../ui/src/modules/scan/production/surveyPlacement.ts'
-import { isDeepStrictEqual } from 'node:util'
+import type { DirectDraft, Project } from '../../ui/src/modules/scan/production/types.ts'
 import { getWorkingFile, savedProjectSnapshot } from '../editor/bridge.ts'
 import { astraRuntime, createEmptyModel, localEngine, prepare, reopen, sha256 } from './directWorkspace.ts'
 import { insist, Problem, record, string } from './policy.ts'
@@ -210,9 +208,6 @@ export function modelingGoal(value:unknown){
   return goal
 }
 
-type SurveyReport=Pick<DirectDraft,'goal'|'started'|'commands'|'failedCommands'|'completion'|'usage'|'cliVersion'|'message'> & {
-  survey:SurveyEvidence
-}
 const nativeRuntime={astraRuntime,prepare,model,reopen}
 export class DirectService {
   private readonly runtime:typeof nativeRuntime
@@ -239,25 +234,6 @@ export class DirectService {
         insist(current.path===saved.path&&current.digest===saved.digest,'接入期间工程已变化，请重新确认。',409)
       }}
     })
-  }
-
-  // Offline only. The model sees aggregate histograms in a separate directory.
-  // A trusted caller maps its report back to the pinned list after the turn.
-  async deliverSurvey(store:Store,p:Project,set:InputSet,candidate:string,hash:string,report:SurveyReport,signal:AbortSignal) {
-    const inputs=draftInputs(store,p,set.id)
-    insist(isDeepStrictEqual(inputs.inputSnapshot,set),'统计图对应的资料清单已变化。',409)
-    const {survey,started,commands,failedCommands,completion,usage,cliVersion,message}=structuredClone(report)
-    insist(completion?.completed&&!completion.failed&&completion.exitCode===0,'未确认模型正常完成。',409)
-    insist(survey.input==='density'&&survey.cellM===0.1&&survey.stations.length===set.items.length&&
-      survey.stations.every((s,i)=>s.source===set.items[i].id&&typeof s.note==='string'&&
-        s.note.trim()&&s.note.length<=1000&&(s.transform===undefined||rigid(s.transform))),
-      '逐站说明或坐标变换与清单不匹配。',409)
-    regular(candidate)
-    insist(realpathSync.native(candidate)===candidate,'请使用独立草稿。',409)
-    return this.ingest(store,p,inputs,modelingGoal(report.goal),async(file,stop)=>{
-      await snapshotRevision(candidate,file,hash,stop)
-      return {hash}
-    },signal,{survey,started,commands,failedCommands,completion,usage,cliVersion,message})
   }
 
   // Trusted in-process producer only. No HTTP route, command, path or script
@@ -294,12 +270,12 @@ export class DirectService {
     return this.ingest(store,p,inputs,'工作模型',async(file,signal,config)=>{
       await createEmptyModel(config,file,signal)
       return {hash:await sha256(file,signal)}
-    },external,undefined,true)
+    },external,true)
   }
 
   private async ingest(store:Store,p:Project,inputs:ReturnType<typeof draftInputs>|undefined,goal:string,
     stage:(file:string,signal:AbortSignal,config:NonNullable<ReturnType<typeof localEngine>>)=>Promise<{hash:string;verify?:()=>Promise<void>;localDelivery?:DirectDraft['localDelivery']}>,external?:AbortSignal,
-    report?:Omit<SurveyReport,'goal'>,initial=false) {
+    initial=false) {
     insist(!this.attaching,'正在接入工程，请稍候。',409)
     const source=inputs?undefined:store.source(p)
     const started=Date.now(), id=randomUUID()
@@ -328,8 +304,7 @@ export class DirectService {
       recheck?.()
       signal.throwIfAborted()
       const d:DirectDraft={id,imported:true,started,ended:Date.now(),goal,localDelivery,
-        status:'ready',commands:0,hash,sourceHash,elements,inputSnapshot:inputs?.inputSnapshot,...report}
-      if(report)delete d.imported
+        status:'ready',commands:0,hash,sourceHash,elements,inputSnapshot:inputs?.inputSnapshot}
       const previous=p.direct
       p.direct=[d,...previous??[]]
       try {store.persist()} catch(error){p.direct=previous;throw error}

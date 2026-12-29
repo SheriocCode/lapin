@@ -24,6 +24,8 @@ afterEach(()=>{
 })
 
 it('shares the overlay with Astra without registering the result or writing a placement',()=>{
+  const historic={...base,direct:[{id:'model',status:'ready',survey:{stations:[{source:'p',transform:[1,0,0,7,0,1,0,8,0,0,1,9]}]}}]} as unknown as Project
+  expect(displayPlacements(historic,'model')).toBeUndefined()
   applyCloudView(base,{...context,action:'only',items:[output]})
   expect(visible()).toEqual(['o'])
   expect(base.references).toBeUndefined()
@@ -36,7 +38,7 @@ it('shares the overlay with Astra without registering the result or writing a pl
   applyCloudView(base,{...context,action:'focus',items:[output]})
   expect(useCamera.getState().api?.fitBox).toHaveBeenCalledWith({min:{x:7,y:8,z:9},max:{x:8,y:9,z:10}},true)
   applyCloudView(base,{...context,action:'show',items:[{...output,previewId:'v2'}]})
-  expect(displayPlacements(withResults(base),'model')?.has('o')).toBe(false)
+  expect(displayPlacements(withResults(base),'model')).toBeUndefined()
   applyCloudView(base,{...context,action:'reset',items:[output]})
   expect(useCloudOverlay.getState().temporary).toBeUndefined()
   applyCloudView(base,{...context,action:'hide',items:[base]})

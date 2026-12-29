@@ -1,6 +1,6 @@
 import type { Box, DirectDraft, Project, SampleFrame } from './types'
 
-export type Placements = Map<string, number[]> & {allowFileCoordinates?:boolean}
+export type Placements = Map<string, number[]>
 
 // Validate rigid motion only. Accepting the matrix does not certify registration.
 export function rigid(m: unknown): m is number[] {
@@ -12,23 +12,6 @@ export function rigid(m: unknown): m is number[] {
     }
   }
   return near(m[0]*(m[5]*m[10]-m[6]*m[9])-m[1]*(m[4]*m[10]-m[6]*m[8])+m[2]*(m[4]*m[9]-m[5]*m[8]),1)
-}
-
-// Undefined means raw scanner coordinates. An empty map deliberately shows
-// nothing, so an unavailable placement cannot silently appear at the origin.
-export function draftPlacements(p: Project, id?: string, raw?: string): Placements | undefined {
-  if (!id || id === raw) return
-  const draft = p.direct?.find(d=>d.id===id && d.status==='ready')
-  if (!draft?.survey || !draft.inputSnapshot) return
-  const result: Placements = new Map()
-  for (const s of [p,...p.references??[]]) {
-    const item = draft.inputSnapshot.items.find(i=>i.id===s.id)
-    const entries = draft.survey.stations.filter(row=>row.source===s.id)
-    if (item && (draft.matchingSources?.includes(s.id)??item.revision===(s.revision??0)) && s.file===item.file && s.bytes===item.bytes &&
-      s.scan?.points===item.points && entries.length===1 && rigid(entries[0].transform))
-      result.set(s.id,entries[0].transform)
-  }
-  return result
 }
 
 export function placePoints(points: Float32Array | number[], stride: 3 | 4, m: number[]) {
@@ -64,11 +47,7 @@ export function sampleFrame(p:Project,d:DirectDraft,id:string):SampleFrame|undef
     item.file!==src.file||item.points!==src.scan.points))return
   const digest=item?.digest??(id===p.id?d.sourceHash:undefined)
   if(!digest)return
-  const frame={revision:item?.revision??revision,digest}
-  if(!d.survey)return frame
-  const rows=d.survey.stations.filter(row=>row.source===id)
-  const transform=rows[0]?.transform
-  if(item&&rows.length===1&&rigid(transform))return {...frame,transform}
+  return {revision:item?.revision??revision,digest}
 }
 
 export function sameSampleFrame(a:SampleFrame|undefined,b:SampleFrame){

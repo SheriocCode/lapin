@@ -252,7 +252,6 @@ export async function checkpointDirect(store:Store,p:Project,data:Record<string,
       const result:DirectDraft={
         id,status:'ready',started,ended:Date.now(),checkpoint:true,commands:0,goal:note,
         hash,elements,sourceHash:d.sourceHash,context:d.context,scanInput:d.scanInput,inputSnapshot:structuredClone(d.inputSnapshot),
-        survey:structuredClone(d.survey),
         revision:{id:d.id,hash:d.hash,view:'3d',selection:[]}
       }
       carryPending(p,result)

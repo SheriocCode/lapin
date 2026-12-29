@@ -10,7 +10,8 @@ import { showAstra } from '../agentState'
 import { canSectionSelection, toggleSelectionSection, sectionActive } from '../agentSelection'
 import { SamplePicker } from './samplePick'
 import { useCloudOverlay, visibleSources } from './cloudOverlay'
-import { draftPlacements, sampleFrame } from './surveyPlacement'
+import { displayPlacements } from './displayClouds'
+import { sampleFrame } from './surveyPlacement'
 import { markText, sampleAvailable, displayStation, placedStations, revisit, snapshot, useStation, vec, xyz, type Address } from './fieldView'
 import { usePair } from './revisionView'
 import { overlapsFloor, useFloor } from './reviewFloors'
@@ -96,10 +97,11 @@ function ReviewTools(a:Props){
   const apiReady=useCamera(s=>!!s.api)
   const cut=useSectionBox(s=>s.box)
   const pick=useContext(SamplePicker)
-  const raw=useCloudOverlay(s=>s.rawDraft===draft.id)
+  useCloudOverlay(s=>s.temporary)
+  const previews=displayPlacements(p,draft.id)
   const layers=useCloudOverlay(s=>s.layers)
   const on=useCloudOverlay(s=>s.visibility?.project===p.id&&s.visibility.on&&s.preview?.project===p.id)
-  const visible=on&&!raw?visibleSources(p,layers,draftPlacements(p,draft.id)):[]
+  const visible=on?visibleSources(p,layers).filter(s=>!previews?.has(s.id)):[]
   const canPick=!!pick&&visible.some(s=>sampleFrame(p,draft,s.id))
   const [placing,place]=useState<false|'model'|'cloud'>(false)
   const cloud=placing==='cloud'

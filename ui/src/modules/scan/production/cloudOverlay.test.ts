@@ -4,7 +4,7 @@ import type { Points, ShaderMaterial } from 'three';
 import type { SessionState } from '@lapin/engine/session';
 import { checkDirectPath } from '../workCopy';
 import { decodeCloud } from './viewer/cloud';
-import { draftPlacements, rigid } from './surveyPlacement';
+import { rigid } from './surveyPlacement';
 import { budgets } from './scanSources';
 import type { Project } from './types';
 import { filterStations, restoreStations, readLayers, visibleSources, emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay } from './cloudOverlay';
@@ -21,7 +21,7 @@ describe('native Astra preview', () => {
     useCloudOverlay.setState(useCloudOverlay.getInitialState(), true);
   });
 
-  it('applies only matching draft placements to previews and leaves raw samples intact',async()=>{
+  it('renders all files in their own frame unless a temporary matrix is supplied',async()=>{
     const transform=[0,-1,0,100,1,0,0,-10,0,0,1,5];
     expect(rigid(transform)).toBe(true);
     for(const bad of [[],[...transform,1],[-1,...transform.slice(1)],transform.map(x=>x*2),
@@ -30,17 +30,18 @@ describe('native Astra preview', () => {
     const project={...source,references:[{...source,id:'bb'}],direct:[{id:'review',status:'ready',
       inputSnapshot:{items:[{...source,revision:0,points:2}]},
       survey:{stations:[{source:source.id,transform}]}}]} as unknown as Project;
-    const map=draftPlacements(project,'review');
-    expect(visibleSources(project,undefined,map)).toEqual([project]);
-    expect(draftPlacements(project,'review','review')).toBeUndefined();
-    expect(draftPlacements(project,'other')).toBeUndefined();
+    const map=new Map([[source.id,transform]]);
+    expect(visibleSources(project)).toHaveLength(2);
     vi.stubGlobal('fetch',vi.fn(async()=>new Response(sample())));
     const load=(poses?:Map<string,number[]>)=>readLayers(project.id,'review',[project],
       new AbortController().signal,vi.fn(),poses);
     expect(Array.from((await load(map)).xyz)).toEqual([120.5,803,6.5,0,123,801,7,0]);
     expect(Array.from((await load()).xyz)).toEqual(Array.from(new Float32Array(sample())));
+    const mixed=await readLayers(project.id,'review',visibleSources(project),
+      new AbortController().signal,vi.fn(),map)
+    expect(Array.from(mixed.xyz)).toEqual([120.5,803,6.5,0,123,801,7,0,...new Float32Array(sample())])
     project.revision=1;
-    expect(visibleSources(project,undefined,draftPlacements(project,'review'))).toEqual([]);
+    expect(visibleSources(project)).toHaveLength(2);
   });
 
   it('keeps shared coordinates, capacity and a failed reference independent', async () => {
@@ -158,16 +159,15 @@ it('restores the first station combination and coordinates only for its own work
   try{
     const layers={project:p.id,hidden:['c']}
     const visibility={project:p.id,on:false}
-    useCloudOverlay.setState({layers,visibility,rawDraft:'review',returnView:undefined})
+    useCloudOverlay.setState({layers,visibility,returnView:undefined})
     filterStations(p,'review',[p.references![1]])
     expect(visibleSources(p,useCloudOverlay.getState().layers)).toEqual([p.references![1]])
     expect(useCloudOverlay.getState().visibility?.on).toBe(true)
-    useCloudOverlay.setState({rawDraft:undefined})
     filterStations(p,'review',visibleSources(p))
     restoreStations('other','review')
     restoreStations(p.id,'elsewhere')
     expect(visibleSources(p,useCloudOverlay.getState().layers)).toHaveLength(3)
     restoreStations(p.id,'review')
-    expect(useCloudOverlay.getState()).toMatchObject({visibility,layers,rawDraft:'review',returnView:undefined})
+    expect(useCloudOverlay.getState()).toMatchObject({visibility,layers,returnView:undefined})
   }finally{useCloudOverlay.setState(original,true)}
 })

@@ -29,10 +29,10 @@ afterEach(()=>{
   useCloudOverlay.setState(useCloudOverlay.getInitialState(),true)
 })
 
-it('station clicks use the transformed extent while locked switching never moves the camera',()=>{
+it('station clicks use file coordinates even with legacy metadata while locked switching never moves the camera',()=>{
   const {a,api}=fixtures()
   expect(displayStation(a,'a',true)).toBe(true)
-  expect(api.fitBox).toHaveBeenCalledWith({min:{x:3,y:2,z:1},max:{x:5,y:4,z:3}},false)
+  expect(api.fitBox).toHaveBeenCalledWith({min:{x:0,y:0,z:0},max:{x:2,y:2,z:2}},false)
   displayStation(a,undefined,false)
   displayStation(a,'a',false)
   expect(api.fitBox).toHaveBeenCalledTimes(1)
@@ -63,20 +63,18 @@ it('replays a point on its source across drafts without borrowing a nearby wall 
   const {a,api}=fixtures()
   a.draft.inputSnapshot!.items[0].digest='first'
   const sample=sampleFrame(a.p,a.draft,'a')!
-  expect(sample.transform).toBeDefined()
+  expect(sample.transform).toBeUndefined()
   const m={...snapshot([3,2,1],[],'a'),sample,note:'missing',id:'point',revision:'1',resolved:false,time:1}
   const child=structuredClone(a.draft)
   child.id='next'
   a.p.direct!.unshift(child)
   useUi.setState({selected:['wall'],selection:'wall'})
-  useCloudOverlay.setState({layers:{project:'a',solo:'other',hidden:[]},rawDraft:'next'})
+  useCloudOverlay.setState({layers:{project:'a',solo:'other',hidden:[]}})
   expect(revisit({...a,draft:child},m)).toBe(true)
   expect(useCloudOverlay.getState().layers?.solo).toBe('a')
-  expect(useCloudOverlay.getState().rawDraft).toBeUndefined()
   expect(useUi.getState().selected).toEqual([])
-  child.survey!.stations[0].transform![3]+=1
-  expect(revisit({...a,draft:child},m)).toBe(false)
-  child.survey!.stations[0].transform![3]-=1
+  const transform=child.survey!.stations[0].transform!
+  expect(revisit({...a,draft:child},{...m,sample:{...sample,transform}})).toBe(false)
   child.inputSnapshot!.items[0].digest='changed'
   expect(revisit({...a,draft:child},m)).toBe(false)
   expect(api.orbitTo).toHaveBeenCalledTimes(1)

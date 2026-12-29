@@ -26,33 +26,31 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
   const on=useCloudOverlay(s=>s.visibility?.project===id?s.visibility.on:!path)
   const copy=path?currentDirectCopy(path):undefined
   const connected=view==='3d'&&(empty||(copy?.project===id&&project.direct?.some(d=>d.id===copy.id&&d.status==='ready')))
-  const raw=useCloudOverlay(s=>s.rawDraft)
   const draft=copy?.project===id?project.direct?.find(d=>d.id===copy.id):undefined
   useCloudOverlay(s=>s.temporary)
-  const placements=displayPlacements(project,draft?.id,raw)
+  const placements=displayPlacements(project,draft?.id)
   const displayedProject=useDisplayProject(project)
   const saved=useCloudOverlay(s=>s.returnView)
   const [query,search]=useState('')
   const [selection,select]=useState<string[]>([])
   const pathOf=(s:ScanSource)=>paths?.[s.id]?.replace(/^Sources\/PointClouds\//,'')??s.file
   const matches=all.filter(s=>pathOf(s).toLowerCase().includes(query.trim().toLowerCase()))
-  const located=(s:ScanSource)=>!placements||placements.allowFileCoordinates||placements.has(s.id)
-  const visible=connected&&on?visibleSources(displayedProject,layers,placements).map(s=>s.id===id?project:s):[]
+  const visible=connected&&on?visibleSources(displayedProject,layers).map(s=>s.id===id?project:s):[]
   const preview=useCloudOverlay(s=>s.preview?.project===id?s.preview:undefined)
   const issues=useCloudOverlay(s=>s.issues)
   const drawn=useCloudOverlay(s=>s.drawn)
   const {repair,waiting,active}=indexSummary(all,preview?issues:undefined)
-  const readyCount=visibleSources(project,undefined,placements).length
+  const readyCount=visibleSources(project).length
   const allVisible=visible.filter(s=>!s.output).length===readyCount
   function toggle(items:ScanSource[]) {
     const ids=new Set(visible.map(t=>t.id))
-    const ready=items.filter(s=>s.available&&s.scan&&!s.error&&located(s))
+    const ready=items.filter(s=>s.available&&s.scan&&!s.error)
     const hide=ready.every(s=>ids.has(s.id))
     for(const s of ready)if(hide)ids.delete(s.id);else ids.add(s.id)
     setShown(displayedProject,ids)
   }
   function focus(items:ScanSource[]) {
-    const boxes=items.flatMap(s=>s.available&&s.scan&&located(s)?[placedBox(s.scan.core,placements?.get(s.id))]:[])
+    const boxes=items.flatMap(s=>s.available&&s.scan?[placedBox(s.scan.core,placements?.get(s.id))]:[])
     if (!boxes.length) return
     if (items.length>1&& !allVisible) toggle(items)
     else if (!visible.includes(items[0])) toggle(items)
@@ -77,7 +75,7 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
     {all.length>5&&<input className="scan-search" type="search" aria-label="搜索原始点云" placeholder="搜索文件或目录" value={query} onChange={e=>search(e.target.value)}/>}
     {connected&&<div className="cloud-actions">
       {selection.length>0&&<>
-        <button onClick={()=>filterStations(displayedProject,draft?.id,all.filter(s=>selection.includes(s.id)&&usable.includes(s.id)&&located(s)))}>仅看选中 {selection.length}</button>
+        <button onClick={()=>filterStations(displayedProject,draft?.id,all.filter(s=>selection.includes(s.id)&&usable.includes(s.id)))}>仅看选中 {selection.length}</button>
         <button onClick={()=>select([])}>清除选择</button>
       </>}
       {saved?.project===id&&saved.draft===draft?.id&&<button onClick={()=>restoreStations(id,draft?.id)}>恢复组合</button>}
@@ -106,19 +104,19 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
       {files.map(s=>{
           const seen=visible.includes(s)
           const ready=usable.includes(s.id)
-          const title=!ready?sourceState(s):!located(s)?'切换至文件坐标查看':!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
+          const title=!ready?sourceState(s):!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
           const failed=s.tilesMissing||!!(seen&&preview&&issues?.has(s.id))
           const building=indexing(s)
           const display=seen&&preview&&visible.length===1?('resources' in preview.cloud?'按需加载':'完整预览'):undefined
           const label=building||s.error||s.message==='重建失败 · 保留预览'?sourceState(s):
             failed?issues?.get(s.id)==='missing'?'预览不可用':seen?'分块异常 · 固定预览':'分块异常':display
           return <div className="project-source" key={s.id} data-selected={selection.includes(s.id)}>
-            <button title={[paths?.[s.id]??s.file,sourceState(s),placements?.has(s.id)?'视口已应用配准，文件未改写':located(s)?'文件坐标':'缺少有效配准','Ctrl 点击多选'].filter(Boolean).join(' · ')} disabled={disabled}
+            <button title={[paths?.[s.id]??s.file,sourceState(s),placements?.has(s.id)?'已应用临时配准，文件未改写':'文件坐标','Ctrl 点击多选'].filter(Boolean).join(' · ')} disabled={disabled}
               onClick={e=>{
                 if(e.ctrlKey||e.metaKey){select(ids=>ids.includes(s.id)?ids.filter(id=>id!==s.id):[...ids,s.id]);return}
                 select([])
                 inspectCloud(id,s.id)
-                if(ready&&connected&&located(s))focus([s])
+                if(ready&&connected)focus([s])
                 else if(ready&&!connected)visit()
               }}><span>{s.file}{label&&<small className="survey-index-state">{label}
                 {display&&!failed&&s.scan&&preview&&' · '+(('resources' in preview.cloud?drawn:preview.cloud.count)??0).toLocaleString('zh-CN')+' / '+s.scan.points.toLocaleString('zh-CN')+' 点'}
@@ -126,10 +124,10 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
             {paths?.[s.id]&&s.available&&<button className="locate-source" title={'在文件夹中定位 '+paths[s.id]} onClick={()=>reveal(paths[s.id])}><Folder/></button>}
             {(failed||s.error||s.message==='重建失败 · 保留预览')&&s.available&&<button disabled={disabled||building} title="重建索引" aria-label={'重建索引 '+s.file}
               onClick={()=>void api('index',{project:id,source:s.id,rebuild:true}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>}
-            {connected&&sourcesOf(displayedProject).length>1&&ready&&located(s)&&<button aria-label={'仅显示 '+s.file} title="仅显示本站"
+            {connected&&sourcesOf(displayedProject).length>1&&ready&&<button aria-label={'仅显示 '+s.file} title="仅显示本站"
               onClick={()=>filterStations(displayedProject,draft?.id,[s])}><Focus/></button>}
             {!s.error&&
-              <button disabled={!connected||!ready||!located(s)} aria-pressed={seen} aria-label={'显示 '+s.file} title={title} onClick={()=>toggle([s])}>
+              <button disabled={!connected||!ready} aria-pressed={seen} aria-label={'显示 '+s.file} title={title} onClick={()=>toggle([s])}>
                 {seen?<Eye/>:<EyeOff/>}
               </button>}
           </div>
