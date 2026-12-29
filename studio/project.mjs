@@ -32,7 +32,7 @@ async function desktop(store) {
     if (stopped) return
     const address=app.server.address()
     const source=store.data.projects.find(p=>p.available)
-    if (source) void store.index(source)
+    if (source&&store.indexOptions.automatic) void store.index(source)
     void store.discoverFiles().catch(()=>console.error('点云目录读取失败，请刷新工程。'))
     console.log(JSON.stringify({base:'http://127.0.0.1:'+address.port+prefix,url}))
   } catch(error) {

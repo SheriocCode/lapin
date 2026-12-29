@@ -62,7 +62,8 @@ export function useResultRefresh(id:string|undefined,p:Project){
       active=true
       try{
         const check=results.items.map(s=>s.id)
-        const changed=await api<string[]>('engineering/cloud',{id,project:p.id,check},controller.signal)
+        const previews=Object.fromEntries(results.items.map(s=>[s.id,s.previewId]))
+        const changed=await api<string[]>('engineering/cloud',{id,project:p.id,check,previews},controller.signal)
         if(!changed.length||controller.signal.aborted)return
         const stale=results.items.filter(s=>changed.includes(s.id))
         useCloudOverlay.setState(state=>state.results!==results?{}:{

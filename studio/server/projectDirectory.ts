@@ -7,7 +7,7 @@ import { insist, Problem } from './policy.ts'
 import { emptyData, fingerprint, type Data, type ProjectFiles, type Storage } from './storage.ts'
 
 const entry = 'project.lapinproj'
-const version = 1
+const version = 2
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const sourceId = /^[a-f0-9]{20}$/
 const validName = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 160 &&
@@ -66,7 +66,7 @@ export function createProjectDirectory(target: string, name = basename(resolve(t
       'CREATE TABLE sources(id TEXT PRIMARY KEY, survey TEXT NOT NULL REFERENCES surveys(id), location TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, stamp TEXT NOT NULL) STRICT;' +
       'CREATE TABLE runs(id TEXT PRIMARY KEY, survey TEXT NOT NULL REFERENCES surveys(id), payload TEXT NOT NULL) STRICT;')
     const {agents,templates} = emptyData()
-    db.prepare('INSERT INTO identity VALUES(?,?,0,?)').run(header.id,version,JSON.stringify({agents,templates,sourceBase:'Sources'}))
+    db.prepare('INSERT INTO identity VALUES(?,?,0,?)').run(header.id,version,JSON.stringify({agents,templates}))
     db.exec('COMMIT')
   } finally { db.close() }
   // Publish the entry last. A partial creation cannot masquerade as a ready project.
@@ -152,8 +152,8 @@ export class ProjectDirectory implements Storage {
   load(): Data {
     const db = this.db
     const meta = db.prepare('SELECT revision,settings FROM identity').get()!
-    const {agents,templates,sourceBase} = JSON.parse(String(meta.settings))
-    const data: Data = {...emptyData(),revision:Number(meta.revision),agents,templates}
+    const {agents,templates,indexing} = JSON.parse(String(meta.settings))
+    const data: Data = {...emptyData(),revision:Number(meta.revision),agents,templates,indexing}
     const imports = this.imports
     const files = new Map(db.prepare('SELECT * FROM sources').all().map(row => [row.id,row]))
     for (const row of db.prepare('SELECT * FROM surveys ORDER BY rowid').all()) {
@@ -167,10 +167,8 @@ export class ProjectDirectory implements Storage {
         insist(sourceId.test(source.id) && asset?.survey === p.id && typeof asset.location === 'string' &&
           typeof asset.digest === 'string' && /^[a-f0-9]{64}$/.test(asset.digest),'扫描引用不完整。')
         files.delete(source.id)
-        // Older databases stored paths relative to Sources/PointClouds. Preserve files in place.
-        const location=sourceBase==='Sources'?asset.location:'PointClouds/'+asset.location
-        const path = join(imports,location)
-        insist(this.location(path) === location && basename(path) === source.file,'扫描引用越界或名称不符。')
+        const path = join(imports,asset.location)
+        insist(this.location(path) === asset.location && basename(path) === source.file,'扫描引用越界或名称不符。')
         data.files[source.id] = path
         ;(data.hashes ??= {})[source.id] = asset.digest
         const stamps = data.fingerprints ??= {}
@@ -201,11 +199,8 @@ export class ProjectDirectory implements Storage {
     db.exec('BEGIN IMMEDIATE')
     try {
       const {agents,templates} = data
-      // Rewrite the complete set in the same transaction as the base change to avoid path collisions.
-      const settings=JSON.parse(String(db.prepare('SELECT settings FROM identity').get()!.settings))
-      if(settings.sourceBase!=='Sources')db.exec('DELETE FROM sources')
       const changed = db.prepare('UPDATE identity SET revision=?, settings=? WHERE id=? AND revision=?')
-        .run(data.revision,JSON.stringify({agents,templates,sourceBase:'Sources'}),this.project.id,data.revision-1)
+        .run(data.revision,JSON.stringify({agents,templates,indexing:data.indexing}),this.project.id,data.revision-1)
       insist(changed.changes === 1,'工程已变化，请重新打开。',409)
       // Progress events update one survey frequently. Keep unrelated rows and their
       // insertion order intact. Only update a row when the payload actually differs.

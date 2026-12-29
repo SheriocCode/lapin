@@ -267,10 +267,15 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
       checkIdle()
       return json(res,await writeScan(store,data))
     }
+    if(key==='/api/engineering/catalog'){
+      insist(store.storage.project&&req.headers.origin===origin&&data.id===store.storage.project.id,'当前工程已变化。',409)
+      if(data.settings)store.setIndexOptions(data.settings.automatic,data.settings.parallel)
+      return json(res,store.catalog(data.rebuild))
+    }
     if(key==='/api/engineering/cloud'){
       insist(store.storage.project&&req.headers.origin===origin&&data.id===store.storage.project.id,'当前工程已变化。',409)
       const p=store.viewProject(data.project)
-      if(data.check)return json(res,store.changedOutputs(p,data.check))
+      if(data.check)return json(res,store.changedOutputs(p,data.check,data.previews))
       return json(res,await store.viewOutput(p,data.name,data.rebuild===true))
     }
     if(key==='/api/engineering/files'||key==='/api/engineering/reveal'||key==='/api/engineering/copy'){
@@ -517,7 +522,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
     return json(res,{ok:true})
   }
   function checkIdle() {
-    insist(!editing(store) && !inputCheck && !direct.active && !direct.attaching && !recoveryBusy(store) && !reviewBusy(store) && !codexBusy() && !runner.control.size && !store.indexing.size && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
+    insist(!editing(store) && !inputCheck && !direct.active && !direct.attaching && !recoveryBusy(store) && !reviewBusy(store) && !codexBusy() && !runner.control.size && !store.writing && !slabJobs.size,'有任务进行中，请先暂停并取消或等任务完成。',409)
   }
   async function prepareStop() {
     checkIdle()
@@ -563,7 +568,7 @@ export function serveStudio(store=new Store()) {
   server.listen(port,'127.0.0.1',()=>{
     store.discover()
     const p=store.data.projects.find(p=>p.available)
-    if (p) void store.index(p)
+    if (p&&store.indexOptions.automatic) void store.index(p)
     console.log('Lapin BIM · Scan2BIM · http://127.0.0.1:'+port+'/?view=task')
   })
 }

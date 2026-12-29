@@ -90,7 +90,7 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
     history.replaceState(null,'',location.pathname+'?'+search+location.hash)
   },[switching,directView,directId,p?.id,source?.id,model?.id])
   useEffect(()=>{
-    if (!p) return
+    if (!p||state.engineering) return
     for (const s of sourcesOf(p)) if(s.available&&!s.scan&&!s.error&&s.progress==null)
       void api('index',{project:p.id,source:s.id}).catch(e=>tell(e.message,true))
   },[p])

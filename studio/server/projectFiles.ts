@@ -19,7 +19,7 @@ export function ensureFolder(root:string,name:string) {
   if(!lstatSync(path,{throwIfNoEntry:false}))mkdirSync(path)
   return checkedDirectory(path)
 }
-export function* filesIn(root:string,prefix=''):Generator<{name:string;file:string;bytes:number}>{
+export function* filesIn(root:string,prefix='',folders?:string[]):Generator<{name:string;file:string;bytes:number}>{
   const dir=join(root,prefix)
   if(!lstatSync(dir,{throwIfNoEntry:false})?.isDirectory()||realpathSync.native(dir)!==dir)return
   for(const entry of readdirSync(dir)){
@@ -27,12 +27,12 @@ export function* filesIn(root:string,prefix=''):Generator<{name:string;file:stri
     const stat=lstatSync(file,{throwIfNoEntry:false})
     if(!stat||stat.isSymbolicLink()||realpathSync.native(file)!==file)continue
     const name=prefix?prefix+'/'+entry:entry
-    if(stat.isDirectory())yield* filesIn(root,name)
+    if(stat.isDirectory()){folders?.push(name);yield* filesIn(root,name,folders)}
     else if(stat.isFile()&&stat.nlink===1)yield {name,file,bytes:stat.size}
   }
 }
-export function tree(root:string) {
-  return visibleRoots.flatMap(dir=>Array.from(filesIn(root,dir),item=>item.name))
+export function tree(root:string,folders?:string[]) {
+  return visibleRoots.flatMap(dir=>Array.from(filesIn(root,dir,folders),item=>item.name))
 }
 export function unusedName(dir:string,name:string) {
   const ext=extname(name),stem=basename(name,ext)

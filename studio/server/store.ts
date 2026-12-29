@@ -1,13 +1,13 @@
 import { hasTileIndex, indexKey } from './scanTiles.ts'
-import { filesIn, publishModel, scanPattern, unusedName } from './projectFiles.ts'
-import { createReadStream, existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
+import { tree, visibleRoots, filesIn, publishModel, scanPattern, unusedName } from './projectFiles.ts'
+import { readFileSync, createReadStream, existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
 import { basename, join, extname, relative, sep } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { DirectDraft, Project, Run, Scan, ScanSource } from '../../ui/src/modules/scan/production/types.ts'
 import { builtin, insist, Problem, string } from './policy.ts'
-import { home, dataDir, Native } from './native.ts'
-import { WorkspaceStorage, digestFile, fingerprint, type Storage, type Data } from './storage.ts'
+import { cloudCache, home, dataDir, Native } from './native.ts'
+import { writeJson, WorkspaceStorage, digestFile, fingerprint, type Storage, type Data } from './storage.ts'
 export { digestFile, fingerprint, replaceFile, writeJson, type Data } from './storage.ts'
 
 function newId() { return randomUUID().replaceAll('-','').slice(0,20) }
@@ -31,18 +31,47 @@ export class Store extends EventEmitter {
     return dir
   }
   close() {
-    // View-only scans have no persisted pointer to their preview generation.
-    for(const {project,source} of this.outputs.values()){
-      if(!source.previewId)continue
-      const dir=this.previewDir({id:project},source)
-      retirePreview(dir)
-    }
+    this.closed=true
+    for(const job of this.indexing.values())job.abort()
     this.outputs.clear()
     this.storage.close()
   }
   data: Data
   indexing = new Map<string, AbortController>()
-  private indexTail = Promise.resolve()
+  private closed=false
+  get writing(){return [...this.indexing.keys()].some(id=>!this.jobs.has(id))}
+  private active=0
+  private waiting:Array<()=>void>=[]
+  private jobs=new Map<string,Promise<void>>()
+  get indexOptions(){
+    const value=this.data.indexing
+    const parallel=value?.parallel
+    return {automatic:value?.automatic!==false,parallel:parallel&&Number.isInteger(parallel)&&parallel>=1&&parallel<=4?parallel:2}
+  }
+  setIndexOptions(automatic:unknown,parallel:unknown){
+    insist(typeof automatic==='boolean'&&typeof parallel==='number'&&Number.isInteger(parallel)&&parallel>=1&&parallel<=4,'索引并行数应为 1 至 4。')
+    this.data.indexing={automatic,parallel}
+    this.persist()
+    this.pump()
+  }
+  private pump(){
+    while(this.waiting.length&&this.active<this.indexOptions.parallel){
+      this.active++
+      this.waiting.shift()!()
+    }
+  }
+  private slot(){
+    return new Promise<void>(resolve=>{this.waiting.push(resolve);this.pump()})
+  }
+  private background=new Map<string,()=>void>()
+  private schedule(){
+    if(this.closed||!this.indexOptions.automatic)return
+    for(const [id,start] of this.background){
+      if(this.indexing.size>=this.indexOptions.parallel)return
+      this.background.delete(id)
+      if(!this.indexing.has(id))start()
+    }
+  }
   constructor(storage: Storage | string = home) {
     super()
     this.storage = typeof storage === 'string' ? new WorkspaceStorage(storage) : storage
@@ -167,31 +196,92 @@ export class Store extends EventEmitter {
   }
   private outputFile(name:string){
     const root=this.storage.project?.root
-    insist(root&&typeof name==='string'&&name.startsWith('Workspace/')&&scanPattern.test(name)&&
-      name.split('/').every(x=>x&&x!=='.'&&x!=='..'&&!/[\\:\0]/.test(x)),'请选择工作区中的点云。')
+    insist(root&&typeof name==='string'&&visibleRoots.includes(name.split('/')[0])&&name.includes('/')&&scanPattern.test(name)&&
+      name.split('/').every(x=>x&&x!=='.'&&x!=='..'&&!/[\\:\0]/.test(x)),'请选择工程目录内的点云。')
     const file=join(root,name)
     const stat=lstatSync(file,{throwIfNoEntry:false})
-    insist(stat?.isFile()&&stat.nlink===1&&realpathSync.native(file)===file,'工作区点云已移动或不可用。',409)
+    insist(stat?.isFile()&&stat.nlink===1&&realpathSync.native(file)===file,'点云文件已移动或不可用。',409)
     return file
   }
-  async viewOutput(p:Project,name:string,rebuild=false){
-    const file=this.outputFile(name), stamp=indexKey(file)
+  private output(p:Project,name:string){
+    const file=this.outputFile(name),stamp=indexKey(file)
     const id=createHash('sha256').update(p.id+'/'+name).digest('hex').slice(0,24)
     const previous=this.outputs.get(id)
-    insist(!this.indexing.has(id),'文件正在更新，请稍后重试。',409)
-    if(!rebuild&&previous?.stamp===stamp&&previous.source.scan)return previous.source
-    const source:ScanSource={id,file:basename(file),bytes:statSync(file).size,available:true,output:name,
-      previewId:previous?.source.previewId}
+    if(previous?.stamp===stamp)return previous.source
+    insist(!this.indexing.has(id),'点云文件正在更新。',409)
+    const source:ScanSource={id,file:basename(file),bytes:statSync(file).size,available:true,output:name}
     this.outputs.set(id,{project:p.id,source,stamp})
-    await this.index(p,source,true)
-    insist(source.scan,source.error||'点云索引失败。',409)
+    // Only reuse a sample generation paired with this file's native cache key.
+    try{
+      const {previewId,scan,version}=JSON.parse(readFileSync(join(this.scanDir(p,source),'view.json'),'utf8'))
+      const box=(a:number[])=>Array.isArray(a)&&a.length===6&&a.every(Number.isFinite)
+      if(version===1&&typeof previewId==='string'&&Number.isSafeInteger(scan.points)&&Number.isSafeInteger(scan.samples)&&
+        scan.points>=scan.samples&&scan.samples>0&&box(scan.core)&&box(scan.bounds)&&box(scan.box)&&
+        statSync(join(this.previewDir(p,source,previewId),'cloud.bin')).size===scan.samples*16&&
+        (scan.points===scan.samples||hasTileIndex(file,source.bytes,scan.points)))
+        Object.assign(source,{previewId,scan,progress:1})
+    }catch{/* New or incomplete cache. */}
     return source
   }
-  changedOutputs(p:Project,ids:string[]){
+  async viewOutput(p:Project,name:string,rebuild=false){
+    const source=this.output(p,name)
+    await (this.jobs.get(source.id)??this.index(p,source,rebuild))
+    this.source(source)
+    insist(source.scan&&!source.error,source.error||'点云索引失败。',409)
+    return source
+  }
+  // Results appear in the catalogue, never in the modelling input registry or the viewport by default.
+  catalog(rebuild?:unknown){
+    const project=this.storage.project
+    insist(project,'请先打开工程。')
+    const p=this.data.projects[0]??this.viewProject('00000000000000000000')
+    const folders:string[]=[]
+    const files=tree(project.root,folders)
+    let changed=false
+    const tracked=new Set(Object.values(this.data.files))
+    if(files.some(n=>n.startsWith('Sources/')&&scanPattern.test(n)&&!tracked.has(join(project.root,n))))
+      void this.discoverFiles().catch(()=>{/* Files can be moved during discovery. */})
+    const items:ScanSource[]=[]
+    const registered=new Map([p,...p.references??[]].map(s=>[this.data.files[s.id],s]))
+    const selected=new Set<string>()
+    if(rebuild!==undefined){
+      insist(Array.isArray(rebuild)&&rebuild.length>0&&rebuild.every(n=>typeof n==='string'&&files.includes(n)&&scanPattern.test(n)),'请选择工程内的点云。')
+      for(const name of rebuild)selected.add(name)
+    }
+    this.background.clear()
+    for(const [path,input] of registered){
+      if(!path||this.indexing.has(input.id))continue
+      const available=input.available
+      try{input.available=fingerprint(path)===this.data.fingerprints?.[input.id]&&this.source(input)===path}
+      catch{input.available=false}
+      if(available!==input.available)changed=true
+    }
+    if(changed)this.persist()
+    for(const name of files){
+      if(!scanPattern.test(name))continue
+      const path=join(project.root,name)
+      const input=registered.get(path)
+      if(name.startsWith('Sources/')&&!tracked.has(path))continue
+      let s:ScanSource
+      if(input?.available)s=input
+      else {
+        // A changed original cannot silently take over a pinned input identity.
+        try{s=this.output(p,name)}catch{continue}
+        items.push(s)
+      }
+      if(this.indexing.has(s.id))continue
+      if(selected.has(name))void this.index(p,s,true)
+      else if(this.indexOptions.automatic&&!s.error&&!s.scan)
+        this.background.set(s.id,()=>{void this.index(p,s)})
+    }
+    this.schedule()
+    return {files,folders,items,settings:this.indexOptions,queued:[...this.background.keys()]}
+  }
+  changedOutputs(p:Project,ids:string[],previews?:Record<string,string>){
     insist(Array.isArray(ids)&&ids.length<=2048,'点云列表无效。')
     return ids.filter(id=>{
       const entry=this.outputs.get(id)
-      if(entry?.project!==p.id)return true
+      if(entry?.project!==p.id||previews&&entry.source.previewId!==previews[id])return true
       try{return indexKey(this.outputFile(entry.source.output!))!==entry.stamp}catch{return true}
     })
   }
@@ -199,7 +289,7 @@ export class Store extends EventEmitter {
     if(s.output){
       const entry=this.outputs.get(s.id)
       const file=this.outputFile(s.output)
-      insist(entry?.source===s&&entry.stamp===indexKey(file),'工作区点云已更改，请重新加载。',409)
+      insist(entry?.source===s&&entry.stamp===indexKey(file),'点云文件已更改，请重新加载。',409)
       return file
     }
     const path = this.data.files[s.id]
@@ -215,6 +305,11 @@ export class Store extends EventEmitter {
     return source
   }
   scanDir(p: Pick<Project,'id'>, s: ScanSource) {
+    if(s.output){
+      const entry=this.outputs.get(s.id)
+      insist(entry?.source===s&&entry.project===p.id,'点云缓存已失效。',409)
+      return join(cloudCache,'views',entry.stamp)
+    }
     return p.id===s.id ? this.projectDir(p) : join(this.projectDir(p),'scans',s.id)
   }
   previewDir(p: Pick<Project,'id'>, s: ScanSource, generation = s.previewId) {
@@ -312,11 +407,11 @@ export class Store extends EventEmitter {
       this.data.files[id]=old
       throw e
     }
-    void this.index(p,s,true)
+    if(this.indexOptions.automatic)void this.index(p,s,true)
     return {id:p.id,source:id}
   }
-  async importScan(file:string, hash:string, project?:Project, name?:string) {
-    if (project) {
+  async importScan(file:string, hash:string, project?:Project, name?:string, existingFile=false) {
+    if (project&&!existingFile) {
       // Only hash legacy files on a possible size match. The final duplicate
       // check and registration are synchronous, even for parallel uploads.
       const size=statSync(file).size
@@ -340,10 +435,14 @@ export class Store extends EventEmitter {
       delete this.data.fingerprints?.[s.id]
       throw error
     }
-    void this.index(p,s)
+    if(this.indexOptions.automatic){this.background.set(s.id,()=>{void this.index(p,s)});this.schedule()}
     return {id:p.id,source:s.id}
   }
-  async discoverFiles(){
+  private discovery?:Promise<void>
+  discoverFiles(){
+    return this.discovery??=this.readSources().finally(()=>{this.discovery=undefined})
+  }
+  private async readSources(){
     if(!this.storage.project)return
     const root=this.storage.imports
     for(const {file,name} of filesIn(root)){
@@ -351,15 +450,14 @@ export class Store extends EventEmitter {
       this.storage.checkSource?.(file)
       const stamp=fingerprint(file),hash=createHash('sha256')
       for await(const chunk of createReadStream(file))hash.update(chunk)
-      if(stamp!==fingerprint(file)||Object.values(this.data.files).includes(file))continue
+      if(this.closed||stamp!==fingerprint(file)||Object.values(this.data.files).includes(file))continue
       const p=this.data.projects[0],digest=hash.digest('hex')
       const match=p&&[p,...p.references??[]].find(s=>this.data.hashes?.[s.id]===digest)
       if(match){
         if(!match.available&&!existsSync(this.data.files[match.id])&&extname(file).toLowerCase()===extname(match.file).toLowerCase())
-          this.relink(p,match.id,match.revision??0,file,digest)
-        continue
+          {this.relink(p,match.id,match.revision??0,file,digest);continue}
       }
-      await this.importScan(file,digest,p)
+      await this.importScan(file,digest,p,undefined,true)
     }
   }
   private checkScan(p:Project,s:ScanSource) {
@@ -383,7 +481,7 @@ export class Store extends EventEmitter {
   }
   queueIndexes(p:Project,ids:unknown){
     insist(Array.isArray(ids)&&ids.length>0&&ids.length<=1+(p.references?.length??0),'请选择项目内的点云。')
-    // Resolve the entire selection before submitting work. All tasks share indexTail.
+    // Resolve the entire selection before submitting work.
     const selected=[...new Set(ids)].map(id=>this.scanSource(p,string(id,128,'点云编号')))
     const pending=selected.filter(s=>s.available&&!this.indexing.has(s.id))
     for(const s of pending)void this.index(p,s,true,true)
@@ -391,8 +489,16 @@ export class Store extends EventEmitter {
     return {queued:pending.length,skipped:selected.length-pending.length}
   }
   async index(p: Project, s: ScanSource=p, rebuild=false, batch=false) {
-    if (this.indexing.has(s.id)) return
-    const publish=()=>{if(!s.output)this.persist()}
+    const job=this.jobs.get(s.id)
+    if(job)return job
+    this.background.delete(s.id)
+    const pending=this.buildIndex(p,s,rebuild,batch)
+    this.jobs.set(s.id,pending)
+    try{await pending}finally{this.jobs.delete(s.id);this.schedule()}
+  }
+  private async buildIndex(p: Project, s: ScanSource, rebuild:boolean, batch:boolean) {
+    if (this.closed||this.indexing.has(s.id)) return
+    const publish=()=>{if(!s.output&&!this.closed)this.persist()}
     // Never rewrite an in-flight viewport response. Windows can deny both
     // truncation and replacement while another process reads the old preview.
     const previousDir=this.previewDir(p,s), previousId=s.previewId
@@ -406,15 +512,13 @@ export class Store extends EventEmitter {
     }
     const cancel=new AbortController()
     this.indexing.set(s.id,cancel)
-    const previous=this.indexTail
-    let release!:()=>void
-    this.indexTail=new Promise<void>(resolve=>{release=resolve})
+    const slot=this.slot()
     let created=false
     let engine: Native | undefined
     try {
       Object.assign(s,{error:undefined,scan:prior,progress:0,message:'等待索引'})
       if(!batch)publish()
-      await previous
+      await slot
       cancel.signal.throwIfAborted()
       const source=this.source(s)
       if (!s.output&&!this.data.hashes?.[s.id]) {
@@ -443,6 +547,7 @@ export class Store extends EventEmitter {
         statSync(join(dir,'cloud.bin')).size===scan.samples*16,'点云预览数据不完整')
       this.source(s)
       const tilesMissing=!!this.storage.project&&scan.points>scan.samples&&!hasTileIndex(source,s.bytes,scan.points)
+      if(s.output)writeJson(join(this.scanDir(p,s),'view.json'),{version:1,previewId,scan})
       Object.assign(s,{previewId,scan,tilesMissing,message:tilesMissing?'分块不可用 · 保留预览':undefined,progress:1,revision:(s.revision??0)+1})
     } catch(e) {
       s.error=e instanceof Problem?e.message:'索引失败，请检查文件内容、格式与本机点云服务。'
@@ -457,7 +562,8 @@ export class Store extends EventEmitter {
         }catch{ /* The source itself is no longer valid. */ }
       }
     } finally {
-      release()
+      this.active--
+      this.pump()
       engine?.close()
       this.indexing.delete(s.id)
       publish()

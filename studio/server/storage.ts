@@ -28,6 +28,7 @@ export function fingerprint(path: string) {
   return createHash('sha256').update(path + ':' + info.size + ':' + info.mtimeMs).digest('hex').slice(0,20)
 }
 export type Data = {
+  indexing?: {automatic:boolean; parallel:number}
   projects: Project[]
   revision: number
   agents: Agent[]

@@ -21,14 +21,14 @@ export async function writeScan(store:Store,data:Record<string,unknown>){
   insist(project&&project.id===data.id&&data.confirm===true&&data.revision===(s.revision??0),'请核对目标点云并确认替换。',409)
   const target=store.source(s),version=s.revision??0
   const expected=store.data.hashes?.[s.id]
-  insist(expected&&s.available&&(s.scan||data.backup)&&!store.indexing.size&&lstatSync(target).nlink===1,'原件未就绪或无法确认身份。',409)
+  insist(expected&&s.available&&(s.scan||data.backup)&&!store.indexing.has(s.id)&&!store.writing&&lstatSync(target).nlink===1,'原件未就绪或无法确认身份。',409)
   const dir=join(store.scanDir(p,s),'backups')
   mkdirSync(dir,{recursive:true})
   checkedDirectory(dir)
   const old=s.backups?.find(b=>b.id===data.backup)
   insist(data.backup===undefined?typeof data.output==='string':old&&data.output===undefined,'请选择单个有效的备份或工作区结果。',409)
   const result=old?undefined:store.displaySource(p,String(data.output))
-  insist(old||result?.output&&result.scan&&result.previewId===data.preview&&
+  insist(old||result?.output?.startsWith('Workspace/')&&!store.indexing.has(result.id)&&result.scan&&result.previewId===data.preview&&
     extname(result.file).toLowerCase()===extname(s.file).toLowerCase(),'请选择同格式的已加载工作区点云或有效备份。',409)
   if(old)insist(/^[a-f0-9-]{36}$/.test(old.id),'备份无效。')
   const input=old?join(dir,old.id):store.source(result!)
