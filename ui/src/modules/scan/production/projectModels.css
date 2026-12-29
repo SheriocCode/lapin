@@ -97,3 +97,6 @@
 .project-source button:first-child:has(.survey-index-state) {height:auto;min-height:38px}
 .project-source .survey-index-state {display:block;color:var(--ink-muted);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis}
 .astra-cloud-options .survey-warning {color:var(--accent)}
+
+.project-content .scan-index-summary {display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;margin:3px 0 5px 22px;padding:3px 5px;background:var(--wash);border-radius:4px}
+.project-content .scan-index-summary button {color:var(--accent);width:auto;font-size:12px}

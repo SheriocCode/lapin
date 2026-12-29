@@ -5,7 +5,7 @@ import { useCamera } from '@lapin/viewport/camera'
 import { draftPlacements, placedBox } from './surveyPlacement'
 import { currentDirectCopy } from '../workCopy'
 import { emptySurveyView, useCloudOverlay, visibleSources, type Layers } from './cloudOverlay'
-import { groupedSources, sourcesOf, sourceState } from './scanSources'
+import { indexSummary, indexing, groupedSources, sourcesOf, sourceState } from './scanSources'
 import { api } from './runtime'
 import type { Project, ScanSource } from './types'
 
@@ -31,6 +31,7 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
   const preview=useCloudOverlay(s=>s.preview?.project===id?s.preview:undefined)
   const issues=useCloudOverlay(s=>s.issues)
   const drawn=useCloudOverlay(s=>s.drawn)
+  const {repair,waiting,active}=indexSummary(all,preview?issues:undefined)
   const readyCount=visibleSources(project,undefined,placements).length
   const allVisible=visible.length===readyCount
   function show(next:Layers,enabled=true) {
@@ -60,6 +61,12 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
       <button disabled={!connected||!readyCount} onClick={()=>show({project:id,hidden:[]},!allVisible)}
           aria-label={allVisible?'隐藏全部点云':'显示全部点云'} title={allVisible?'隐藏全部点云':'显示全部点云'}>{visible.length?<Eye/>:<EyeOff/>}</button>
     </div>
+    {(!!repair.length||!!waiting.length)&&<div className="scan-index-summary">
+      {!!waiting.length&&<small role="status">{active?'索引中 '+Math.round(active.progress!*100)+'% · ':''}剩余 {waiting.length} 份</small>}
+      {!!repair.length&&<button disabled={disabled} title="只修复异常点云，正常点云保持显示" onClick={()=>{
+        void api('index',{project:id,sources:repair.map(s=>s.id)}).catch(e=>notifyProblem(e.message))
+      }}><RefreshCw/>修复异常索引 · {repair.length}</button>}
+    </div>}
     <div className="cloud-list">
       {groupedSources(all).map(([group,items])=>{
         const rows=items.map(s=>{
@@ -67,14 +74,14 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
           const ready=usable.includes(s.id)
           const title=!ready?sourceState(s):!located(s)?'切换至原始坐标查看':!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
           const failed=s.tilesMissing||!!(seen&&preview&&issues?.has(s.id))
-          const building=s.progress!==undefined&&s.progress<1&&!!s.message
-          const display=seen&&preview?('resources' in preview.cloud?'按需加载':'完整预览'):undefined
-          const label=building?'索引中 '+Math.round(100*(s.progress??0))+'%':
-            s.error?'索引失败':s.message==='重建失败 · 保留预览'?s.message:failed?issues?.get(s.id)==='missing'?'预览不可用':seen?'分块异常 · 固定预览':'分块异常':display
+          const building=indexing(s)
+          const display=seen&&preview&&visible.length===1?('resources' in preview.cloud?'按需加载':'完整预览'):undefined
+          const label=building||s.error||s.message==='重建失败 · 保留预览'?sourceState(s):
+            failed?issues?.get(s.id)==='missing'?'预览不可用':seen?'分块异常 · 固定预览':'分块异常':display
           return <div className="project-source" key={s.id}>
             <button title={s.file+' · '+sourceState(s)} disabled={!ready||disabled}
               onClick={()=>connected&&located(s)?focus([s]):visit()}><span>{s.file}{label&&<small className="survey-index-state">{label}
-                {display&&visible.length===1&&s.scan&&preview&&' · '+(('resources' in preview.cloud?drawn:preview.cloud.count)??0).toLocaleString('zh-CN')+' / '+s.scan.points.toLocaleString('zh-CN')+' 点'}
+                {display&&!failed&&s.scan&&preview&&' · '+(('resources' in preview.cloud?drawn:preview.cloud.count)??0).toLocaleString('zh-CN')+' / '+s.scan.points.toLocaleString('zh-CN')+' 点'}
               </small>}</span></button>
             {paths?.[s.id]&&s.available&&<button className="locate-source" title={'在文件夹中定位 '+paths[s.id]} onClick={()=>reveal(paths[s.id])}><Folder/></button>}
             {(failed||s.error||s.message==='重建失败 · 保留预览')&&s.available&&<button disabled={disabled||building} title="重建索引" aria-label={'重建索引 '+s.file}

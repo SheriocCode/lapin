@@ -224,7 +224,7 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
       </select>
     </label>}
     <strong>点云预览</strong>
-    {preview&&<span>{'resources' in preview?'按需加载':preview.count<scan.points?'抽样预览':'完整预览'} {('resources' in preview?streamed:preview.count).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>}
+    {preview&&<span>{'resources' in preview?affected?'当前绘制':'按需加载':preview.count<scan.points?'抽样预览':'完整预览'} {('resources' in preview?streamed:preview.count).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>}
     {!!affected&&<span className="survey-warning">按需加载 {indexed} 份 · 固定预览 {affected-missing} 份 · 未显示 {missing} 份。可在工程树修复异常索引。</span>}
     <label>显示密度<select disabled={!indexed} value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density,focus:undefined})}>
       {Object.entries(densityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}

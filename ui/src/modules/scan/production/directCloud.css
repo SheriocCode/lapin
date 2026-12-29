@@ -121,3 +121,10 @@
 .survey-detail-draw { position:absolute; inset:0; pointer-events:auto; cursor:crosshair; touch-action:none; }
 .survey-detail-outline { position:absolute; border:2px solid var(--accent); box-sizing:border-box; }
 .survey-detail-end { position:absolute; top:64px; left:50%; transform:translateX(-50%); background:var(--raised); color:var(--ink); padding:6px 12px; border-radius:14px; border:1px solid var(--accent); pointer-events:auto; white-space:nowrap; }
+
+.ls-library .ls-index-summary {background:var(--wash);padding:6px 8px;border-radius:5px;flex-wrap:wrap}
+.ls-library .ls-index-summary label {display:flex;align-items:center;gap:5px;cursor:pointer}
+.ls-library .ls-index-summary input {accent-color:var(--accent)}
+.ls-library .ls-index-summary button {color:var(--accent)}
+.ls-library .ls-line:has([aria-label="批量分组"]) {flex-wrap:wrap}
+.ls-library [aria-label="批量分组"] {min-width:120px}
