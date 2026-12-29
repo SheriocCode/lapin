@@ -144,7 +144,7 @@ export interface UiState extends Pane {
   noticeStays: boolean;
   theme: Theme;
   /** How the 3D draws: shaded, shaded with edges, X-ray (every surface see-through, the selection solid), or wireframe. */
-  visualStyle: 'shaded' | 'edges' | 'xray' | 'wireframe';
+  visualStyle: 'shaded' | 'edges' | 'xray' | 'wireframe' | 'hidden';
   /** The 3D view fades with distance. */
   fog: boolean;
   /** The reference planes drawn in the 3D view (View → Reference planes). */
@@ -212,12 +212,15 @@ function ownViewId(t: Pane): string | null {
 /**
  * Views whose nodes went (an undo of their creation, a delete here or in another window): their tabs close, and no pane keeps their
  * id (a pane that showed one falls back to the level's plan), so nothing is built on a dead view id (audit 24.12.2026, finding 1).
+ * A storey that went takes its own plan's tab with it.
  */
 export function forgetViews(gone: ReadonlySet<string>): void {
   if (!gone.size) return;
   const isGone = (id: string | null) => !!id && gone.has(id);
   const s0 = useUi.getState();
-  for (const t of s0.viewTabs) if (isGone(ownViewId(t))) closeTab(tabKey(t));
+  // A level's own plan is a tab by its storey: it goes with the storey (an undone or deleted level left a dead "Plan" tab).
+  const ofGoneStorey = (t: ViewTab) => t.view === 'plan' && !t.planViewId && isGone(t.storeyId);
+  for (const t of s0.viewTabs) if (isGone(ownViewId(t)) || ofGoneStorey(t)) closeTab(tabKey(t));
   const s = useUi.getState();
   const clean = (pane: Pane): Pane => {
     if (!(['drawingViewId', 'sheetId', 'scheduleId', 'planViewId', 'view3dId'] as const).some((k) => isGone(pane[k]))) return pane;

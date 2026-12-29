@@ -22,6 +22,7 @@ import { zoomHost } from '../../viewport/zoom';
 import { openConvertLayers } from './convert/convert';
 import { recallLayer, rememberLayers } from '../core/tables/tableModel';
 import { shortNumber } from '../../platform/vec';
+import { askGeo, type GeoCheck } from '../../shell/geoConfirm';
 
 interface Info {
   version: string;
@@ -38,7 +39,7 @@ interface Info {
   blocks: number;
   view: { kind: string; scale: number; flip: boolean } | null;
   /** Whether the drawing looks like map coordinates, and whether the project is tied to the map. */
-  map?: { likely: boolean; units?: string; georeferenced: boolean; crs: string | null };
+  map?: { likely: boolean; units?: string; georeferenced: boolean; crs: string | null; geo?: GeoCheck };
   /** A file Lapin wrote (decision 1523): its profile, map, proposed conversions, elements by GlobalId; null: not one. */
   lapin?: LapinDxfInfo | null;
 }
@@ -121,6 +122,10 @@ export function ImportDxfDialog() {
     if (!viewId || busy || !file) return;
     setBusy(true);
     try {
+      // By the map's coordinates, the drawing's system said or chosen first, as the import asks (decision 4912); a project not
+      // tied to the map is asked nothing here (the engine says to tie it first), nor a link placed by its origin.
+      const geo = byMap && info?.map?.georeferenced ? await askGeo(info.map.geo) : {};
+      if (!geo) { setBusy(false); return; }
       const { mode: _mode, ...source } = file;
       const r = await execute('drafting.linkDxf', {
         ...source, viewId,
@@ -128,7 +133,7 @@ export function ImportDxfDialog() {
         at: [Number(at.x.replace(',', '.')) / 1000 || 0, Number(at.y.replace(',', '.')) / 1000 || 0],
         rotation: Number(rotation.replace(',', '.')) || 0,
         scale: Number(scale.replace(',', '.')) || 1,
-        layersOff: [...off], ...(byMap ? { map: true } : {}),
+        layersOff: [...off], ...(byMap ? { map: true, ...geo } : {}),
       }) as { file: string; entities: number; segments: number; units: string } | null;
       if (r) notify(tp('Linked {0} ({1}): {2} objects shown read-only; nothing was added to the project.', r.file, r.units, String(r.entities)));
       close();
@@ -143,6 +148,9 @@ export function ImportDxfDialog() {
     if (!viewId || busy) return;
     setBusy(true);
     try {
+      // By the map's coordinates, the drawing's system said or chosen first, as the Site tab's imports ask (forum topic 645): a DXF names none.
+      const geo = byMap ? await askGeo(info?.map?.geo) : {};
+      if (!geo) { setBusy(false); return; }
       const layers = info ? info.layers.map((l) => l.name).filter((n) => !off.has(n)) : undefined;
       const r = await execute('drafting.importDxf', {
         ...file, viewId,
@@ -152,7 +160,7 @@ export function ImportDxfDialog() {
         ...(flip === 'auto' ? {} : { flip: flip === 'yes' }),
         scale: Number(scale.replace(',', '.')) || 1,
         ...(layers && off.size ? { layers } : {}),
-        texts, ...(texts && textSize !== 'file' ? { textSize } : {}), hatches, surfaces, ...(surfaces && surfacesTo(surfacesAs, link, hasModule('civil')) === 'terrain' ? { surfacesTo: 'terrain' } : {}), dimensions, joinDimensions, link, ...(blocks ? { blocks: 'symbols' } : {}), ...(byMap ? { map: true } : {}),
+        texts, ...(texts && textSize !== 'file' ? { textSize } : {}), hatches, surfaces, ...(surfaces && surfacesTo(surfacesAs, link, hasModule('civil')) === 'terrain' ? { surfacesTo: 'terrain' } : {}), dimensions, joinDimensions, link, ...(blocks ? { blocks: 'symbols' } : {}), ...(byMap ? { map: true, ...geo } : {}),
       }) as Result | null;
       if (r) {
         const parts = [r.shapes ? `${r.shapes} shapes` : '', r.hatches ? `${r.hatches} hatches` : '', r.texts ? `${r.texts} texts` : '', r.dimensions ? `${r.dimensions} dimensions` : '', r.symbols ? `${r.symbols} symbols` : '', r.instances ? `${r.instances} block instances` : '', r.surfaces?.elements ? `${r.surfaces.faces} 3D faces in ${r.surfaces.elements} model elements` : '', terrainSummary(r.surfaces?.terrains)].filter(Boolean);

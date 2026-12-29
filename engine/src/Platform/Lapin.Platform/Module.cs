@@ -489,7 +489,12 @@ public sealed record FieldDescriptor(
     string[]? Choices = null,
     bool ReadOnly = false,
     IReadOnlyList<FieldDescriptor>? Columns = null,
-    IReadOnlyList<IReadOnlyDictionary<string, string[]>>? ShowIf = null)
+    IReadOnlyList<IReadOnlyDictionary<string, string[]>>? ShowIf = null,
+    /// <summary>
+    /// An angle that is a slope (a roof's pitch, forum topic 646): kept in degrees, typed in the project's slope input unit
+    /// (<c>StyleBook.SlopeInput</c>: degrees or percent), the interface converting it.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Slope = false)
 {
     /// <summary>Whether the field applies to an entity whose attributes read as <paramref name="value"/> (null or missing: "").</summary>
     public bool Shown(Func<string, string?> value) => ShowIf is not { Count: > 0 } any || any.Any(all => all.All(c => Holds(c.Value, value(c.Key) ?? "")));
@@ -546,6 +551,12 @@ public sealed record GeometryPart
     public string Color { get; init; }
     public string? Material { get; init; }
     public string? Key { get; init; }
+    /// <summary>
+    /// Whether its texture lies in the world's coordinates even when its element is drawn as a copy of a shared body (decision 2431
+    /// lays a copy's textures in its own frame): a door's or window's reveal, which goes on from its wall's layers (GitHub #340,
+    /// decision 4743). The copy then carries the part's world coordinates (<see cref="RenderInstance.Uvs"/>).
+    /// </summary>
+    public bool WorldTexture { get; init; }
     /// <summary>
     /// The key its IFC GlobalId is derived from when that is not <see cref="Key"/>: a piece renamed by an upgrade that keeps the id it
     /// was exported with (a curtain wall's piece right of a bend line, decision 1557). Null: its key.
@@ -719,6 +730,13 @@ public sealed record PlanItem(string Kind, bool Closed, IReadOnlyList<Vec2> Poin
     /// besides <see cref="MinDetail"/> and <see cref="MaxDetail"/>.
     /// </summary>
     public (int Min, int Max)? Lods { get; init; }
+
+    /// <summary>
+    /// What a window has seen beside its frame (its sills, its dressings): drawn at the view's level of development even where a plan's
+    /// scale draws the window's own symbol simpler (<see cref="WindowPlan"/>), so a sill does not vanish from a plan at 1:100 while it
+    /// still covers the parapet's lines under it.
+    /// </summary>
+    public bool KeepsLevel { get; init; }
 
     /// <summary>Whether a view at level of development <paramref name="lod"/> draws it (<see cref="Lods"/>).</summary>
     public bool AtLod(int lod) => Lods is not { } r || (lod >= r.Min && lod <= r.Max);
@@ -1023,6 +1041,12 @@ public sealed record ScheduleGrid(string Title, IReadOnlyList<string> Columns, I
     /// once, in one cell spanning them, nested within the merged columns to its left. Null: none (every table made before).
     /// </summary>
     public IReadOnlyList<int>? Merge { get; init; }
+
+    /// <summary>
+    /// The columns (by their place) kept in the table but not drawn on sheets, nor so in their PDF and DXF (docs/plan-schedules-2.md
+    /// S4, decision 4883): the editor shows them greyed, CSV and workbooks keep them. Null: none.
+    /// </summary>
+    public IReadOnlyList<int>? SheetHidden { get; init; }
 }
 
 /// <summary>A schedule another module fills (a planting schedule): the kind a schedule entity names, its label, and the table as the model is now.</summary>

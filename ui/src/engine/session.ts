@@ -12,6 +12,7 @@ import { EngineClient, engineUrl, LONG_TIMEOUT_MS } from './client';
 import { ENGINE_PART_FAILED, workerTransport, type PartState } from './workerTransport';
 import { invitation, relayTransport, savedName, setPresenceSender, useShare, type Participant, type ShareStatus } from './share';
 import { notify } from '../app/store';
+import { NO_TYPE } from '../app/noType';
 import { projectOpenedHooks } from './projectOpened';
 import { syncProjectFonts } from './projectFonts';
 import { withPartRefs } from './partRefs';
@@ -39,12 +40,17 @@ export interface SessionState {
    * read only while its `error` is the one shown (the 31 places that set `error` themselves leave it as it was).
    */
   errorInfo: EngineProblem | null;
+  /**
+   * How many edits the engine refused so far (`failed`): a refusal said in the same words as the one before it is a new one all the
+   * same, for the banner's time and for a cell that must put its value back.
+   */
+  refusals: number;
   /** Why the engine is unreachable, once that has lasted (null while it is fine). */
   engineProblem: string | null;
 }
 
 export const useSession = create<SessionState>(() => ({
-  connected: false, info: null, nodes: new Map(), relations: new Map(), render: new Map(), meshes: new Map(), doc: null, version: -1, error: null, errorInfo: null, engineProblem: null,
+  connected: false, info: null, nodes: new Map(), relations: new Map(), render: new Map(), meshes: new Map(), doc: null, version: -1, error: null, errorInfo: null, refusals: 0, engineProblem: null,
 }));
 
 /** The web build runs the engine in a worker (VITE_ENGINE=worker); the desktop app and pnpm dev reach the local engine over its WebSocket. */
@@ -101,14 +107,14 @@ export function applyDiff(d: Diff): void {
   // A type that went is no longer what the tools build with (nor a roof the configurator is open on, nor a view an inset was to go on).
   const ui = useUi.getState();
   for (const k of REMEMBERED_IDS)
-    if (ui[k] && !nodes.has(ui[k]!)) useUi.setState({ [k]: null });
+    if (ui[k] && ui[k] !== NO_TYPE && !nodes.has(ui[k]!)) useUi.setState({ [k]: null });
   if (ui.insetAt && !nodes.has(ui.insetAt.viewId)) useUi.setState({ insetAt: null });
   // A view that went leaves no tab and no pane behind (an undone section, a deleted drawing or plan view).
   if (!d.reset && d.removedNodes.length) forgetViews(new Set(d.removedNodes));
 }
 
 /** The ids the interface keeps for the tools (the types they build with, the roof being configured): cleared when their node goes. */
-export const REMEMBERED_IDS = ['wallTypeId', 'slabTypeId', 'doorTypeId', 'windowTypeId', 'stairTypeId', 'rampTypeId', 'ceilingTypeId', 'skirtingTypeId', 'roomFinishTypeId', 'curtainTypeId', 'memberTypeId', 'joistTypeId', 'roofId'] as const;
+export const REMEMBERED_IDS = ['wallTypeId', 'slabTypeId', 'doorTypeId', 'windowTypeId', 'stairTypeId', 'rampTypeId', 'ceilingTypeId', 'skirtingTypeId', 'roomFinishTypeId', 'curtainTypeId', 'curtainSystemTypeId', 'memberTypeId', 'joistTypeId', 'roofId'] as const;
 
 /** Run an engine command; its diff arrives as an event. Errors land in the session. */
 /**
@@ -147,9 +153,29 @@ export async function execute(command: string, args: Record<string, unknown> = {
   }
 }
 
+/**
+ * Adjust last operation (docs/plan-adjust-last.md, decision 4801): the last step done again by the engine with `args` (the values
+ * its state's `adjust` offers) in its place, one undo step still. A refusal is said as an edit's is; answers the command's result,
+ * or undefined when refused.
+ */
+export async function amendLast(args: Record<string, unknown>): Promise<unknown> {
+  const landed = trackPending();
+  try {
+    const result = await engine.call('doc.amendLast', { args });
+    editSeq++;
+    useSession.setState({ error: null });
+    return result ?? null;
+  } catch (e) {
+    failed(e);
+    return undefined;
+  } finally {
+    landed();
+  }
+}
+
 /** A refused edit, undo or redo said in the session: its text as `error`, its contract (when it has one) as `errorInfo`. */
 export function failed(e: unknown): void {
-  useSession.setState({ error: e instanceof Error ? e.message : String(e), errorInfo: problemOf(e) });
+  useSession.setState((s) => ({ error: e instanceof Error ? e.message : String(e), errorInfo: problemOf(e), refusals: s.refusals + 1 }));
 }
 
 /**
@@ -252,7 +278,7 @@ export const redoSteps = (count: number) => step('doc.redo', count);
 export const ERROR_SHOWN_MS = 12_000;
 let errorTimer: ReturnType<typeof setTimeout> | null = null;
 useSession.subscribe((s, was) => {
-  if (s.error === was.error) return;
+  if (s.error === was.error && s.refusals === was.refusals) return;
   if (errorTimer) { clearTimeout(errorTimer); errorTimer = null; }
   const shown = s.error;
   if (shown) errorTimer = setTimeout(() => { errorTimer = null; if (useSession.getState().error === shown) useSession.setState({ error: null }); }, ERROR_SHOWN_MS);
@@ -390,8 +416,8 @@ async function refreshStandards(): Promise<void> {
   try {
     do {
       standardsAgain = false;
-      const b = await query<{ units?: Unit; lineCap?: 'round' | 'square'; areaRounding?: AreaStep; scaleChoices?: number[]; areaUnit?: AreaUnit; volumeUnit?: VolumeUnit }>('standards.get');
-      if (b) useStandards.setState({ units: b.units ?? 'mm', lineCap: b.lineCap ?? 'round', areaRounding: b.areaRounding ?? null, scales: b.scaleChoices?.length ? b.scaleChoices : DEFAULT_VIEW_SCALES, areaUnit: b.areaUnit ?? null, volumeUnit: b.volumeUnit ?? null });
+      const b = await query<{ units?: Unit; lineCap?: 'round' | 'square'; areaRounding?: AreaStep; scaleChoices?: number[]; areaUnit?: AreaUnit; volumeUnit?: VolumeUnit; slopeInput?: string }>('standards.get');
+      if (b) useStandards.setState({ units: b.units ?? 'mm', lineCap: b.lineCap ?? 'round', areaRounding: b.areaRounding ?? null, scales: b.scaleChoices?.length ? b.scaleChoices : DEFAULT_VIEW_SCALES, areaUnit: b.areaUnit ?? null, volumeUnit: b.volumeUnit ?? null, slopeInput: b.slopeInput === 'percent' ? 'percent' : 'deg' });
     } while (standardsAgain);
   } catch { /* no project open */ } finally { standardsPending = false; }
 }

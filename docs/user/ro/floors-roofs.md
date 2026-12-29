@@ -28,6 +28,11 @@ Ca să mărești sau să micșorezi tot conturul deodată, fiecare latură cu ac
 
 ![Conturul unei plăci decalat trăgând cu Shift de mijlocul unei laturi](shots/floor-offset-outline.webp)
 
+### O placă fără tip
+
+Nici o placă nu are nevoie de un tip. Alege **Fără tip** la capătul listei de tipuri a uneltei Placă și setează **Grosime** și **Material**: fiecare placă desenată are un singur strat propriu, de sus în jos. Selectează o placă și alege **Fără tip** în lista **Tip**, iar ea își păstrează straturile ca proprii. Câmpurile **Grosime** și **Material** schimbă atunci doar acea placă (o grosime nouă redimensionează miezul), fără să se creeze vreun tip; merge în IFC cu propriul set de straturi, fără tip de placă. Alege un tip ca să aibă din nou unul, sau apasă **+** de lângă listă ca să faci un tip de placă din straturile ei.
+
+
 ### Paleta laturii
 
 Dă clic (fără să tragi) pe rombul din mijlocul unei laturi a plăcii selectate, sau oriunde pe latura însăși, și lângă punct se deschide o mică paletă de pictograme, ca „pet palette” din Archicad. Pentru o **latură** oferă:
@@ -289,6 +294,10 @@ Planul desenează la fel tot ce mai ajunge în domeniul lui, cum desenează o se
 **Etichete de pantă în locul săgeților.** Săgețile sunt desenate de acoperiș. Ca să le pui, să le muți, să le ascunzi sau să le ștergi una câte una, folosește etichete de pantă: **Adnotare → Etichetare pe categorii…** cu **Pante** bifat pune o etichetă de pantă pe fiecare apă, unde îi era săgeata, și oprește săgețile acestui plan; **Niveluri** adaugă o cotă de nivel pe coama fiecărui acoperiș (+5.15). O etichetă de pantă pusă de mână (**Cote**, Pantă, pe apa acoperișului) citește și ea panta apei. **Săgețile pantelor acoperișului** din setările vederii planului oprește sau repornește săgețile generate. Săgețile pantelor jgheaburilor rămân desenate de acoperiș.
 
 **Cum se scrie panta.** **Notația pantei acoperișului** din **Gestionare → Standarde de desen** alege cum se scriu pantele acoperișurilor, pentru tot proiectul: **Grade** (30°, implicit), **Procente** (57.7 %), **Raport** (1:1.73), **Înălțare la 12** (6.9:12, cum scriu panta desenele imperiale) sau **Grade și procente** (30° (57.7 %)). Săgețile pantelor din planul acoperișului și eticheta acoperișului o urmează pe fiecare desen, planșă și PDF. Căderile unui acoperiș terasă și ale jgheaburilor rămân în procente (2 %, 0.50 %); o etichetă de pantă pusă cu **Cote** își păstrează propriul **Panta scrisă ca**.
+
+**Panta tastată în procente.** **Introducerea pantei acoperișului** din **Gestionare → Standarde de desen** alege unitatea în care se tastează panta unui acoperiș, pentru tot proiectul: **Grade** (implicit) sau **Procent**, cum se scriu pantele și căderile în Spania. **Pantă (la streașină)** a acoperișului, panta de sus a unei mansarde, panta coamei teșite și panta fiecărei muchii, în Proprietăți, în configuratorul acoperișului și în tabelele muchiilor, arată și primesc atunci procente; ° sau % de după câmp schimbă unitatea proiectului dintr-un clic. O valoare tastată cu semnul ei se citește în unitatea aceea, oricare ar fi a proiectului: 30° într-un câmp în procente, 2 % într-unul în grade. Acoperișul își păstrează panta exact, așa că o cădere mică de 2 % revine 2 %. Notația din desene e o alegere separată (mai sus): un proiect poate tasta în procente și tipări în grade, sau invers.
+
+![Panta unui acoperiș tastată în procente în Proprietăți](shots/roof-pitch-percent.webp)
 
 **Etichete de acoperiș.** **Adnotare → Etichetă** pe un acoperiș scrie implicit panta, aria pe pantă și tipul lui (sau straturile, altfel învelitoarea), câte un rând: `{roofPitch}|A = {roofArea}|{roofBuildup}`. E tipul de etichetă **Acoperiș (pantă, arie, alcătuire)** din **Gestionare → Standarde de desen → Etichete**: îi schimbi textul acolo și toate etichetele de acoperiș îl urmează. Câmpurile lui sunt ale acoperișului așa cum e acum: `{roofPitch}` (în notația proiectului; un acoperiș cu streșini de pante diferite le scrie pe fiecare, 30° / 45°), `{roofArea}` (pe pantă), `{roofAreaNet}` (fără ferestrele de acoperiș, lucarne și decupări), `{roofAreaPlan}` (în plan), fiecare în unitatea de arie a proiectului, `{roofCovering}` (învelitoarea sau materialul stratului de sus) și `{roofBuildup}`; orice alt câmp sau formulă merge și el. Etichetele puse pe acoperișuri înainte rămân cum erau. Un proiect ale cărui tipuri de etichete au fost salvate înainte de această etichetă o adaugă din **+ Marcaj încorporat…** în lista Etichete.
 

@@ -61,7 +61,7 @@ async function returnHome(page,url,name){
     await current.click()
   }else await page.locator('[data-start=back]').click()
   await library.waitFor({state:'detached',timeout:5000})
-  assert.equal(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url')),url)
+  assert.ok(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url'))===url)
   console.log('Start screen round trip',name||'standalone')
 }
 
@@ -174,7 +174,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
         }
         await page.reload()
         await project.waitFor({timeout:15000})
-        assert.equal(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url')),url)
+        assert.ok(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url'))===url)
         await page.evaluate(()=>{void window.__TAURI_INTERNALS__.invoke('plugin:window|close',{label:'main'})})
         assert.equal((await Promise.race([exit,delay(15000,[null],{ref:false})]))[0],0)
         new ProjectDirectory(join(projects,'另开工程')).close()
@@ -241,7 +241,10 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
       assert.ok(await page.evaluate(async()=>{
         const {base}=await window.__TAURI_INTERNALS__.invoke('studio_library')
         const r=await fetch(base+'/api/engine',{headers:{'X-Lapin-Studio':'1'}})
-        return r.ok && (await r.json()).url===await window.__TAURI_INTERNALS__.invoke('engine_url')
+        const desktop=new URL(await window.__TAURI_INTERNALS__.invoke('engine_url'))
+        if(!/^[0-9a-f]{64}$/.test(desktop.searchParams.get('window')??''))return false
+        desktop.search=''
+        return r.ok && (await r.json()).url===desktop.href
       }))
       if(fromTemplate){
         let names=''
@@ -532,6 +535,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await markSelected.click({timeout:3000})
           await right.getByLabel('移除引用 3').waitFor({timeout:3000})
           assert.equal(await page.getByTestId('selection-mini-bar').count(),0)
+          assert.equal(await page.locator('.sel-card.adjust-last').count(),0)
           assert.equal(await page.getByTestId('idle-hint').count(),0)
           const wallNote=actions.getByLabel('标记备注 3')
           await wallNote.fill('检查墙面',{timeout:4000})

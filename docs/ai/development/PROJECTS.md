@@ -94,6 +94,15 @@ node --experimental-strip-types --test studio/tests/desktop.e2e.mjs
 
 测试会自行创建隔离的工程和 WebView2 目录。`LAPIN_PROJECT_USER_DATA` 同时隔离引擎数据和桌面设置，后者位于该目录的 `Lapin/Studio/settings.json`。桌面测试覆盖工程重开和多窗口。实际应用在 `.artifacts/desktop/Lapin Studio dev.exe`。可用 LAPIN_PROJECTS_ROOT 指向另一处本机工程根目录。开发版依赖当前仓库路径、Node 和编译产物，不可单独复制 exe 分发。普通桌面构建不启用 Studio。详见[桌面架构决定](../decisions/0007-desktop-studio.md)。
 
+## 上游同步
+
+`origin/main` 跟踪 Lapin 上游，`sherioc/main` 是 Fork 的主分支。当前工作在 `feat/agent-studio`，它跟踪 `sherioc/feat/agent-studio`。以开发分支与上游的共同基线衡量待合并范围。普通 `git pull` 使用当前跟踪分支。
+
+1. 大功能开始前、阶段提交后用 `git fetch origin main` 和 `git rev-list --left-right --count HEAD...origin/main` 查看双方独有的提交数。上游累计约 30 至 50 个提交时检查重叠模块，约 50 至 100 个时安排合并。遇到引擎事务、选择或视口更新应提前评估。
+2. 在工作区干净时记录上游提交号，用 `git merge-tree --write-tree --name-only HEAD origin/main` 预查冲突。保留本地检查点，再合并已审查的提交。保留双方历史，单独核对自动合并的宿主和引擎协议。推送和 Fork 主分支同步分开处理。
+3. 重点验证调整上一次操作、逐步撤销、构件还原、飞行中只读选择、Astra 标记、版本对照。桌面窗口通过启动管道取得窗口凭据，普通 HTTP 接口和 Astra 使用不含窗口凭据的地址。确认启动器指向新引擎，再验收新建、重开和多窗口。
+4. 在[当前交接](CURRENT.md)记录基线、测试和未验项。开发版与独立发行包分别验证。
+
 ## 从命令行打开
 
 当前是开发分支的本机入口。使用仓库的 Node.js 22.13+、pnpm 和 .NET 开发环境，在仓库根目录运行。目标的父目录必须存在，目标自身必须是新目录。以下示例在当前用户目录创建测试工程。

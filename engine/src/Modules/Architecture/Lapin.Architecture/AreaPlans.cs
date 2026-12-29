@@ -751,10 +751,11 @@ public static partial class AreaPlans
         }
     }
 
-    static ViewMark Tag(ViewContext c, Entity area, Shape shape, AreaScheme scheme, TextStyle style, string? group)
+    static ViewMark Tag(ViewContext c, Entity area, Shape shape, AreaScheme scheme, TextStyle style, string? group, Vec2 nudge = default)
     {
         var o = shape.Final;
-        var at = Args.TryPoint(area.Attrs["stampAt"]) ?? Centre(o);
+        var placed = Args.TryPoint(area.Attrs["stampAt"]);
+        var at = (placed ?? Centre(o)) + nudge;
         var values = Values(area, shape, scheme, c.Book, group);
         var lines = TagText.Fill(scheme.Tag, c.Model, area, values, c.Book.Units).Split('|').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         // An adjusted area says so even when its tag does not ask (a manual figure never looks automatic).
@@ -763,17 +764,22 @@ public static partial class AreaPlans
         var step = h * 1.5;
         var color = o.Lost || shape.Flagged ? "#c0392b" : style.Color ?? "#000000";
         var mark = new ViewMark(area.Id);
+        // A plan that adjusts its annotations (forum topic 641): the tag's rows level on its screen, turned about the tag's point.
+        Vec2 Row(double x, double y) => c.LabelAxis == 0 ? new Vec2(x, y) : at + Turning.Turn(new Vec2(x, y) - at, c.LabelAxis * Math.PI / 180);
         var top = at.Y + step * (lines.Count - 1) / 2;
         var width = 0.0;
         for (var i = 0; i < lines.Count; i++)
         {
             var y = top - step * i;
-            mark.Text(new PenText(new Vec2(at.X, y), lines[i], style.Height, 0, "middle", "middle", style.Bold || i == 0, style.Font, style.Italic) { Layer = TagLayer }, color);
+            mark.Text(new PenText(Row(at.X, y), lines[i], style.Height, c.LabelAxis, "middle", "middle", style.Bold || i == 0, style.Font, style.Italic) { Layer = TagLayer }, color);
             width = Math.Max(width, lines[i].Length * h * 0.6);
         }
         var (x0, x1, y0, y1) = (at.X - width / 2 - h * 0.3, at.X + width / 2 + h * 0.3, top - step * Math.Max(0, lines.Count - 1) - h * 0.7, top + h * 0.7);
-        mark.Polyline([new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1)], true, "PICK", 0);
+        mark.Polyline([Row(x0, y0), Row(x1, y0), Row(x1, y1), Row(x0, y1)], true, "PICK", 0);
         mark.Snaps.Add(at);
+        // Levelled: a label the plan may nudge clear of others (decision 4830), unless the user placed it (its stampAt).
+        if (c.LabelAxis != 0)
+            mark.Label = new LabelSpot([Row(x0, y0), Row(x1, y0), Row(x1, y1), Row(x0, y1)], placed != null, by => Tag(c, area, shape, scheme, style, group, nudge + by));
         return mark;
     }
 

@@ -67,9 +67,12 @@ public static class Views
             ctx.Replace(saved.With(attrs: attrs));
             return saved.Id;
         }
-        if (!view.Id.StartsWith(StoreyPlans.Prefix, StringComparison.Ordinal) || view.Str("storeyId") is not { } storeyId) throw new CommandException("That view keeps no settings of its own.");
+        if (!view.Id.StartsWith(StoreyPlans.Prefix, StringComparison.Ordinal) || view.Str("storeyId") == null) throw new CommandException("That view keeps no settings of its own.");
+        // The level's own plan, as it is: the view given may be it as a plan region sees it (another storey, a cut of its own,
+        // decision 4784), whose settings are not the plan's.
+        var storeyId = view.Id[StoreyPlans.Prefix.Length..];
         if (StoreyPlans.Of(ctx.Model, storeyId) is { } plan) return OwnView(ctx, plan, change);
-        var pa = view.CloneAttrs();
+        var pa = (Find(ctx.Model, view.Id) ?? view).CloneAttrs();
         change(pa);
         var made = new Entity(ctx.NewId(), Class, view.Name, pa);
         ctx.Add(made);
@@ -83,7 +86,8 @@ public static class Views
     public static ResolvedRange Range(IModelView m, Entity view)
     {
         var storey = m.Get(view.Str("storeyId") ?? "");
-        return ViewRanges.Resolve(storey?.Num("elevation") ?? 0, view.NumOrNull("cutHeight") ?? DefaultCut, ViewRange.From(view.Attrs["viewRange"]), Levels(m));
+        return ViewRanges.Resolve(storey?.Num("elevation") ?? 0, view.NumOrNull("cutHeight") ?? DefaultCut, ViewRange.From(view.Attrs["viewRange"]), Levels(m),
+            id => m.Get(id) is { Class: IfcClass.BuildingStorey } s ? s.Num("elevation") : null);
     }
 
     static (Vec3 Min, Vec3 Max)? Bounds(IEnumerable<DrawPart> parts) => Measure.Bounds(parts.Select(p => p.Solid));
@@ -242,6 +246,9 @@ public static class Views
     /// right, on screen and on paper; 0 when it is not turned (project north up). Its <c>orientation</c> is an angle, or
     /// <see cref="FollowUcs"/>: the UCS's X axis (none: not turned).
     /// </summary>
+    /// <summary>Whether a plan nudges its levelled labels apart where they overlap (forum topic 641): with Adjust annotations on, unless switched off (<c>nudgeLabels: false</c>).</summary>
+    public static bool NudgesLabels(Entity view) => view.Bool("levelLabels") && (view.Attrs["nudgeLabels"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on);
+
     public static double Orientation(IModelView m, Entity view)
     {
         if (!Orientable(view)) return 0;
@@ -703,6 +710,11 @@ public static class Views
         var sticks = building <= PlanDetail.Lod100 ? q.Services.All<IStickAxes>() : [];
         // Doors' and windows' plan symbols at the view's level (frame and sashes simplified at 200, the opening and swing at 100).
         var joinerySymbols = PlanDetail.SymbolsOf(building);
+        // A window's (Akani, forum chat 18.12.2026): at most the simple symbol (the frame cut, one glass line) in a plan at a scale
+        // smaller than 1:50, where the sashes' and the glazing unit's lines would run together, as the other drawn symbols go by
+        // their legibility on paper; not in a view that sets its own level, nor where the project draws windows by the level of
+        // development alone (joinerySymbols.windowPlan "level").
+        var windowSymbols = paperScale > WindowPlan.DetailedTo + 1e-9 && ViewDetail.Own(view, vg) == null && WindowPlan.Of(m) == WindowPlan.Auto ? Math.Min(joinerySymbols, PlanDetail.Medium) : joinerySymbols;
         ViewFrame? frame = null;
         // The view's style: which layers of layered elements draw (all, all but the finishes, the cores).
         var style = ViewStyles.Of(m, view);
@@ -855,7 +867,7 @@ public static class Views
             if (view.Str("kind") == "plan" && !stored && Generator.SymbolicInPlan.Contains(e.Class) && symbolsHere != null)
                 foreach (var item0 in symbolsHere)
                 {
-                    if (!item0.At(e.Class is IfcClass.Door or IfcClass.Window ? joinerySymbols : detail) || !item0.In(entourage) || !item0.AtLod(building)) continue;
+                    if (!item0.At(e.Class == IfcClass.Window ? (item0.KeepsLevel ? joinerySymbols : windowSymbols) : e.Class == IfcClass.Door ? joinerySymbols : detail) || !item0.In(entourage) || !item0.AtLod(building)) continue;
                     var item = item0.OnPaper(paperScale);
                     // A drawn symbol's letter (an MEP symbol of the user's own): a text of the element's.
                     if (item.Kind == "text")
@@ -1353,6 +1365,9 @@ public static class Views
     }
 
     public static Rendered Render(IQueryContext q, Entity view, bool print = false, bool insets = true, bool withMarks = true)
+        => RenderCore(q, view, print, insets, withMarks, true);
+
+    static Rendered RenderCore(IQueryContext q, Entity view, bool print, bool insets, bool withMarks, bool viewAxes)
     {
         var m = q.Model;
         // A sheet's paper on the screen: its views placed once, for the sheet under it and for its legends (decision 620).
@@ -1547,7 +1562,8 @@ public static class Views
         // What the drawing shows of its materials (forum topic 255): its cuts', and on a section or an elevation the faces it sees.
         // A 3D view's too (decision 1197), for its material tags: its faces as it sees them (a perspective's mapped).
         var seenSurfaces = (faced && spec.Kind != "plan") || (spec.Kind == "3d" && laid == null) ? new SeenSurfaces(drawing, scenes, drawnParts, view.Id) : SeenSurfaces.CutsOnly(drawing, view.Id);
-        var ctx = new ViewContext(marked, view, spec.Kind, spec.Frame, scale, DraftingResources.Book(m), drawing, q.Geometry) { Services = q.Services, Query = ReferenceEquals(marked, m) ? q : new OverlayQuery(q, marked), Seen = seenSurfaces, Print = print };
+        var ctx = new ViewContext(marked, view, spec.Kind, spec.Frame, scale, DraftingResources.Book(m), drawing, q.Geometry) { Services = q.Services, Query = ReferenceEquals(marked, m) ? q : new OverlayQuery(q, marked), Seen = seenSurfaces, Print = print,
+            LabelAxis = viewAxes && spec.Kind == "plan" && view.Bool("levelLabels") ? Orientation(m, view) : 0 };
         // A sheet's paper (decision 620): only what is drawn on it, none of the views' own marks.
         var paper = spec.Kind == PaperViews.Kind;
         // A 3D view's drawing has none of the views' marks (grids, levels, markers): its drawing's frame need not be the model's (a
@@ -1604,6 +1620,9 @@ public static class Views
         // another view's marker) goes with the elements it hides; with Reveal hidden on, drawn in the reveal colour instead.
         var hiddenHere = ViewHiding.Hidden(view);
         if (hiddenHere.Count > 0) marks.RemoveAll(mk => mk.Owner != null && (hiddenHere.Contains(mk.Owner) || VisibilityGraphics.OwnerOf(m, mk.Owner) is { } ho && hiddenHere.Contains(ho.Id)));
+        // Levelled labels that come to overlap, nudged apart (forum topic 641, decision 4830): those nobody placed by hand, worked
+        // out here each time, so the screen, sheets, the PDF and the plan DXF show the same; nothing is written to the model.
+        if (ctx.LabelAxis != 0 && NudgesLabels(view)) LabelNudges.Resolve(marks, ctx.LabelAxis, 0.5 * ctx.Mm);
         if (revealed.Count > 0)
             foreach (var mk in marks)
                 if (mk.Owner != null && (revealed.Contains(mk.Owner) || VisibilityGraphics.OwnerOf(m, mk.Owner) is { } ro && revealed.Contains(ro.Id))) ViewHiding.Recolor(mk);
@@ -1883,7 +1902,7 @@ public static class Views
     {
         var chosen = DxfExports.Find(q.Model, profile);
         Rendered r;
-        using (DxfExports.Scope(chosen?.Profile)) r = Render(q, view);
+        using (DxfExports.Scope(chosen?.Profile)) r = RenderCore(q, view, false, true, true, coords == "internal");
         if (!DxfCoords.Contains(coords)) throw new CommandException($"A DXF is written in internal, project or map coordinates, not {coords}.");
         if (coords != "internal" && r.Kind != "plan") throw new CommandException("Only a plan is written in project or map coordinates: a section or elevation has no place on the map.");
         if (coords == "map" && Location.Survey(q.Model) == null) throw new CommandException("The project has no survey point: Manage → Location ties it to the map first.");
@@ -2770,7 +2789,18 @@ public static class Views
             {
                 if (!Orientable(v)) throw new CommandException("Only a plan is rotated: a section or an elevation looks where its line or side says.");
                 var attrs = v.CloneAttrs();
-                if (value is null) attrs.Remove("orientation"); else attrs["orientation"] = value;
+                if (a["levelLabels"] is JsonValue option && option.TryGetValue<bool>(out var enabled))
+                {
+                    if (v.Bool("levelLabels") == enabled) return new JsonObject { ["id"] = v.Id };
+                    if (enabled) attrs["levelLabels"] = true; else attrs.Remove("levelLabels");
+                }
+                // Whether its levelled labels that overlap are nudged apart (forum topic 641, decision 4830): on unless switched off.
+                else if (a["nudgeLabels"] is JsonValue nudge && nudge.TryGetValue<bool>(out var parting))
+                {
+                    if ((v.Attrs["nudgeLabels"] is not JsonValue nv || !nv.TryGetValue<bool>(out var was) || was) == parting) return new JsonObject { ["id"] = v.Id };
+                    if (parting) attrs.Remove("nudgeLabels"); else attrs["nudgeLabels"] = false;
+                }
+                else if (value is null) attrs.Remove("orientation"); else attrs["orientation"] = value;
                 ctx.Replace(v.With(attrs: attrs));
                 return new JsonObject { ["id"] = v.Id };
             }
@@ -2796,8 +2826,12 @@ public static class Views
             else
             {
                 var current = ViewRange.From(attrs["viewRange"]) ?? new ViewRange(new("above", 0), new("self", 0), new("self", 0));
+                // A level: self, above, below, unlimited, or any storey of the project as storey:<id> (forum topic 640).
+                string Level(string l) => !RangeEdge.Valid(l) ? throw new CommandException($"„{l}” is not self, above, below, unlimited or storey:<id>.")
+                    : l.StartsWith(RangeEdge.StoreyPrefix, StringComparison.Ordinal) && ctx.Model.Get(l[RangeEdge.StoreyPrefix.Length..]) is not { Class: IfcClass.BuildingStorey }
+                        ? throw new CommandException($"„{l[RangeEdge.StoreyPrefix.Length..]}” is not a storey of this project.") : l;
                 RangeEdge Edge(JsonNode? n, RangeEdge old) => n is JsonObject o
-                    ? new RangeEdge((string?)o["level"] is { } l ? (RangeEdge.Levels.Contains(l) ? l : throw new CommandException($"„{l}” is not self, above, below or unlimited.")) : old.Level, Json.Number(o["offset"]) ?? 0)
+                    ? new RangeEdge((string?)o["level"] is { } l ? Level(l) : old.Level, Json.Number(o["offset"]) ?? 0)
                     : old;
                 attrs["viewRange"] = new ViewRange(Edge(a["top"], current.Top), Edge(a["bottom"], current.Bottom), Edge(a["depth"], current.Depth)).ToJson();
             }

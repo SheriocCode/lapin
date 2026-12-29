@@ -19,11 +19,15 @@ test('live component changes preserve each native undo step without writing the 
     }
     rmSync(home,{recursive:true,force:true,maxRetries:6,retryDelay:150})
   })
-  const {engineAddress,editorAvailable,closeEditors}=await import('../editor/bridge.ts')
+  const {engineAddress,desktopWindowAddress,activeEditorUrl,editorAvailable,closeEditors}=await import('../editor/bridge.ts')
   if(!editorAvailable())return t.skip('Lapin.Host not built')
   const {digestFile}=await import('../server/store.ts')
   try{
     const {url}=await engineAddress()
+    const desktop=new URL((await desktopWindowAddress()).url)
+    assert.ok(/^[0-9a-f]{64}$/.test(desktop.searchParams.get('window')??''), 'desktop window capability missing')
+    desktop.search=''
+    assert.ok(url===desktop.href && await activeEditorUrl()===url, 'program connections must not use window consent')
     const walls=async()=>(await command<{nodes:{type:string;id:string}[]}>(url,'doc.snapshot',{}))
       .nodes.filter(n=>/wall$/i.test(n.type)).map(n=>n.id).sort()
     const add=(y:number)=>command(url,'doc.execute',{command:'architecture.addWall',args:{x1:0,y1:y,x2:4,y2:y,height:3}})

@@ -34,6 +34,7 @@ import { BackToSheetNotice } from './shell/BackToSheetNotice';
 import { MissingPlantsNotice } from './shell/MissingPlantsNotice';
 import { CursorCoords } from './shell/CursorCoords';
 import { NavStyleMenu } from './shell/NavStyleMenu';
+import { SelectFilterMenu } from './shell/SelectFilterMenu';
 import { CdeServerStatus } from './shell/CdeStart';
 import { ReferencesStatus } from './shell/ReferencesStatus';
 import { RenderLinksStatus } from './shell/RenderLinksStatus';
@@ -69,6 +70,7 @@ import { ToolTipHost } from './shell/ToolTipHost';
 import { StartScreen } from './shell/StartScreen';
 import { useHudFacts, ViewportHud } from './shell/ViewportHud';
 import { Docked, OverlayDocks } from './shell/OverlayDock';
+import { AdjustLastPanel } from './shell/AdjustLastPanel';
 import { TabHoldList } from './viewport/TabHoldList';
 import { CadPrompt } from './viewport/cad/CommandLine';
 import { StatusQuick } from './shell/StatusQuick';
@@ -206,6 +208,7 @@ function StatusBar() {
       {parts.hud === 'status' && <span className="status-hud">{facts.level} <span className="accent">{facts.elevation}</span> · {facts.view}</span>}
       <CursorCoords />
       <NavStyleMenu />
+      <SelectFilterMenu />
       {healthOn && <HealthRadar />}
       {/* Shown only while the sounds are on (Preferences → General → Flow extras): a click mutes them. */}
       {soundsOn && <button type="button" className="status-link sound-toggle" data-testid="sound-toggle"
@@ -471,6 +474,7 @@ function PaneBody({ i }: { i: number }) {
           {/* The Gantt and the estimate are tables with their own toolbar: no HUD, quick tools or selection card over them. */}
           {active && !isTableView(view) && <ViewportHud />}
           {active && !walking && !isTableView(view) && <SelectionCard />}
+          {active && !walking && !isTableView(view) && <AdjustLastPanel />}
           {active && !isTableView(view) && <TabHoldList />}
           {active && !isTableView(view) && overlays().map((Overlay, k) => <PartBoundary key={k} part={Overlay.displayName ?? Overlay.name ?? 'Overlay'} overlay><Overlay /></PartBoundary>)}
           {active && error && <ErrorBox error={error} />}
@@ -721,6 +725,7 @@ function Workspace() {
       {/* The tool rails at the window's edges (decision 2430): the quick tools at the far left, the general tools at the far right. */}
       <div className="side-rails">
       <PartBoundary part="Quick tools rail" overlay><LeftRail /></PartBoundary>
+      <PartBoundary part="General tools rail (left)" overlay><RightRail at="left" /></PartBoundary>
       <LayoutSlot at="leftEdge" />
       <PartBoundary part="Tool column" overlay><ToolColumn /></PartBoundary>
       <RibbonSide>
@@ -733,7 +738,7 @@ function Workspace() {
         <PanelOverlay />
       </div>
       </RibbonSide>
-      <PartBoundary part="General tools rail" overlay><RightRail /></PartBoundary>
+      <PartBoundary part="General tools rail" overlay><RightRail at="right" /></PartBoundary>
       </div>
       <PartBoundary part="Floating toolbar" overlay><FloatingToolbar /></PartBoundary>
       <PartBoundary part="Suggested tools" overlay><SuggestNearCursor /></PartBoundary>

@@ -25,7 +25,7 @@ export function deployment() {
       .every(f => existsSync(f))) return { host, product, modules }
   }
 }
-type Active = {url:string; process:ChildProcess}
+type Active = {url:string; windowToken?:string; process:ChildProcess}
 let session: Promise<Active> | undefined
 
 export function editorAvailable() { return !!deployment() }
@@ -84,17 +84,17 @@ async function rpc<T>(url: string, method: 'doc.nodes', params: Record<string,st
 function waitForPort(child: ChildProcess, port: number) {
   let output = '', last = ''
   child.stderr?.setEncoding('utf8').on('data', s => { last = (last + s).slice(-500) })
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string | undefined>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Lapin 建模进程启动超时。')), 90000)
     child.once('error', error => { clearTimeout(timer); reject(error) })
     child.once('exit', code => { clearTimeout(timer); reject(new Error('Lapin 建模进程退出 (' + code + ') ' + last)) })
     child.stdout?.setEncoding('utf8').on('data', s => {
       output = (output + s).slice(-8192)
-      const match = output.match(/LAPIN_HOST_READY\s*\{"port":(\d+)\}/)
+      const match = output.match(/LAPIN_HOST_READY\s*\{"port":(\d+)(?:,"window":"([0-9a-f]{64})")?\}/)
       if (!match) return
       clearTimeout(timer)
       if (Number(match[1]) !== port) reject(new Error('Lapin 建模端口不匹配。'))
-      else resolve()
+      else resolve(match[2])
     })
   })
 }
@@ -117,14 +117,14 @@ async function start():Promise<Active> {
   const owner = session
   child.once('exit', () => { if(session===owner) session=undefined })
   try {
-    await waitForPort(child, port)
+    const windowToken = await waitForPort(child, port)
     const health = await fetch('http://127.0.0.1:' + port + '/health', {
       headers: { Origin: 'http://127.0.0.1:5190' }, redirect: 'error', signal: AbortSignal.timeout(10000),
     })
     const hello = await health.json()
     if (!health.ok || hello.engine !== 'lapin' || hello.pid !== child.pid || hello.port !== port)
       throw new Error('未能核实独立建模进程的身份。')
-    return { url, process: child }
+    return { url, windowToken, process: child }
   } catch (error) {
     if (child.exitCode == null) child.kill()
     throw error
@@ -132,14 +132,25 @@ async function start():Promise<Active> {
 }
 
 
-export async function engineAddress() {
+function ensureSession() {
   if(!session) {
     const current=start()
     session=current
     current.catch(()=>{if(session===current)session=undefined})
   }
-  const {url}=await session
+  return session
+}
+
+export async function engineAddress() {
+  const {url}=await ensureSession()
   return {url}
+}
+
+// Only the desktop shell's private startup pipe receives the window capability.
+// HTTP clients and Astra keep the ordinary program address.
+export async function desktopWindowAddress() {
+  const {url,windowToken}=await ensureSession()
+  return {url:windowToken ? url+'?window='+windowToken : url}
 }
 
 // Use only the document already open in this host. No path comes from the

@@ -1,7 +1,7 @@
 /**
  * A plan's view range (as in Revit): the cut plane, Top, Bottom and View
- * Depth, each on the plan's level, the level above or below, or unlimited,
- * with an offset. What lies above the cut draws dashed; below Bottom, down to
+ * Depth, each on the plan's level, the level above or below, unlimited, or
+ * any storey of the project (forum topic 640), with an offset. What lies above the cut draws dashed; below Bottom, down to
  * the depth, faint ("beyond"). The range's problems are shown as it is set.
  */
 
@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useUi } from '../../app/store';
 import { execute, query, useSession } from '../../engine/session';
+import type { NodeDto } from '../../engine/protocol';
 import { frontView } from '../../viewport/frontView';
 import { LengthField } from '../../shell/cells';
 import { PendingDialog } from './PendingDialog';
@@ -23,8 +24,32 @@ export const RANGE_PROBLEMS: Record<string, string> = {
   topBelowCut: 'Top is below the cut plane.',
   bottomAboveCut: 'Bottom is above the cut plane.',
   depthAboveBottom: 'View depth is above Bottom.',
+  topStoreyMissing: 'The storey chosen for Top was deleted: the level above is used instead.',
+  bottomStoreyMissing: 'The storey chosen for Bottom was deleted: this level is used instead.',
+  depthStoreyMissing: 'The storey chosen for View depth was deleted: this level is used instead.',
 };
+/** An edge set on a storey of its own keeps it as storey:<id> (forum topic 640). */
+export const STOREY_LEVEL = 'storey:';
 const fmt = (v: number | null) => (v == null ? 'unlimited' : formatLevel(v));
+
+/**
+ * A range edge's level choices: the relative ones (the defaults), then every storey of the project under Storeys, highest first as
+ * the browser lists them (forum topic 640), and a deleted storey the edge still names. A plan's View range and a plan region's rows.
+ */
+export function RangeLevelOptions({ level, nodes }: { level: string; nodes: ReadonlyMap<string, NodeDto> }) {
+  const storeys = [...nodes.values()].filter((n) => n.type === 'IfcBuildingStorey')
+    .sort((a, b) => Number(b.props.elevation ?? 0) - Number(a.props.elevation ?? 0));
+  const gone = level.startsWith(STOREY_LEVEL) && !nodes.has(level.slice(STOREY_LEVEL.length));
+  return (
+    <>
+      {RANGE_LEVELS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      <optgroup label="Storeys">
+        {storeys.map((n) => <option key={n.id} value={STOREY_LEVEL + n.id}>{n.name} ({formatLevel(Number(n.props.elevation ?? 0))})</option>)}
+        {gone && <option value={level}>a deleted storey</option>}
+      </optgroup>
+    </>
+  );
+}
 
 export function ViewRangeDialog() {
   useStandards((s) => s.units);
@@ -46,11 +71,12 @@ export function ViewRangeDialog() {
     return () => { live = false; };
   }, [id, nodes]);
   if (!id || !r) return <PendingDialog title="View range" />;
+  const levelOptions = (edge: 'top' | 'bottom' | 'depth') => <RangeLevelOptions level={r.range[edge].level} nodes={nodes} />;
   const set = (edge: 'top' | 'bottom' | 'depth', patch: Partial<Edge>) => void execute('view.setRange', { id, [edge]: { ...r.range[edge], ...patch } });
   const row = (edge: 'top' | 'bottom' | 'depth', label: string, at: number | null) => (
     <tr key={edge}>
       <td>{label}</td>
-      <td><select value={r.range[edge].level} onChange={(e) => set(edge, { level: e.target.value })}>{RANGE_LEVELS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+      <td><select data-testid={`view-range-${edge}-level`} value={r.range[edge].level} onChange={(e) => set(edge, { level: e.target.value })}>{levelOptions(edge)}</select></td>
       <td><LengthField metres={r.range[edge].offset} readOnly={r.range[edge].level === 'unlimited'} onCommit={(m) => { if (m != null) set(edge, { offset: m }); }} /></td>
       <td className="muted small">{fmt(at)}</td>
     </tr>

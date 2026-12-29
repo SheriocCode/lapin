@@ -30,6 +30,11 @@ To grow or shrink the whole outline at once, every edge by the same distance (Ar
 
 ![A floor's outline offset by Shift-dragging an edge's middle](shots/floor-offset-outline.webp)
 
+### A floor of no type
+
+A floor does not need a type either. Pick **No type** at the end of the Floor tool's type list and set its **Thickness** and **Material**: each floor you draw has one layer of its own, from its top down. Select a floor and pick **No type** in its **Type** list, and it keeps the layers it had as its own. Its **Thickness** and **Material** fields then change that floor alone (a new thickness resizes its core), with no type made; it goes to IFC with its own layer set and no slab type. Pick a type to give it one again, or press **+** beside the list to make a floor type from its layers.
+
+
 ### The edge palette
 
 Click (don't drag) the diamond in the middle of a selected floor's edge, or anywhere along the edge itself, and a small palette of icons opens beside the point, as Archicad's pet palette does. For an **edge** it offers:
@@ -291,6 +296,10 @@ The plan draws everything else its range reaches the same way, as a section draw
 **Slope tags instead of the arrows.** The arrows are drawn by the roof. To place, move, hide or delete them one by one, use slope tags: **Annotate → Tag by category…** with **Slopes** ticked puts a slope tag on each roof plane where its arrow was and turns this plan's arrows off; **Levels** adds a spot level on each roof's ridge (+5.15). A slope tag placed by hand (**Dimension**, Slope, on the roof plane) reads the plane's pitch too. **Roof slope arrows** in the plan's view settings turns the generated arrows off or back on. The gutters' fall arrows stay drawn by the roof.
 
 **How the pitch is written.** **Roof pitch notation** in **Manage → Drafting standards** chooses how roofs' pitches are written, for the whole project: **Degrees** (30°, the default), **Percent** (57.7 %), **Ratio** (1:1.73), **Rise in 12** (6.9:12, as imperial drawings write a pitch) or **Degrees and percent** (30° (57.7 %)). The roof plan's slope arrows and the roof tag follow it on every drawing, sheet and PDF. A flat roof's falls and the gutters' falls stay in percent (2 %, 0.50 %); a slope tag placed with **Dimension** keeps its own **Slope written as**.
+
+**Typing the pitch in percent.** **Roof pitch input** in **Manage → Drafting standards** chooses the unit a roof's pitch is typed in, for the whole project: **Degrees** (the default) or **Percent**, as pitches and falls are written in Spain. The roof's **Pitch (eaves)**, a mansard's upper pitch, a half-hip's hip pitch and each edge's pitch, in the Properties, the roof configurator and the edges' tables, then show and take percent; the ° or % after a field switches the project's unit in one click. A value typed with its own mark is read in that unit whatever the project's: 30° in a percent field, 2 % in a degree field. The roof keeps its pitch exactly, so a shallow 2 % fall comes back as 2 %. The notation drawings write is its own choice (above): a project can type in percent and print degrees, or the other way round.
+
+![A roof's pitch typed in percent in its Properties](shots/roof-pitch-percent.webp)
 
 **Roof tags.** **Annotate → Tag** on a roof writes, by default, its pitch, its area on the slope and its type (or its layers, else its covering), a line each: `{roofPitch}|A = {roofArea}|{roofBuildup}`. It is the **Roof (pitch, area, build-up)** tag type of **Manage → Drafting standards → Tags**: edit its text there and every roof tag follows. Its fields are the roof's as it is now: `{roofPitch}` (in the project's notation; a roof whose eaves have different pitches writes each, 30° / 45°), `{roofArea}` (on the slope), `{roofAreaNet}` (less roof windows, dormers and cut-outs), `{roofAreaPlan}` (in plan), each in the project's area unit, `{roofCovering}` (the covering, or the top layer's material) and `{roofBuildup}`; any other field or formula works too. Tags placed on roofs before keep what they wrote. A project whose tag types were saved before this tag existed adds it from **+ Built-in marker…** in the Tags list.
 

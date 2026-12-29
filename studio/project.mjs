@@ -9,7 +9,7 @@ import { createProjectDirectory, ProjectDirectory } from './server/projectDirect
 // One Tauri process owns this pipe. Never attach to an existing port.
 async function desktop(store) {
   const {createStudio} = await import('./server/main.ts')
-  const {engineAddress, closeEditors} = await import('./editor/bridge.ts')
+  const {desktopWindowAddress, closeEditors} = await import('./editor/bridge.ts')
   const prefix='/'+randomUUID()
   const origin=process.platform==='win32'?'http://tauri.localhost':'tauri://localhost'
   const app=createStudio(0,store,undefined,{origin,prefix})
@@ -28,7 +28,7 @@ async function desktop(store) {
     app.server.listen(0,'127.0.0.1')
     await once(app.server,'listening')
     store.discover()
-    const {url}=await engineAddress()
+    const {url}=await desktopWindowAddress()
     if (stopped) return
     const address=app.server.address()
     const source=store.data.projects.find(p=>p.available)
@@ -54,11 +54,11 @@ async function main() {
     // The native start screen can author standalone documents before a
     // directory is chosen. No project store, scan service or project lock.
     process.env.LAPIN_STUDIO_HOME = resolve(user,'Lapin','Standalone')
-    const {engineAddress,closeEditors}=await import('./editor/bridge.ts')
+    const {desktopWindowAddress,closeEditors}=await import('./editor/bridge.ts')
     process.stdin.once('end',()=>void closeEditors().catch(()=>{}))
     process.stdin.resume()
     try {
-      const {url}=await engineAddress()
+      const {url}=await desktopWindowAddress()
       console.log(JSON.stringify({base:'',url}))
     } catch(error) {
       process.stdin.pause()
