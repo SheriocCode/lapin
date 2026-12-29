@@ -128,3 +128,9 @@
 .ls-library .ls-index-summary button {color:var(--accent)}
 .ls-library .ls-line:has([aria-label="批量分组"]) {flex-wrap:wrap}
 .ls-library [aria-label="批量分组"] {min-width:120px}
+
+.ls-station-review { background:var(--wash); padding:8px 10px; border-radius:5px }
+.ls-station-review summary { cursor:pointer }
+.ls-station-review > div { display:grid; gap:8px; margin-top:8px }
+.ls-station-review textarea { width:100%; resize:vertical }
+.ls-station-review .ls-line { flex-wrap:wrap }

@@ -251,6 +251,7 @@ export type AstraFocus={id?:string;selection:string[];view:string;viewId?:string
 export type AstraTarget={id:string;name:string;type:string}
 export type CloudMethod='raw'|'crop'|'voxel'|'stride'|'other'|'unknown'
 export type CloudUsage={
+  suggestion?:{sourceId:string;storeyId:string;name:string}
   source:string; total?:number
   report?:{stage:string; input:string; method:CloudMethod; region:string; sampling:string; readPoints:number|null; usedPoints:number|null}
 }

@@ -34,9 +34,9 @@ function cloudReport(a:Record<string,unknown>,root:string,info:CloudUsage):Cloud
 }
 const tools=[
   spec('lapin_files','列出当前工程文件，相对工程根目录。用 filter 筛选路径。',{filter:text,offset:{type:'integer'}},[]),
-  spec('lapin_cloud_usage','记录本阶段点云用量。source 为登记原件路径，input 为实际读取的原件或 Workspace 文件路径，均相对工程根目录。填写阶段、范围、采样方式及参数。读取与使用点数按单次处理统计，未知填 null。',{
-    source:text,input:text,stage:text,region:text,method:{...text,enum:methods},sampling:text,readPoints:pointCount,usedPoints:pointCount
-  }),
+  spec('lapin_cloud_usage','记录本阶段点云用量。source 为登记原件路径，input 为实际读取的原件或 Workspace 文件路径，均相对工程根目录。填写阶段、范围、采样方式及参数。读取与使用点数按单次处理统计，未知填 null。仅当有依据将整站归到唯一楼层时，可附当前模型 IfcBuildingStorey 的 storeyId 作为建议。跨层、局部裁剪推断或仅有文件名时省略。',{
+    source:text,input:text,stage:text,region:text,method:{...text,enum:methods},sampling:text,readPoints:pointCount,usedPoints:pointCount,storeyId:text
+  },['source','input','stage','region','method','sampling','readPoints','usedPoints']),
   spec('lapin_nodes','读取当前内存模型的原生构件和属性。ids 为原生编号数组。可按名称或类型过滤，默认前 30 项，传 ids 时同时返回关联。',{ids:{type:'array',items:text},filter:text,offset:{type:'integer'}},[]),
   spec('lapin_catalogue','查原生命令或查询的参数说明，传完整名称或关键词。',{filter:text}),
   spec('lapin_query','在当前模型执行只读查询。args 为 JSON 对象字符串。',{name:text,args:text}),
@@ -157,7 +157,13 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
         insist(id,'未登记的点云原件。')
         const scan=store.scanSource(p,id)
         store.source(scan)
-        log.cloud(cloudReport(a,project.root,{source,total:scan.scan?.points}))
+        const usage=cloudReport(a,project.root,{source,total:scan.scan?.points})
+        if(a.storeyId!==undefined){
+          const floor=(await session?.nodes())?.nodes.find(n=>n.id===a.storeyId&&n.type==='IfcBuildingStorey')
+          insist(floor?.name,'请提供当前模型的有效楼层编号或省略 storeyId。')
+          usage.suggestion={sourceId:id,storeyId:floor.id,name:floor.name}
+        }
+        log.cloud(usage)
         return encode({ok:true})
       }
       insist(session,'请先打开工作模型。',409)
