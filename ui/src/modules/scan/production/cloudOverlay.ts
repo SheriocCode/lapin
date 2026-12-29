@@ -21,6 +21,7 @@ export type Appearance = Pick<Display, 'size' | 'color' | 'opacity'> & { through
 export const useCloudOverlay = create<{
   visibility?: { project: string; on: boolean };
   layers?: Layers;
+  returnView?: {project:string; draft?:string; layers?:Layers; on:boolean; rawDraft?:string};
   rawDraft?: string;
   framed?: string;
   focus?: 'draw' | DetailRect;
@@ -35,6 +36,27 @@ export const useCloudOverlay = create<{
   density: 'auto', limit: 300,
   style: { color: 'height', size: 2, opacity: .75, through: false },
 }));
+
+// Preserve the combination from before the first filter, including a hidden overlay.
+export function filterStations(p:Project,draft:string|undefined,items:ScanSource[]){
+  if(!items.length)return
+  const {layers,visibility,rawDraft,returnView}=useCloudOverlay.getState()
+  const project=p.id
+  const on=visibility?.project===project?visibility.on:!draft
+  const keep=returnView?.project===project&&returnView.draft===draft
+  const ids=new Set(items.map(s=>s.id))
+  useCloudOverlay.setState({
+    returnView:keep?returnView:{project,draft,on,layers:layers?.project===project?layers:undefined,rawDraft},
+    layers:{project,hidden:sourcesOf(p).filter(s=>!ids.has(s.id)).map(s=>s.id)},
+    visibility:{project,on:true}
+  })
+}
+
+export function restoreStations(project:string,draft?:string){
+  const {returnView:view}=useCloudOverlay.getState()
+  if(view?.project!==project||view.draft!==draft)return
+  useCloudOverlay.setState({layers:view.layers,visibility:{project,on:view.on},rawDraft:view.rawDraft,returnView:undefined})
+}
 
 // An unnamed document can also be a model opened from HTML or a template.
 // Never put a standalone scan over an unrelated native model or link.

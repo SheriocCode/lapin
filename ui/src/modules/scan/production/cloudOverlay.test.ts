@@ -7,7 +7,7 @@ import { decodeCloud } from './viewer/cloud';
 import { draftPlacements, rigid } from './surveyPlacement';
 import { budgets } from './scanSources';
 import type { Project } from './types';
-import { readLayers, visibleSources, emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay } from './cloudOverlay';
+import { filterStations, restoreStations, readLayers, visibleSources, emptySurveyView, mountPreview, readPreview, readSurvey, useCloudOverlay } from './cloudOverlay';
 
 vi.mock('../workCopy', () => ({ checkDirectPath: vi.fn(async () => {}) }));
 
@@ -150,3 +150,24 @@ describe('native Astra preview', () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 });
+
+it('restores the first station combination and coordinates only for its own working copy',()=>{
+  const src={id:'a',available:true,scan:{samples:20}}
+  const p={...src,references:[{...src,id:'b'},{...src,id:'c'}]} as unknown as Project
+  const original=useCloudOverlay.getState()
+  try{
+    const layers={project:p.id,hidden:['c']}
+    const visibility={project:p.id,on:false}
+    useCloudOverlay.setState({layers,visibility,rawDraft:'review',returnView:undefined})
+    filterStations(p,'review',[p.references![1]])
+    expect(visibleSources(p,useCloudOverlay.getState().layers)).toEqual([p.references![1]])
+    expect(useCloudOverlay.getState().visibility?.on).toBe(true)
+    useCloudOverlay.setState({rawDraft:undefined})
+    filterStations(p,'review',visibleSources(p))
+    restoreStations('other','review')
+    restoreStations(p.id,'elsewhere')
+    expect(visibleSources(p,useCloudOverlay.getState().layers)).toHaveLength(3)
+    restoreStations(p.id,'review')
+    expect(useCloudOverlay.getState()).toMatchObject({visibility,layers,rawDraft:'review',returnView:undefined})
+  }finally{useCloudOverlay.setState(original,true)}
+})

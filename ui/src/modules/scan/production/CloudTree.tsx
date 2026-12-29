@@ -1,11 +1,14 @@
-import { Eye, EyeOff, Folder, FolderCog, Plus, RefreshCw } from 'lucide-react'
+import { Eye, EyeOff, Focus, Folder, FolderCog, Plus, RefreshCw } from 'lucide-react'
 import { notifyProblem, useUi } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
 import { useCamera } from '@lapin/viewport/camera'
-import { draftPlacements, placedBox } from './surveyPlacement'
+import { useStationFloors } from './useStationFloors'
+import { StationFilters } from './StationFilters'
+import { stationStatus } from './stationFloors'
+import { placedBox } from './surveyPlacement'
 import { currentDirectCopy } from '../workCopy'
-import { emptySurveyView, useCloudOverlay, visibleSources, type Layers } from './cloudOverlay'
-import { indexSummary, indexing, groupedSources, sourcesOf, sourceState } from './scanSources'
+import { emptySurveyView, filterStations, useCloudOverlay, visibleSources, type Layers } from './cloudOverlay'
+import { indexSummary, indexing, sourcesOf, sourceState } from './scanSources'
 import { api } from './runtime'
 import type { Project, ScanSource } from './types'
 
@@ -24,8 +27,16 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
   const copy=path?currentDirectCopy(path):undefined
   const connected=view==='3d'&&(empty||(copy?.project===id&&project.direct?.some(d=>d.id===copy.id&&d.status==='ready')))
   const raw=useCloudOverlay(s=>s.rawDraft)
-  const draft=copy?.project===id?project.direct?.find(d=>d.id===copy.id):undefined
-  const placements=draftPlacements(project,draft?.id,raw)
+  const data=useStationFloors(project)
+  const {draft,assignments,registered}=data
+  const placements=raw===draft?.id?undefined:registered
+  const groups=new Map<string,ScanSource[]>()
+  for(const s of all){
+    const group=s.group||assignments.get(s.id)?.level.name||''
+    if(!groups.has(group))groups.set(group,[])
+    groups.get(group)!.push(s)
+  }
+  const height=(s:ScanSource)=>assignments.get(s.id)?.level.z??Infinity
   const located=(s:ScanSource)=>!placements||placements.has(s.id)
   const visible=connected&&on?visibleSources(project,layers,placements):[]
   const preview=useCloudOverlay(s=>s.preview?.project===id?s.preview:undefined)
@@ -67,9 +78,17 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
         void api('index',{project:id,sources:repair.map(s=>s.id)}).catch(e=>notifyProblem(e.message))
       }}><RefreshCw/>修复异常索引 · {repair.length}</button>}
     </div>}
+    {connected&&<StationFilters project={project} data={data} key={draft?.id??id}/>}
+    {registered&&<small className="station-legend">{raw===draft?.id?'原始扫描位置':'Astra 配准位置'}
+      {['待核对','已人工核对','存在异常','定位不可用'].map(status=>{
+        const count=all.filter(s=>stationStatus(draft,s.id,registered.has(s.id))===status).length
+        return count?<span key={status}><i className="station-status" data-state={status}/>{status} {count}</span>:null
+      })}</small>}
     <div className="cloud-list">
-      {groupedSources(all).map(([group,items])=>{
+      {[...groups].sort((a,b)=>height(a[1][0])-height(b[1][0])).map(([group,items])=>{
+        const suggested=items.filter(s=>!s.group&&assignments.has(s.id)).length
         const rows=items.map(s=>{
+          const status=registered?stationStatus(draft,s.id,registered.has(s.id)):undefined
           const seen=visible.includes(s)
           const ready=usable.includes(s.id)
           const title=!ready?sourceState(s):!located(s)?'切换至原始坐标查看':!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
@@ -79,20 +98,22 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
           const label=building||s.error||s.message==='重建失败 · 保留预览'?sourceState(s):
             failed?issues?.get(s.id)==='missing'?'预览不可用':seen?'分块异常 · 固定预览':'分块异常':display
           return <div className="project-source" key={s.id}>
-            <button title={s.file+' · '+sourceState(s)} disabled={!ready||disabled}
-              onClick={()=>connected&&located(s)?focus([s]):visit()}><span>{s.file}{label&&<small className="survey-index-state">{label}
+            <button title={[s.file,sourceState(s),status,assignments.get(s.id)?.basis].filter(Boolean).join(' · ')} disabled={!ready||disabled}
+              onClick={()=>connected&&located(s)?focus([s]):visit()}>{status&&<i className="station-status" data-state={status} aria-label={status}/>}<span>{s.label||s.file}{label&&<small className="survey-index-state">{label}
                 {display&&!failed&&s.scan&&preview&&' · '+(('resources' in preview.cloud?drawn:preview.cloud.count)??0).toLocaleString('zh-CN')+' / '+s.scan.points.toLocaleString('zh-CN')+' 点'}
               </small>}</span></button>
             {paths?.[s.id]&&s.available&&<button className="locate-source" title={'在文件夹中定位 '+paths[s.id]} onClick={()=>reveal(paths[s.id])}><Folder/></button>}
             {(failed||s.error||s.message==='重建失败 · 保留预览')&&s.available&&<button disabled={disabled||building} title="重建索引" aria-label={'重建索引 '+s.file}
               onClick={()=>void api('index',{project:id,source:s.id,rebuild:true}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>}
+            {connected&&all.length>1&&ready&&located(s)&&<button aria-label={'仅显示 '+s.file} title="仅显示本站"
+              onClick={()=>filterStations(project,draft?.id,[s])}><Focus/></button>}
             {!s.error&&
               <button disabled={!connected||!ready||!located(s)} aria-pressed={seen} aria-label={'显示 '+s.file} title={title} onClick={()=>toggle(s)}>
                 {seen?<Eye/>:<EyeOff/>}
               </button>}
           </div>
         })
-        return group?<details open key={group}><summary><Folder/> {group}</summary>{rows}</details>:rows
+        return group||groups.size>1?<details open key={group}><summary><Folder/> {group||'未分组'}<small>{items.length}{suggested?' · 建议 '+suggested:''}</small></summary>{rows}</details>:rows
       })}
     </div>
   </section>

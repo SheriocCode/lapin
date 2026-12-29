@@ -50,6 +50,8 @@ export function assignStations(p:Project,d:DirectDraft|undefined,levels:Level[])
     if(!s.available||!s.scan||s.error||(registered&&!matrix))continue
     const ids=hints.get(s.id)
     const note=d?.survey?.stations.find(row=>row.source===s.id)?.note??''
+    // A station may describe several floors even when only one is in this model.
+    if(matrix&&/跨层|跨楼层|多楼层|待定|无法确定|不确定|未确定|multi[- ]?storey/i.test(note))continue
     const named=matrix?levels.filter(l=>mentions(note,l)):[]
     if(ids||named.length){
       const level=ids?names.find(l=>ids.size===1&&ids.has(JSON.stringify([l.id,l.name]))):named[0]

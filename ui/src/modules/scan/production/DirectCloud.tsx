@@ -9,6 +9,8 @@ import { placePopover } from '@lapin/shell/framePickerState';
 import type { Overlay3DProps } from '@lapin/platform/module';
 import { useClip3d } from '@lapin/viewport/section3d';
 import { SamplePicker, pickSample } from './samplePick';
+import { StationFilters } from './StationFilters';
+import { useStationFloors } from './useStationFloors';
 import { draftPlacements } from './surveyPlacement';
 import { sourcesOf } from './scanSources';
 import { AgentContext } from '../agentState';
@@ -170,11 +172,12 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
-    {settings && <CloudSettings project={project} survey={input.direct?.find(d=>d.id===id)?.survey?id:undefined} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
+    {settings && <CloudSettings input={input} project={project} survey={input.direct?.find(d=>d.id===id)?.survey?id:undefined} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
   </div>;
 }
 
-function CloudSettings({ project, survey, anchor, scan, close }: { project:string; survey?:string; anchor: HTMLElement | null; scan: Pick<ScanInfo,'points'|'samples'|'hasColor'>; close: () => void }) {
+function CloudSettings({ input, project, survey, anchor, scan, close }: { input:Project; project:string; survey?:string; anchor: HTMLElement | null; scan: Pick<ScanInfo,'points'|'samples'|'hasColor'>; close: () => void }) {
+  const data=useStationFloors(input);
   const box = useRef<HTMLDivElement>(null);
   const raw = useCloudOverlay(s => s.rawDraft);
   const style = useCloudOverlay(s => s.style);
@@ -215,11 +218,12 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
     };
   }, [anchor, close]);
   return createPortal(<div className="astra-cloud-options" data-no-i18n ref={box} role="dialog" aria-label="点云显示设置">
+    <StationFilters project={input} data={data} key={data.draft?.id??project}/>
     {survey&&<label>显示坐标
       <select aria-label="点云显示坐标" value={raw===survey?'raw':'draft'} onChange={e=>useCloudOverlay.setState({
-        rawDraft:e.target.value==='raw'?survey:undefined,layers:{project,hidden:[]}
+        rawDraft:e.target.value==='raw'?survey:undefined
       })}>
-        <option value="draft">稿件位置 · 待核对</option>
+        <option value="draft">Astra 配准位置</option>
         <option value="raw">原始扫描位置</option>
       </select>
     </label>}

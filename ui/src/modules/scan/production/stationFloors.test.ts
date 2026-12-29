@@ -30,6 +30,13 @@ it('uses only independent station evidence and unique names, with manual groups 
   d.matchingSources=[]
   expect([...groups().keys()]).toEqual(['1'])
 })
+it('leaves explicitly cross-floor and uncertain stations for manual review',()=>{
+  const {d,groups}=setup()
+  d.survey!.stations[0].note='F10 跨层楼梯'
+  d.survey!.stations[2].note='楼层待定'
+  expect(groups().has('0')).toBe(false)
+  expect(groups().has('2')).toBe(false)
+})
 it('keeps storey suggestions scoped to a completed turn and detects conflicting assignments',()=>{
   const {p,d,groups}=setup()
   delete d.survey

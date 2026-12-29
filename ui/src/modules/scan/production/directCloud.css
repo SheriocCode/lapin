@@ -134,3 +134,17 @@
 .ls-station-review > div { display:grid; gap:8px; margin-top:8px }
 .ls-station-review textarea { width:100%; resize:vertical }
 .ls-station-review .ls-line { flex-wrap:wrap }
+
+.station-filters,.station-legend {display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px}
+.cloud-files :is(.station-filters,.station-legend) {margin:4px 0 6px 18px}
+.station-filters select,.station-filters button {background:var(--wash);color:var(--ink);border:1px solid var(--rule);border-radius:4px;font-size:12px}
+.station-filters select,.astra-cloud-options .station-filters select {width:100%;padding:4px;min-width:0}
+.station-filters select option {color:CanvasText;background:Canvas}
+.station-filters button,.project-content .station-filters button {padding:4px 6px;width:auto;cursor:pointer}
+.station-filters button:disabled {opacity:.45;cursor:default}
+.station-filters button:enabled:hover {color:var(--accent)}
+.station-filters small,.station-legend {color:var(--ink-muted);font-size:11px}
+.station-status {display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;margin-right:4px;background:var(--ink-muted)}
+.station-status[data-state="已人工核对"] {background:#25a889}
+.station-status[data-state="存在异常"] {background:#df5852}
+.station-status[data-state="定位不可用"] {background:none;border:1px solid var(--ink-muted)}
