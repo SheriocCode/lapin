@@ -113,8 +113,8 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
   const scan = { samples, points: sources.reduce((n,s) => n+s.scan!.points, 0), hasColor: sources.some(s => s.scan!.hasColor) };
   const on = useCloudOverlay(s => s.visibility?.project === project ? s.visibility.on : !path);
   const setOn = (on: boolean) => useCloudOverlay.setState({ visibility: { project, on }, ...(on && !sources.length ? { layers: undefined } : {}) });
-  const [fallback, useSamples] = useState('');
-  const previewOnly = fallback === key;
+  const [fallback, setFallback] = useState<{key:string;source:string}>();
+  const failedSource = fallback?.key===key?fallback.source:undefined;
   const [settings, setSettings] = useState(false);
   const loaded = useCloudOverlay(s => s.preview?.path === path && s.preview.project === project ? s.preview.cloud : undefined);
   const api = useCamera(s => s.api);
@@ -137,16 +137,16 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     if (!on || !key) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const request = readDisplay(project, id, sources, signal, notifyProblem, () => {
+    const request = readDisplay(project, id, sources, signal, notifyProblem, source => {
       if (!signal.aborted) {
-        notifyProblem('读取点云分块失败，正在恢复抽样预览。');
-        useSamples(key);
+        notifyProblem('分块不可用，已切换抽样预览。可在工程树重建索引。');
+        setFallback({key,source});
       }
-    }, previewOnly, placements);
+    }, !!failedSource, placements);
     void request.then(cloud => {
       const state = useSession.getState();
-      if (!signal.aborted && (path ? state.doc?.path === path : emptySurveyView(state)))
-        useCloudOverlay.setState({ preview: { project, path, cloud }, drawn: undefined, detail: undefined, visibility: { project, on: true } });
+      if (cloud && !signal.aborted && (path ? state.doc?.path === path : emptySurveyView(state)))
+        useCloudOverlay.setState({ preview: { project, path, cloud, failedSource }, drawn: undefined, detail: undefined, visibility: { project, on: true } });
     }).catch(error => {
       if (signal.aborted) return;
       setOn(false);
@@ -159,14 +159,14 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     };
     // The source objects are refreshed on every status event. Reload only for
     // a different immutable source list, never for unrelated job progress.
-  }, [project, id, path, key, on, previewOnly]);
+  }, [project, id, path, key, on, failedSource]);
   const loading = on && !!key && !loaded;
   const total = scan.points.toLocaleString('zh-CN');
   return <div className="astra-cloud" data-no-i18n>
     <button type="button" aria-label="叠加点云" aria-pressed={on} aria-busy={loading}
       title={on ? '关闭点云预览' : '在三维中叠加 ' + total + ' 个点'} onClick={() => setOn(!on)}>
       {loading ? <LoaderCircle size={14} className="ls-spin" /> : <Scan size={14} />}
-      {loading ? '读取中' : placements ? '稿件坐标' : id && raw === id ? '原始坐标' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+1) : ''}
+      {loading ? '读取中' : on&&failedSource ? '抽样预览' : placements ? '稿件坐标' : id && raw === id ? '原始坐标' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+1) : ''}
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
@@ -180,6 +180,7 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
   const style = useCloudOverlay(s => s.style);
   const preview = useCloudOverlay(s => s.preview?.project===project?s.preview.cloud:undefined);
   const streamed = useCloudOverlay(s => s.drawn??0);
+  const failedSource = useCloudOverlay(s=>s.preview?.project===project&&s.preview.failedSource);
   const focus = useCloudOverlay(s => s.focus);
   const density = useCloudOverlay(s => s.density);
   const limit = useCloudOverlay(s => s.limit);
@@ -221,10 +222,11 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
     </label>}
     <strong>点云预览</strong>
     {preview&&<span>{'resources' in preview?'按需加载':preview.count<scan.points?'抽样预览':'完整预览'} {('resources' in preview?streamed:preview.count).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>}
-    <label>显示密度<select value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density,focus:undefined})}>
+    {failedSource&&<span className="survey-warning">分块不可用，当前仅显示固定抽样。请在工程树重建索引。</span>}
+    <label>显示密度<select disabled={!!failedSource} value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density,focus:undefined})}>
       {Object.entries(densityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
     </select></label>
-    {density==='custom'&&<label>点数预算（万）<input type="range" min={50} max={1200} step={50} value={limit}
+    {!failedSource&&density==='custom'&&<label>点数预算（万）<input type="range" min={50} max={1200} step={50} value={limit}
       onChange={e=>useCloudOverlay.setState({limit:customLimit(e.target.valueAsNumber)})}/><output>{limit}</output></label>}
     {preview&&'resources' in preview&&detail&&<span>预算 {detail.budget/10000} 万 · {densityStatus(detail,streamed)}</span>}
     {preview&&'resources' in preview&&<button className="ls-btn" onClick={()=>{

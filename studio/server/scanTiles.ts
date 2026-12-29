@@ -32,9 +32,15 @@ export function readIndex(key:string,length:number,points:number,cacheDir=cloudC
     entries.set(name,{offset,count})
     return [name,count]
   })
-  insist(entries.has('r'),'点云缺少根分块',409)
+  insist(entries.has('r')&&[...entries.keys()].every(name=>name==='r'||entries.has(name.slice(0,-1)))&&
+    [...entries.values()].reduce((total,e)=>total+e.count,0)===points,'点云分块层级或点数不完整',409)
   return {file,entries,public:{nodes,min:m.min,size:m.size,step:m.step,intensityRange:[m.intensityMin,m.intensityMax]}}
 }
+export function hasTileIndex(file:string,bytes:number,points:number) {
+  try { readIndex(indexKey(file),bytes,points); return true }
+  catch { return false }
+}
+
 const cache=new Map<string,ReturnType<typeof readIndex>>()
 
 // The client may only request named nodes of a currently attached source.
@@ -44,7 +50,8 @@ export async function serveScanTiles(store:Store,res:ServerResponse,project:stri
   insist(s.available&&s.scan,'点云未就绪',409)
   try {
     const key=indexKey(store.source(s))
-    const index=cache.get(key)??readIndex(key,s.bytes,s.scan.points)
+    // Reload metadata on each newly opened view and after a same-source rebuild.
+    const index=(names===null?undefined:cache.get(key))??readIndex(key,s.bytes,s.scan.points)
     cache.delete(key)
     cache.set(key,index)
     if(cache.size>32) cache.delete(cache.keys().next().value!)

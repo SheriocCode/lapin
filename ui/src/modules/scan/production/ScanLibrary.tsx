@@ -93,7 +93,7 @@ function SourceDetails({p,s,busy,save,detach,relink,rebuild}:{p:Project;s:ScanSo
   const [confirm,setConfirm]=useState(false)
   const ref=useRef<HTMLInputElement>(null)
   const scan=s.scan
-  const indexing=!s.error&&!scan&&s.progress!=null
+  const indexing=!s.error&&s.progress!=null&&s.progress<1
   const xyz=(start:number)=>scan?.bounds.slice(start,start+3).map(v=>v.toFixed(3)).join(' / ')
   return <div className="ls-library-detail">
     <b>{s.file}</b>

@@ -1,3 +1,4 @@
+import { hasTileIndex } from './scanTiles.ts'
 import { filesIn, publishModel, scanPattern, unusedName } from './projectFiles.ts'
 import { createReadStream, existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
 import { basename, join, extname, relative, sep } from 'node:path'
@@ -297,7 +298,13 @@ export class Store extends EventEmitter {
     // truncation and replacement while another process reads the old preview.
     const previousDir=this.previewDir(p,s), previousId=s.previewId
     const previewId=newId(), dir=this.previewDir(p,s,previewId)
-    if (!rebuild && s.scan && statSync(join(previousDir,'cloud.bin'),{throwIfNoEntry:false})?.size===s.scan.samples*16) return
+    // Startup: a valid sample alone cannot serve zoomed-in views. Keep the preview
+    // usable while repairing a missing tile cache once, never on each tile request.
+    const prior=s.scan&&statSync(join(previousDir,'cloud.bin'),{throwIfNoEntry:false})?.size===s.scan.samples*16?s.scan:undefined
+    if(!rebuild&&prior){
+      if(!this.storage.project||!s.available||prior.points<=prior.samples)return
+      try{ if(hasTileIndex(this.source(s),s.bytes,prior.points))return }catch{return}
+    }
     const cancel=new AbortController()
     this.indexing.set(s.id,cancel)
     const previous=this.indexTail
@@ -306,7 +313,7 @@ export class Store extends EventEmitter {
     let created=false
     let engine: Native | undefined
     try {
-      Object.assign(s,{error:undefined,scan:undefined,progress:0,message:'等待索引'})
+      Object.assign(s,{error:undefined,scan:prior,progress:0,message:'等待索引'})
       this.persist()
       await previous
       cancel.signal.throwIfAborted()
@@ -341,6 +348,13 @@ export class Store extends EventEmitter {
       s.error=e instanceof Problem?e.message:'索引失败，请检查文件内容、格式与本机点云服务。'
       s.progress=undefined
       s.message=undefined
+      if(prior&&s.available){
+        try{
+          this.source(s)
+          s.message='重建失败 · 保留预览'
+          s.error=undefined
+        }catch{ /* The source itself is no longer valid. */ }
+      }
     } finally {
       release()
       engine?.close()

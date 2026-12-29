@@ -11,7 +11,7 @@ import type { ScanSource } from './types'
 
 type Index = { min:number[]; step:number[]; size:number; intensityRange:[number,number]; nodes:[string,number][] }
 type Resource = { url:string; index:Index; tree:Hierarchy; counts:Map<string,number>; placement?:number[] }
-export type Stream = { resources:Map<string,Resource>; fallback:()=>void }
+export type Stream = { resources:Map<string,Resource>; fallback:(id:string)=>void }
 
 // Same cube ordering and grid spacing as Lapin.PointClouds.PointStore v1.
 export function hierarchy(index:Index,s:ScanSource,placement?:number[]):Hierarchy {
@@ -59,24 +59,25 @@ async function request(url:string,signal:AbortSignal) {
 }
 
 export async function readDisplay(project:string,draft:string|undefined,sources:ScanSource[],signal:AbortSignal,
-  report:(msg:string)=>void,fallback:()=>void,previewOnly:boolean,placements?:Placements) {
+  report:(msg:string)=>void,fallback:(id:string)=>void,previewOnly:boolean,placements?:Placements) {
   const large=sources.some(s=>s.scan!.points>s.scan!.samples)||sources.reduce((n,s)=>n+s.scan!.points,0)>2_000_000
   if(large&&!previewOnly){
     if(draft)await checkDirectPath(project,draft)
     const resources=new Map<string,Resource>()
-    try {
-      for(const s of sources){
+    for(const s of sources){
+      try {
         const url='/api/projects/'+project+'/scans/'+s.id+'/tiles'
         const index:Index=await (await request(url,signal)).json()
         const placement=placements?.get(s.id)
         if(placements&&!placement)throw Error('本稿缺少该站的坐标变换。')
         resources.set(s.id,{url,index,tree:hierarchy(index,s,placement),counts:new Map(index.nodes),placement})
+      } catch {
+        signal.throwIfAborted()
+        fallback(s.id)
+        return
       }
-      return {resources,fallback}
-    } catch {
-      signal.throwIfAborted()
-      report('分块索引缺失，已切换为抽样预览。可在点云资料中重建索引。')
     }
+    return {resources,fallback}
   }
   return readLayers(project,draft,sources,signal,report,placements)
 }
@@ -95,7 +96,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
         abort.signal.throwIfAborted()
         return unpack(id,names,data,source.index,source.counts,source.placement)
       } catch {
-        if(!abort.signal.aborted){abort.abort();stream.fallback()}
+        if(!abort.signal.aborted){abort.abort();stream.fallback(id)}
         return []
       }
     },

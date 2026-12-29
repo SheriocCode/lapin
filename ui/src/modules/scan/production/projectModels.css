@@ -93,3 +93,7 @@
 .project-changes .ls-panelHead .compare-current[aria-pressed=true] {color:var(--accent);background:var(--accent-wash);border-color:var(--accent)}
 .change-other label {display:flex;align-items:center;gap:4px;padding-block:5px}
 .change-other .astra-part {width:100%;color:var(--ink);font-size:12px}
+
+.project-source button:first-child:has(.survey-index-state) {height:auto;min-height:38px}
+.project-source .survey-index-state {display:block;color:var(--ink-muted);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis}
+.astra-cloud-options .survey-warning {color:var(--accent)}

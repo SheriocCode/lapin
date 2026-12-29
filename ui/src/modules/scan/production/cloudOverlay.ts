@@ -15,7 +15,7 @@ export function visibleSources(project: Project, layers?: Layers, placements?: P
   return sourcesOf(project).filter(s => (!placements || placements.has(s.id)) && s.available && s.scan?.samples && !s.error &&
     (layers?.project !== project.id || (layers.solo && sourcesOf(project).some(x=>x.id===layers.solo&&x.scan&&x.available) ? layers.solo === s.id : !layers.hidden.includes(s.id))));
 }
-export type Preview = { project: string; path: string | null; cloud: Cloud | Stream };
+export type Preview = { project: string; path: string | null; failedSource?: string; cloud: Cloud | Stream };
 export type Appearance = Pick<Display, 'size' | 'color' | 'opacity'> & { through: boolean };
 
 export const useCloudOverlay = create<{

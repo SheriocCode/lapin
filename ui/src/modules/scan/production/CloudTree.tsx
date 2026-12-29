@@ -28,6 +28,8 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
   const placements=draftPlacements(project,draft?.id,raw)
   const located=(s:ScanSource)=>!placements||placements.has(s.id)
   const visible=connected&&on?visibleSources(project,layers,placements):[]
+  const preview=useCloudOverlay(s=>s.preview?.project===id?s.preview:undefined)
+  const drawn=useCloudOverlay(s=>s.drawn)
   const readyCount=visibleSources(project,undefined,placements).length
   const allVisible=visible.length===readyCount
   function show(next:Layers,enabled=true) {
@@ -63,11 +65,20 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
           const seen=visible.includes(s)
           const ready=usable.includes(s.id)
           const title=!ready?sourceState(s):!located(s)?'切换至原始坐标查看':!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
+          const failed=preview?.failedSource===s.id
+          const building=s.progress!==undefined&&s.progress<1&&!!s.message
+          const display=seen&&preview?('resources' in preview.cloud?'按需加载':preview.failedSource?'抽样预览':'完整预览'):undefined
+          const label=building?'索引中 '+Math.round(100*(s.progress??0))+'%':
+            s.error?'索引失败':s.message==='重建失败 · 保留预览'?s.message:failed?'分块不可用':display
           return <div className="project-source" key={s.id}>
             <button title={s.file+' · '+sourceState(s)} disabled={!ready||disabled}
-              onClick={()=>connected&&located(s)?focus([s]):visit()}><span>{s.file}</span></button>
+              onClick={()=>connected&&located(s)?focus([s]):visit()}><span>{s.file}{label&&<small className="survey-index-state">{label}
+                {display&&visible.length===1&&s.scan&&preview&&' · '+(('resources' in preview.cloud?drawn:preview.cloud.count)??0).toLocaleString('zh-CN')+' / '+s.scan.points.toLocaleString('zh-CN')+' 点'}
+              </small>}</span></button>
             {paths?.[s.id]&&s.available&&<button className="locate-source" title={'在文件夹中定位 '+paths[s.id]} onClick={()=>reveal(paths[s.id])}><Folder/></button>}
-            {s.error&&s.available?<button title="重新索引" onClick={()=>void api('index',{project:id,source:s.id}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>:
+            {(failed||s.error||s.message==='重建失败 · 保留预览')&&s.available&&<button disabled={disabled||building} title="重建索引" aria-label={'重建索引 '+s.file}
+              onClick={()=>void api('index',{project:id,source:s.id,rebuild:true}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>}
+            {!s.error&&
               <button disabled={!connected||!ready||!located(s)} aria-pressed={seen} aria-label={'显示 '+s.file} title={title} onClick={()=>toggle(s)}>
                 {seen?<Eye/>:<EyeOff/>}
               </button>}

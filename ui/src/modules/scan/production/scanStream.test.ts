@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { hierarchy, unpack } from './scanStream'
+import { describe, expect, it, vi } from 'vitest'
+import { hierarchy, unpack, readDisplay } from './scanStream'
 import type { ScanSource } from './types'
 
 const index={min:[10,20,-5],step:[.5,.25,.125],size:64,intensityRange:[0,500] as [number,number],
@@ -38,4 +38,20 @@ describe('PointStore v1 on the native review overlay',()=>{
     expect(()=>unpack(source.id,['r','r5'],data.slice(0,35),index,new Map(index.nodes))).toThrow()
     expect(()=>unpack(source.id,['r'],data,index,new Map(index.nodes))).toThrow()
   })
+})
+
+it('identifies the unavailable source and retries streaming on a fresh read',async()=>{
+  const scan={points:10,samples:2,bounds:[0,0,0,1,1,1]}
+  const sources=['one','two'].map(id=>({id,scan} as ScanSource))
+  const fallback=vi.fn()
+  const load=()=>readDisplay('p',undefined,sources,new AbortController().signal,vi.fn(),fallback,false)
+  let fail=true
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>new Response(JSON.stringify(index),{status:fail&&url.includes('/two/')?409:200})))
+  try{
+    expect(await load()).toBeUndefined()
+    expect(fallback).toHaveBeenCalledWith('two')
+    fail=false
+    const result=await load()
+    expect(result&&'resources' in result&&result.resources.size).toBe(2)
+  }finally{vi.unstubAllGlobals()}
 })
