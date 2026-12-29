@@ -1,3 +1,4 @@
+import { writeScan } from './scanWrite.ts'
 import { preview } from './astraEvidence.ts'
 import { streamAstra } from './astraStream.ts'
 import { editing,projectTurn,steerAstra } from './astraTurn.ts'
@@ -261,6 +262,11 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
     if (key==='/api/upload'||key==='/api/scans') return json(res,await upload(store,req,url))
     const viewportInput=key==='/api/direct/turn'||key==='/api/direct/steer'
     const data=await body(req,viewportInput?24*1024*1024:undefined)
+    if(key==='/api/engineering/write-scan'){
+      insist(req.headers.origin===origin,'请从当前工程发起操作。',403)
+      checkIdle()
+      return json(res,await writeScan(store,data))
+    }
     if(key==='/api/engineering/cloud'){
       insist(store.storage.project&&req.headers.origin===origin&&data.id===store.storage.project.id,'当前工程已变化。',409)
       const p=store.viewProject(data.project)

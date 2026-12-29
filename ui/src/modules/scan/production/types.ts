@@ -148,6 +148,7 @@ export type DirectDraft = {
 export type ScanSource = {
   /** Session-only display resource. Never added to a source manifest. */
   output?:string
+  backups?:{id:string;time:number;digest:string;bytes:number}[]
   tilesMissing?: boolean
   previewId?: string
   label?: string

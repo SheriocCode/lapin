@@ -11,6 +11,15 @@ import { WorkspaceStorage, digestFile, fingerprint, type Storage, type Data } fr
 export { digestFile, fingerprint, replaceFile, writeJson, type Data } from './storage.ts'
 
 function newId() { return randomUUID().replaceAll('-','').slice(0,20) }
+function retirePreview(dir:string) {
+  try {
+    if (!lstatSync(dir).isDirectory()) return
+    const old=join(dir,'cloud.bin')
+    if (existsSync(old)) unlinkSync(old)
+    rmdirSync(dir)
+  } catch { /* busy files can be retired later */ }
+}
+
 export class Store extends EventEmitter {
   readonly storage: Storage
   get dir() { return this.storage.dir }
@@ -21,7 +30,16 @@ export class Store extends EventEmitter {
     mkdirSync(dir,{recursive:true})
     return dir
   }
-  close() { this.storage.close() }
+  close() {
+    // View-only scans have no persisted pointer to their preview generation.
+    for(const {project,source} of this.outputs.values()){
+      if(!source.previewId)continue
+      const dir=this.previewDir({id:project},source)
+      retirePreview(dir)
+    }
+    this.outputs.clear()
+    this.storage.close()
+  }
   data: Data
   indexing = new Map<string, AbortController>()
   private indexTail = Promise.resolve()
@@ -101,7 +119,7 @@ export class Store extends EventEmitter {
     if (!r) throw new Problem('任务不存在',404)
     return r
   }
-  projectDir(p: Project) { return join(this.dir,'projects',p.id) }
+  projectDir(p: Pick<Project,'id'>) { return join(this.dir,'projects',p.id) }
   runDir(r: Run) { return join(this.projectDir(this.project(r.project)),'runs',r.id) }
   versionFile(p: Project, n: number) {
     return join(this.storage.project?this.dir:this.projectDir(p),'versions', 'v' + n + '.lapin')
@@ -196,10 +214,10 @@ export class Store extends EventEmitter {
     insist(source,'此项目中找不到该点云。',404)
     return source
   }
-  scanDir(p: Project, s: ScanSource) {
+  scanDir(p: Pick<Project,'id'>, s: ScanSource) {
     return p.id===s.id ? this.projectDir(p) : join(this.projectDir(p),'scans',s.id)
   }
-  previewDir(p: Project, s: ScanSource, generation = s.previewId) {
+  previewDir(p: Pick<Project,'id'>, s: ScanSource, generation = s.previewId) {
     const base = this.scanDir(p,s)
     if (generation === undefined) return base
     insist(typeof generation === 'string' && /^[a-f0-9]{20}$/.test(generation),'点云预览编号无效。')
@@ -446,15 +464,7 @@ export class Store extends EventEmitter {
       // Retire only generated previews after the new pointer commits. Leave
       // any busy file for later maintenance, never delete a scan directory.
       const retired = s.previewId === previewId ? (previousId ? previousDir : undefined) : dir
-      if (created && retired) {
-        try {
-          if (lstatSync(retired).isDirectory()) {
-            const old=join(retired,'cloud.bin')
-            if (existsSync(old)) unlinkSync(old)
-            rmdirSync(retired)
-          }
-        } catch { /* best-effort cache cleanup */ }
-      }
+      if (created && retired) retirePreview(retired)
     }
   }
   inspect(r: Run, hash: string, key: string, confirm: boolean, note: string) {

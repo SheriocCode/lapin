@@ -1,3 +1,4 @@
+import { writeScan } from '../server/scanWrite.ts'
 import { upgradeLayout } from '../server/upgradeLayout.ts'
 import { tree, copyProjectFile } from '../server/projectFiles.ts'
 import assert from 'node:assert/strict'
@@ -277,4 +278,35 @@ test('workspace clouds stream in place, change independently and never enter sur
   renameSync(file,join(dir,'other.xyz'))
   assert.deepEqual(store.changedOutputs(p,[b.id]),[b.id])
   assert.throws(()=>store.source(b))
+})
+
+test('explicit replacement backs up the exact engineering copy and restores after reopen',async t=>{
+  const {open,root}=setup(t),store=open(),p=scan(store)
+  await store.index(p)
+  const source=store.source(p),raw=digestFile(source)
+  const file=join(root,'Workspace','aligned.xyz')
+  writeFileSync(file,'4 5 6\n7 8 9\n')
+  const result=await store.viewOutput(p,'Workspace/aligned.xyz')
+  const args={id:store.storage.project!.id,project:p.id,source:p.id,revision:p.revision,output:result.id,preview:result.previewId}
+  await assert.rejects(writeScan(store,args),/确认替换/)
+  assert.equal(digestFile(source),raw)
+  const written=await writeScan(store,{...args,confirm:true})
+  assert.ok(written.indexed)
+  assert.equal(digestFile(source),digestFile(file))
+  await assert.rejects(writeScan(store,{...args,confirm:true}),/确认替换/)
+  const preview=store.previewDir(p,result)
+  assert.ok(existsSync(preview))
+  store.close()
+  assert.ok(!existsSync(preview))
+  assert.ok(existsSync(file))
+  const next=open(),q=next.project(p.id)
+  assert.equal(q.scan?.points,2)
+  assert.equal(q.backups?.[0].id,written.backup)
+  const restore={id:args.id,project:p.id,source:p.id,revision:q.revision,confirm:true,backup:written.backup}
+  await assert.rejects(writeScan(next,{...args,...restore}),/单个有效/)
+  await assert.rejects(writeScan(next,{...restore,backup:'unknown'}),/单个有效/)
+  assert.equal(digestFile(source),digestFile(file))
+  await writeScan(next,restore)
+  assert.equal(digestFile(source),raw)
+  assert.equal(q.scan?.points,1)
 })
