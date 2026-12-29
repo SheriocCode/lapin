@@ -2,16 +2,6 @@ import type { Project, ScanSource } from './types'
 
 export function sourcesOf(p: Project): ScanSource[] { return [p, ...p.references ?? []] }
 
-export function groupedSources(sources:ScanSource[]) {
-  const groups=new Map<string,ScanSource[]>()
-  for(const s of sources) {
-    const key=s.group??''
-    if(!groups.has(key))groups.set(key,[])
-    groups.get(key)!.push(s)
-  }
-  return [...groups]
-}
-
 export function indexing(s:ScanSource){
   return !s.error&&s.progress!=null&&s.progress<1
 }

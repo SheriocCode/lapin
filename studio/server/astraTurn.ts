@@ -1,3 +1,4 @@
+import { rigid } from '../../ui/src/modules/scan/production/surveyPlacement.ts'
 import { displayText } from './astraEvidence.ts'
 import type { CloudMethod,CloudUsage } from '../../ui/src/modules/scan/production/types.ts'
 import { readScene } from './directReview.ts'
@@ -34,9 +35,12 @@ function cloudReport(a:Record<string,unknown>,root:string,info:CloudUsage):Cloud
 }
 const tools=[
   spec('lapin_files','列出当前工程文件，相对工程根目录。用 filter 筛选路径。',{filter:text,offset:{type:'integer'}},[]),
-  spec('lapin_cloud_usage','记录本阶段点云用量。source 为登记原件路径，input 为实际读取的原件或 Workspace 文件路径，均相对工程根目录。填写阶段、范围、采样方式及参数。读取与使用点数按单次处理统计，未知填 null。仅当有依据将整站归到唯一楼层时，可附当前模型 IfcBuildingStorey 的 storeyId 作为建议。跨层、局部裁剪推断或仅有文件名时省略。',{
-    source:text,input:text,stage:text,region:text,method:{...text,enum:methods},sampling:text,readPoints:pointCount,usedPoints:pointCount,storeyId:text
-  },['source','input','stage','region','method','sampling','readPoints','usedPoints']),
+  spec('lapin_cloud_usage','记录本阶段点云用量。source 为登记原件路径，input 为实际读取的原件或 Workspace 文件路径，均相对工程根目录。填写阶段、范围、采样方式及参数。读取与使用点数按单次处理统计，未知填 null。',{
+    source:text,input:text,stage:text,region:text,method:{...text,enum:methods},sampling:text,readPoints:pointCount,usedPoints:pointCount
+  }),
+  spec('lapin_cloud_view','按用户要求控制当前三维视口。files 为工程内原件或 Workspace 点云相对路径。show 叠加，hide 隐藏，only 仅看，focus 显示并定位，place 应用临时 3×4 行主序刚体变换（米，直接作用于文件坐标），reset 清除所选临时变换。不写文件。返回仅表示已发出请求。',{
+    action:{type:'string',enum:['show','hide','only','focus','place','reset']},files:{type:'array',items:text},matrix:{type:'array',items:{type:'number'}}
+  },['action','files']),
   spec('lapin_nodes','读取当前内存模型的原生构件和属性。ids 为原生编号数组。可按名称或类型过滤，默认前 30 项，传 ids 时同时返回关联。',{ids:{type:'array',items:text},filter:text,offset:{type:'integer'}},[]),
   spec('lapin_catalogue','查原生命令或查询的参数说明，传完整名称或关键词。',{filter:text}),
   spec('lapin_query','在当前模型执行只读查询。args 为 JSON 对象字符串。',{name:text,args:text}),
@@ -151,19 +155,35 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
         const files=tree(project.root).filter(f=>matches(f,a.filter))
         return encode({total:files.length,files:files.slice(offset,offset+200)})
       }
+      if(name==='lapin_cloud_view'){
+        const action=a.action,files=a.files
+        insist(action==='show'||action==='hide'||action==='only'||action==='focus'||action==='place'||action==='reset','无效视口操作。')
+        insist(Array.isArray(files)&&files.length>0&&files.length<=128&&files.every(f=>typeof f==='string'),'请指定点云文件。')
+        const matrix=a.matrix
+        insist(action!=='place'||rigid(matrix),'需要有效的刚体变换。')
+        const items=[]
+        for(const name of new Set<string>(files)){
+          stop.throwIfAborted()
+          const id=Object.keys(paths??{}).find(key=>paths?.[key]===name)
+          const source=id?store.scanSource(p,id):await store.viewOutput(p,name)
+          store.source(source)
+          insist(source.scan&&source.available&&!source.error,'点云尚未就绪。')
+          const {file,scan,bytes,available,output,previewId}=source
+          items.push({id:source.id,file,scan,bytes,available,output,previewId})
+        }
+        stop.throwIfAborted()
+        emit({cloudView:{project:p.id,draft:draft?.id,action,items,matrix:action==='place'&&rigid(matrix)?matrix:undefined}})
+        const label={show:'叠加',hide:'隐藏',only:'仅显示',focus:'定位',place:'临时配准',reset:'清除临时配准'}[action]
+        log.notice('已请求'+label+' · '+files.join('、').slice(0,600)+'。未改写点云文件。')
+        return encode({requested:true,files})
+      }
       if(name==='lapin_cloud_usage'){
         const source=string(a.source,512,'原件路径')
         const id=Object.keys(paths??{}).find(key=>paths?.[key]===source)
         insist(id,'未登记的点云原件。')
         const scan=store.scanSource(p,id)
         store.source(scan)
-        const usage=cloudReport(a,project.root,{source,total:scan.scan?.points})
-        if(a.storeyId!==undefined){
-          const floor=(await session?.nodes())?.nodes.find(n=>n.id===a.storeyId&&n.type==='IfcBuildingStorey')
-          insist(floor?.name,'请提供当前模型的有效楼层编号或省略 storeyId。')
-          usage.suggestion={sourceId:id,storeyId:floor.id,name:floor.name}
-        }
-        log.cloud(usage)
+        log.cloud(cloudReport(a,project.root,{source,total:scan.scan?.points}))
         return encode({ok:true})
       }
       insist(session,'请先打开工作模型。',409)
@@ -242,7 +262,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
         }
         log.ready()
       },
-      tools:session?tools:tools.slice(0,2),
+      tools:session?tools:tools.slice(0,3),
       instructions:instructions+(session?editorInstructions:'当前仅分析工程资料，未关联编辑器。需要建模时请用户引用点云或打开工作模型。'),
       images,prompt:JSON.stringify({context,view,viewId,selection,references:references.map(r=>r.source),places,imagePlaces,model:draft?.modelFile,question})})
     current.send=undefined

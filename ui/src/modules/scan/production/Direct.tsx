@@ -1,3 +1,4 @@
+import { applyCloudView } from './displayClouds'
 import { useRef, useState, useEffect, type ReactNode } from 'react'
 import { useUi } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
@@ -64,7 +65,7 @@ const emptyProgress={text:'',activity:'',start:0,actions:0,steps:[] as AstraStep
 
 // A turn belongs to the open document. Switching to Properties must not
 // terminate it or lose the Stop action when the chat is mounted again.
-export function useAstraTurn(project?:string,path?:string|null){
+export function useAstraTurn(project?:string,path?:string|null,base?:Project){
   const request=useRef<AbortController|undefined>(undefined)
   const places=useAstraPlaces(project,path)
   const [sentPlaces,setSentPlaces]=useState<AstraFocus['places']>()
@@ -92,6 +93,10 @@ export function useAstraTurn(project?:string,path?:string|null){
     try{
       await fn(controller.signal,frame=>{
         if(request.current!==controller||controller.signal.aborted)return
+        if('cloudView' in frame){
+          if(base&&useSession.getState().doc?.path===path)applyCloudView(base,frame.cloudView)
+          return
+        }
         setProgress(prev=>{
           if('traceId' in frame)return {...prev,traceId:frame.traceId,ready:frame.ready}
           if('step' in frame){

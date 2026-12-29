@@ -1,7 +1,7 @@
 import type { AstraStep } from './types'
 import { studioFetch } from '../../../engine/studio'
 
-export type Update={traceId:string;ready:boolean}|{step:AstraStep}|{activity:string;actions:number}|{text:string}|{delta:string}
+export type Update={cloudView:import('./types').CloudViewRequest}|{traceId:string;ready:boolean}|{step:AstraStep}|{activity:string;actions:number}|{text:string}|{delta:string}
 export async function readAstraStream(response:Response,onUpdate:(frame:Update)=>void){
   if(!response.ok)throw Error((await response.json()).error||'Astra 请求失败。')
   if(!response.body||!response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))
@@ -21,7 +21,7 @@ export async function readAstraStream(response:Response,onUpdate:(frame:Update)=
         const frame=JSON.parse(line)
         if(frame.error)throw Error(frame.error)
         if(frame.done===true)return
-        if(typeof frame.traceId==='string'||Number.isInteger(frame.step?.index)||typeof frame.activity==='string'||typeof frame.text==='string'||typeof frame.delta==='string')onUpdate(frame)
+        if(frame.cloudView||typeof frame.traceId==='string'||Number.isInteger(frame.step?.index)||typeof frame.activity==='string'||typeof frame.text==='string'||typeof frame.delta==='string')onUpdate(frame)
       }
     }
   }finally{await reader.cancel().catch(()=>{})}

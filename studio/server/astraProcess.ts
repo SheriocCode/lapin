@@ -3,12 +3,12 @@ import { displayText,observeFiles } from './astraEvidence.ts'
 import { record } from './policy.ts'
 import type { CloudUsage, AstraStep, AstraMessage, AstraFocus, AstraTarget } from '../../ui/src/modules/scan/production/types.ts'
 
-export type ProcessFrame={step:AstraStep}|{traceId:string;ready:boolean}
+export type ProcessFrame={cloudView:import('../../ui/src/modules/scan/production/types.ts').CloudViewRequest}|{step:AstraStep}|{traceId:string;ready:boolean}
 export type ProcessSink=(frame:ProcessFrame)=>void
 type WithoutIndex<T>=T extends unknown?Omit<T,'index'|'at'>:never
 type Entry=WithoutIndex<AstraStep>
 export const toolLabels:Record<string,string>={
-  lapin_files:'查看工程目录',lapin_nodes:'读取模型构件',lapin_catalogue:'查找建模命令',
+  lapin_cloud_view:'点云视口操作',lapin_files:'查看工程目录',lapin_nodes:'读取模型构件',lapin_catalogue:'查找建模命令',
   lapin_query:'查询模型',lapin_execute:'执行模型编辑'
 }
 
@@ -111,6 +111,7 @@ export function capture(root:string,draft:string|undefined,emit:ProcessSink){
   }
   emit({traceId:id,ready:false})
   return {id,steps,tool,event,finish,
+    notice:(text:string)=>put({kind:'notice',text}),
     message:(key:string,text:string)=>put({kind:'message',text},'text-'+key),
     instruction:(text:string,focus:Pick<AstraFocus,'view'|'viewId'|'places'>,targets:AstraTarget[])=>put({kind:'instruction',text,view:focus.view,viewId:focus.viewId,places:focus.places,targets}),
     cloud:(usage:CloudUsage)=>put({kind:'cloud',usage}),

@@ -54,6 +54,7 @@ export function requestAttachment(){
 }
 
 export interface ScanSlots {
+  cloudProperties?:ReactNode;
   tree:ReactNode;
   changes:ReactNode;
   bar?:ReactNode;

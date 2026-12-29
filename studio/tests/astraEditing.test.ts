@@ -30,7 +30,8 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
   const {projectTurn,editing,steerAstra}=await import('../server/astraTurn.ts')
   const store=new Store(new ProjectDirectory(createProjectDirectory(root)))
   try{
-    store.index=async()=>{}
+    const index=store.index.bind(store)
+    store.index=async(project,source,rebuild,batch)=>{if(source?.output)await index(project,source,rebuild,batch)}
     const file=store.makeImport('synthetic.xyz')
     writeFileSync(file,'0 0 0\n')
     const p=store.addSource(file,'Synthetic',digestFile(file))
@@ -44,7 +45,7 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     await assert.rejects(projectTurn(store,p,{...context,id:'stale'},controller.signal,async()=>{throw Error('unexpected')}),/已变化/)
     await projectTurn(store,p,context,controller.signal,async o=>{
       assert.equal(o.workspace,workspaceRoot)
-      assert.deepEqual(o.tools.map(tool=>tool.name),['lapin_files','lapin_cloud_usage'])
+      assert.deepEqual(o.tools.map(tool=>tool.name),['lapin_files','lapin_cloud_usage','lapin_cloud_view'])
       assert.match(await o.call('lapin_files',{}),/synthetic.xyz/)
       writeFileSync(join(o.workspace!,'inspect.py'),'# initial')
       return {threadId:'files',answer:'完成'}
@@ -81,11 +82,11 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
       await assert.rejects(usage({readPoints:2}),/原件总点数/)
       await assert.rejects(usage({usedPoints:2}),/使用点数超过/)
       await assert.rejects(usage({readPoints:-1}),/非负整数/)
-      await assert.rejects(usage({storeyId:'missing'}),/楼层编号/)
-      const floor=JSON.parse(await o.call('lapin_nodes',{filter:'IfcBuildingStorey'})).nodes[0]
-      assert.ok(floor)
-      await usage({storeyId:floor.id})
+      await usage({})
       writeFileSync(join(o.workspace!,'cache.xyz'),'0 0 0\n')
+      await assert.rejects(o.call('lapin_cloud_view',{action:'place',files:[source],matrix:[1]}),/刚体/)
+      await assert.rejects(o.call('lapin_cloud_view',{action:'show',files:['Workspace/../other.xyz']}))
+      assert.ok(JSON.parse(await o.call('lapin_cloud_view',{action:'only',files:['Workspace/cache.xyz']})).requested)
       await usage({input:'Workspace/cache.xyz',method:'unknown',readPoints:null,usedPoints:null})
       assert.deepEqual(JSON.parse(o.prompt).places,[camera])
       assert.deepEqual(JSON.parse(o.prompt).imagePlaces,[1])
@@ -130,8 +131,6 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
       assert.equal(clouds[0].report,undefined)
       assert.equal(clouds[1].report?.input,clouds[0].source)
       assert.equal(clouds[1].report?.usedPoints,1)
-      assert.equal(clouds[1].suggestion?.sourceId,p.id)
-      assert.ok(clouds[1].suggestion?.storeyId)
       assert.equal(clouds[2].report?.input,'Workspace/cache.xyz')
       assert.equal(clouds[2].report?.readPoints,null)
       const notes=steps.flatMap(s=>s.kind==='instruction'?[s]:[])

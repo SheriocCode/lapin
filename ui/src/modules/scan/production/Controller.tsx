@@ -1,3 +1,5 @@
+import { useCloudProperties } from './CloudProperties'
+import { emptyDisplay, useResultRefresh } from './displayClouds'
 import { VersionControl } from './VersionControl'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, CloudUpload, FolderOpen, ScanLine } from 'lucide-react'
@@ -161,6 +163,7 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
   })
   const sameModel=source&&model&&path
   const displayed=sameModel?source:directView?p:undefined
+  useResultRefresh(state.engineering?.id,displayed??p??emptyDisplay)
   const modelBar=state.engineering&&filename?<div className="model-file-bar" data-no-i18n>
     <button title="在工程树中定位" onClick={showTree}>{state.engineering.name} / {filename}</button>
     {dirty&&<small>未保存</small>}
@@ -168,7 +171,7 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
   const taskBar=<div className="astra-bar" data-no-i18n>
     <button className="ls-survey-project" onClick={sources} title={state.engineering?"查看工程点云":"切换点云项目"}><FolderOpen size={15}/><span className="ls-ell">{p?.name??'选择点云'}</span></button>
     <span>{p?summaryOf(p):status}</span>
-    {p&&<SurveyCloud project={p}/>}
+    <SurveyCloud project={p??emptyDisplay}/>
   </div>
   const canRevise=sameModel&&!!state.directEnabled&&!offline&&!source.direct?.some(x=>!x.ended)
   const draftProps=sameModel?{p:source,draft:model,open:showCopy,refresh,goal:notes[path]??'',
@@ -176,11 +179,13 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
   const projectChat=p?{p,refresh,goal:commissions[p.id]??'',
     setGoal:(text:string)=>setCommissions(s=>({...s,[p.id]:text}))}:undefined
   const chat=state.engineering&&projectChat?{...projectChat,draft:draftProps?.draft}:draftProps??projectChat
-  const turn=useAstraTurn(chat?.p.id,path)
+  const cloudProperties=useCloudProperties(state.engineering,displayed??p??emptyDisplay,model?.id,refresh)
+  const turn=useAstraTurn(chat?.p.id,path,chat?.p)
   const live=!!draftProps?.draft.modelFile&&!!state.engineering
   const selected=files.length>0
   return <AgentContext.Provider value={{
-    bar:sameModel?<ModelBar key={path} p={source} draft={model} engineering={state.engineering?.name}/>:directView?taskBar:modelBar,
+    cloudProperties,
+    bar:sameModel?<ModelBar key={path} p={source} draft={model} engineering={state.engineering?.name}/>:directView?taskBar:modelBar??<SurveyCloud project={p??emptyDisplay}/>,
     tree:<ProjectModels project={state.engineering} current={p} active={displayed} model={model}
       refresh={refresh} processing={!!turn.sending&&!!state.engineering}
       visit={(group,id)=>void act('edit',()=>visit(group,id))}

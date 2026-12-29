@@ -253,8 +253,11 @@ export type AstraPlace=Pick<FieldMark,'point'|'selection'|'view'|'cut'|'source'>
 export type AstraFocus={id?:string;selection:string[];view:string;viewId?:string|null;places?:AstraPlace[]}
 export type AstraTarget={id:string;name:string;type:string}
 export type CloudMethod='raw'|'crop'|'voxel'|'stride'|'other'|'unknown'
+export type CloudViewRequest={
+  project:string;draft?:string;action:'show'|'hide'|'only'|'focus'|'place'|'reset'
+  items:ScanSource[];matrix?:number[]
+}
 export type CloudUsage={
-  suggestion?:{sourceId:string;storeyId:string;name:string}
   source:string; total?:number
   report?:{stage:string; input:string; method:CloudMethod; region:string; sampling:string; readPoints:number|null; usedPoints:number|null}
 }

@@ -100,3 +100,14 @@
 
 .project-content .scan-index-summary {display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;margin:3px 0 5px 22px;padding:3px 5px;background:var(--wash);border-radius:4px}
 .project-content .scan-index-summary button {color:var(--accent);width:auto;font-size:12px}
+
+.cloud-files .scan-search {width:calc(100% - 23px);margin:4px 0 6px 18px;padding:5px 8px;border:1px solid var(--rule);border-radius:4px;background:var(--wash);color:var(--ink)}
+.project-content .project-source[data-selected=true] {background:var(--accent-wash,var(--wash))}
+.cloud-actions {display:flex;flex-wrap:wrap;gap:5px;padding-left:17px}
+.project-content .cloud-actions button {width:auto;font-size:12px;color:var(--accent)}
+.cloud-properties {overflow:auto;padding:12px;overflow-wrap:anywhere;min-width:0}
+.cloud-properties dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+.cloud-properties dt {color:var(--ink-muted)}
+.cloud-properties dd {margin:0}
+.cloud-properties button,.cloud-properties select {background:var(--wash);color:var(--ink);padding:5px 8px;border:1px solid var(--rule);border-radius:4px;margin:4px 3px 4px 0;max-width:100%}
+.cloud-properties button:enabled:hover {color:var(--accent)}

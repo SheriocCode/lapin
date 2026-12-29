@@ -174,7 +174,6 @@ export const AstraProcess=memo(function AstraProcess({steps,...props}:Props){
       return <details key={row.index} className="ap-cloud">
         <summary>{report?report.stage+' · '+methods[report.method]+' · 使用 '+count(report.usedPoints):'引用点云 · '+source.split('/').pop()}</summary>
         <div>登记原件　{source}</div>
-        {row.usage.suggestion&&<div>建议楼层　{row.usage.suggestion.name}</div>}
         <div>原件总数　{count(total)}</div>
         {report?<><strong>Astra 报告</strong>
           <div>实际输入　{report.input}</div>

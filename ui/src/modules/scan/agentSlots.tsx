@@ -37,7 +37,7 @@ export function AgentDock({side,children}:{side:'browser'|'right';children:React
       {tab('属性',props,()=>showTool('properties'))}
       {tab('Astra',!props,()=>showTool('astra'))}
     </div>
-    {props?children:<div className="panel ls-host" data-no-i18n>
+    {props?(ctx.cloudProperties??children):<div className="panel ls-host" data-no-i18n>
       {ctx.astra}
     </div>}
   </div>;

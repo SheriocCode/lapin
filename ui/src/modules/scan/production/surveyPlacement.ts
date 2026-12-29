@@ -1,6 +1,6 @@
 import type { Box, DirectDraft, Project, SampleFrame } from './types'
 
-export type Placements = Map<string, number[]>
+export type Placements = Map<string, number[]> & {allowFileCoordinates?:boolean}
 
 // Validate rigid motion only. Accepting the matrix does not certify registration.
 export function rigid(m: unknown): m is number[] {

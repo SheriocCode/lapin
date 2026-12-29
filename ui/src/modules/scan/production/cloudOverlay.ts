@@ -10,18 +10,20 @@ import type { Stream } from './scanStream';
 import type { Project, ScanSource } from './types';
 import { checkDirectPath } from '../workCopy';
 
-export type Layers = { project: string; hidden: string[]; solo?: string };
+export type Layers = { project: string; hidden: string[]; only?: string[]; solo?: string };
 export function visibleSources(project: Project, layers?: Layers, placements?: Placements) {
-  return sourcesOf(project).filter(s => (!placements || placements.has(s.id)) && s.available && s.scan?.samples && !s.error &&
-    (layers?.project !== project.id || (layers.solo && sourcesOf(project).some(x=>x.id===layers.solo&&x.scan&&x.available) ? layers.solo === s.id : !layers.hidden.includes(s.id))));
+  return sourcesOf(project).filter(s => (s.output || !placements || placements.allowFileCoordinates || placements.has(s.id)) && s.available && s.scan?.samples && !s.error &&
+    (layers?.project !== project.id || (layers.solo && sourcesOf(project).some(x=>x.id===layers.solo&&x.scan&&x.available) ? layers.solo === s.id : (layers.only?.includes(s.id) ?? true) && !layers.hidden.includes(s.id))));
 }
 export type Preview = { project: string; path: string | null; cloud: Cloud | Stream };
 export type Appearance = Pick<Display, 'size' | 'color' | 'opacity'> & { through: boolean };
 
 export const useCloudOverlay = create<{
+  temporary?:{project:string;draft?:string;matrices:Map<string,{preview?:string;matrix:number[]}>};
+  results?: {project:string; items:ScanSource[]};
   visibility?: { project: string; on: boolean };
   layers?: Layers;
-  returnView?: {project:string; draft?:string; layers?:Layers; on:boolean; rawDraft?:string};
+  returnView?: {project:string; draft?:string; layers?:Layers; on:boolean; rawDraft?:string; ids:string[]};
   rawDraft?: string;
   framed?: string;
   focus?: 'draw' | DetailRect;
@@ -38,7 +40,7 @@ export const useCloudOverlay = create<{
 }));
 
 // Preserve the combination from before the first filter, including a hidden overlay.
-export function filterStations(p:Project,draft:string|undefined,items:ScanSource[]){
+export function filterStations(p:Project,draft:string|undefined,items:ScanSource[],before=p){
   if(!items.length)return
   const {layers,visibility,rawDraft,returnView}=useCloudOverlay.getState()
   const project=p.id
@@ -46,7 +48,7 @@ export function filterStations(p:Project,draft:string|undefined,items:ScanSource
   const keep=returnView?.project===project&&returnView.draft===draft
   const ids=new Set(items.map(s=>s.id))
   useCloudOverlay.setState({
-    returnView:keep?returnView:{project,draft,on,layers:layers?.project===project?layers:undefined,rawDraft},
+    returnView:keep?returnView:{project,draft,on,ids:sourcesOf(before).map(s=>s.id),layers:layers?.project===project?layers:undefined,rawDraft},
     layers:{project,hidden:sourcesOf(p).filter(s=>!ids.has(s.id)).map(s=>s.id)},
     visibility:{project,on:true}
   })
@@ -55,7 +57,10 @@ export function filterStations(p:Project,draft:string|undefined,items:ScanSource
 export function restoreStations(project:string,draft?:string){
   const {returnView:view}=useCloudOverlay.getState()
   if(view?.project!==project||view.draft!==draft)return
-  useCloudOverlay.setState({layers:view.layers,visibility:{project,on:view.on},rawDraft:view.rawDraft,returnView:undefined})
+  const results=useCloudOverlay.getState().results
+  const added=results?.project===project?results.items.filter(s=>!view.ids.includes(s.id)).map(s=>s.id):[]
+  const layers=added.length?{...view.layers,project,hidden:[...view.layers?.hidden??[],...added]}:view.layers
+  useCloudOverlay.setState({layers,visibility:{project,on:view.on},rawDraft:view.rawDraft,returnView:undefined})
 }
 
 // An unnamed document can also be a model opened from HTML or a template.
@@ -101,7 +106,7 @@ export async function readLayers(project: string, draft: string | undefined, sou
   const samples = async (s: ScanSource) => {
     const data = await readSamples(project, s.id, s.scan!.samples, signal);
     const transform = placements?.get(s.id);
-    if (placements && !transform) throw new Error('本稿缺少该站的坐标变换。');
+    if (placements && !placements.allowFileCoordinates && !transform && !s.output) throw new Error('本稿缺少该站的坐标变换。');
     if (transform) placePoints(new Float32Array(data), 4, transform);
     return data;
   };

@@ -1,6 +1,8 @@
 import { studioFetch, studioUrl } from '../../../engine/studio'
 import { useRef, useState } from 'react'
 import { CloudUpload } from 'lucide-react'
+import { currentDirectCopy } from '../workCopy'
+import { withResults, shown, setShown } from './displayClouds'
 import { ScanLibrary } from './ScanLibrary'
 import { summaryOf } from './scanSources'
 import { Modal } from './common'
@@ -64,6 +66,12 @@ export function Projects({state,initial,manage,select,close,refresh}:{state:Stud
     } catch {
       setUpload(undefined);setError('当前端口的服务未就绪或版本过旧，请重启 pnpm dev。未保存的改动会丢失。尚未上传文件。');return
     }
+    // Appending files while reviewing a model must not change the overlay.
+    const model=currentDirectCopy()
+    if(into&&model?.project===into.id){
+      const display=withResults(into)
+      setShown(display,shown(display,model.id))
+    }
     const queue=files
     const errors:string[]=[]
     let id=target
@@ -83,7 +91,7 @@ export function Projects({state,initial,manage,select,close,refresh}:{state:Stud
     setError(errors.join(' · ')+'。已完成的导入会保留。')
   }
   if(managed) return <Modal title="点云资料" close={()=>{if(!locked)close()}} wide>
-    <ScanLibrary p={managed} refresh={refresh} lock={lock} back={close}
+    <ScanLibrary p={managed} paths={project?.paths} refresh={refresh} lock={lock} back={close}
       append={()=>{setTarget(managed.id);setLibrary(undefined);setFiles([]);setError('')}}/>
   </Modal>
   return <Modal title={target?"追加点云":project?"导入点云":"新建点云项目"} close={()=>{if(!busy)close()}} wide>
