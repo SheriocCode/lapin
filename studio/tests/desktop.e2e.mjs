@@ -150,6 +150,36 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await page.locator('.survey-detail-outline').waitFor({timeout:4000})
           await page.locator('.survey-detail-end').click()
           await page.locator('.survey-detail-outline').waitFor({state:'detached',timeout:4000})
+          // Fail only the added station's hierarchy. The original million points
+          // must remain visible, and a repair must not rebuild the healthy scan.
+          await page.evaluate(()=>{
+            const fetch=window.fetch
+            window.fetch=(url,options)=>{
+              const ids=String(url).match(/projects\/([a-f0-9]+)\/scans\/([a-f0-9]+)\/tiles$/)
+              if(ids&&ids[1]!==ids[2]&&!window.repairRequest)return Promise.resolve(new Response(null,{status:409}))
+              if(String(url).endsWith('/api/index'))window.repairRequest=JSON.parse(options.body)
+              return fetch(url,options)
+            }
+          })
+          const other=join(root,'upper.xyz')
+          writeFileSync(other,'2 2 1\n3 2 1\n2 3 1\n3 3 1\n')
+          await panel.getByLabel('追加点云').click({timeout:5000})
+          await dialog.locator('input[type=file]').setInputFiles(other,{timeout:5000})
+          await dialog.getByText('追加 1 份点云').click({timeout:5000})
+          await panel.getByText('修复异常索引 · 1').waitFor({timeout:15000})
+          await page.locator('[data-direct-cloud="1000005"]').first().waitFor({timeout:10000})
+          await panel.getByLabel('管理点云资料').click({timeout:5000})
+          await dialog.getByText('全选结果').click({timeout:5000})
+          await dialog.getByText('重建所选 · 2').waitFor({timeout:5000})
+          await dialog.getByLabel('只看异常和处理中').check({timeout:5000})
+          assert.equal(await dialog.locator('.ls-library-row').count(),1)
+          await dialog.getByText('修复全部异常 · 1').click({timeout:5000})
+          await dialog.getByText('当前筛选范围没有异常或正在处理的点云。').waitFor({timeout:15000})
+          const batch=await page.evaluate(()=>window.repairRequest)
+          assert.equal(batch.sources.length,1)
+          assert.notEqual(batch.sources[0],batch.project)
+          await dialog.getByText('完成',{exact:true}).click({timeout:5000})
+          await page.locator('[data-direct-cloud="1000005"]').first().waitFor({timeout:10000})
         }else await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
         const right=page.locator('[data-agent-dock=right]')
         await right.getByRole('tab',{name:'Astra'}).click()
