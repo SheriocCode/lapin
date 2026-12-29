@@ -4,7 +4,7 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSy
 import { basename, join, extname, relative, sep } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import type { Project, Run, Scan, ScanSource } from '../../ui/src/modules/scan/production/types.ts'
+import type { DirectDraft, Project, Run, Scan, ScanSource } from '../../ui/src/modules/scan/production/types.ts'
 import { builtin, insist, Problem, string } from './policy.ts'
 import { home, dataDir, Native } from './native.ts'
 import { WorkspaceStorage, digestFile, fingerprint, type Storage, type Data } from './storage.ts'
@@ -61,12 +61,26 @@ export class Store extends EventEmitter {
       }
     }
   }
+  // Index regeneration and edits to labels/groups change the revision, but
+  // registration is tied to the pinned content. Do not expose registry hashes.
+  surveyView(p:Project,d:DirectDraft):DirectDraft {
+    if(!d.inputSnapshot)return d
+    const sources=new Map([p,...p.references??[]].map(s=>[s.id,s]))
+    const matchingSources=d.inputSnapshot.items.flatMap(item=>{
+      const s=sources.get(item.id),digest=this.data.hashes?.[item.id]
+      return s&&s.available&&s.file===item.file&&s.bytes===item.bytes&&s.scan?.points===item.points&&
+        item.role===(s===p?'primary':'reference')&&item.digest&&
+        (digest?digest===item.digest:item.revision===(s.revision??0))?[item.id]:[]
+    })
+    return {...d,matchingSources}
+  }
   publicState() {
     const {projects,revision}=this.data
     const files = this.storage.project
     const images=files?.images()
     const paths=files?Object.fromEntries(Object.entries(this.data.files).map(([id,path])=>[id,relative(files.root,path).split(sep).join('/')])):undefined
-    return {projects,revision,...(files ? {engineering:{id:files.id,name:files.name,models:files.models(),...(paths&&Object.keys(paths).length?{paths}:{}),...(images?.length?{images}:{})}} : {})}
+    const projected=projects.map(p=>p.direct?{...p,direct:p.direct.map(d=>this.surveyView(p,d))}:p)
+    return {projects:projected,revision,...(files ? {engineering:{id:files.id,name:files.name,models:files.models(),...(paths&&Object.keys(paths).length?{paths}:{}),...(images?.length?{images}:{})}} : {})}
   }
   persist() {
     const revision = this.data.revision + 1

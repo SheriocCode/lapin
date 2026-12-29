@@ -95,8 +95,10 @@ export async function reviewStation(store:Store,p:Project,data:Record<string,unk
     const item=d.inputSnapshot?.items.find(s=>s.id===source)
     insist(item&&d.survey?.stations.some(row=>row.source===source),'本站不属于本稿。',409)
     const selected=d.inputSnapshot!.items.filter(s=>s.id===source||s.id===p.id)
+    const view=store.surveyView(p,d)
+    insist(selected.every(s=>view.matchingSources?.includes(s.id)),'站点来源已变化，请先核对资料。',409)
     const recheck=await verifyDraftInputs(store,p,{sourceHash:d.sourceHash,
-      inputSnapshot:{...d.inputSnapshot!,items:selected}},AbortSignal.timeout(120000),true)
+      inputSnapshot:{...d.inputSnapshot!,items:selected}},AbortSignal.timeout(120000))
     await verify(file)
     recheck()
     const current=savedCopy(store,p,d.id)
@@ -166,16 +168,16 @@ export async function markField(store:Store,p:Project,data:Record<string,unknown
     }
     const old=before?.find(m=>m.id===data.mark)
     if(data.mark!==undefined)insist(old&&old.revision===data.revision&&typeof data.resolved==='boolean','意见已变化，请刷新。',409)
-    const mark=old?{...old,resolved:data.resolved as boolean,revision:randomUUID()}:readMark(p,d,data)
+    const mark=old?{...old,resolved:data.resolved as boolean,revision:randomUUID()}:readMark(p,store.surveyView(p,d),data)
     const inputs=d.inputSnapshot
     const check=!old&&mark.sample?await verifyDraftInputs(store,p,{sourceHash:d.sourceHash,
       inputSnapshot:inputs&&{...inputs,items:inputs.items.filter(i=>i.id===p.id||i.id===mark.source)}},
-      AbortSignal.timeout(120000),true):undefined
+      AbortSignal.timeout(120000)):undefined
     await verify(file)
     check?.()
     const current=savedCopy(store,p,d.id)
     insist(current.d===d&&!d.review&&current.hash===hash&&before===d.marks,'稿件已变化，请重新核对。',409)
-    if(!old&&mark.sample)insist(isDeepStrictEqual(mark.sample,sampleFrame(p,d,mark.source!)),'扫描来源已变化，请重新选点。',409)
+    if(!old&&mark.sample)insist(isDeepStrictEqual(mark.sample,sampleFrame(p,store.surveyView(p,d),mark.source!)),'扫描来源已变化，请重新选点。',409)
     d.marks=old?before!.map(m=>m===old?mark:m):[...before??[],mark]
     try{store.persist()}catch(error){d.marks=before;throw error}
     return mark

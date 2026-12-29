@@ -24,7 +24,7 @@ export function draftPlacements(p: Project, id?: string, raw?: string): Placemen
   for (const s of [p,...p.references??[]]) {
     const item = draft.inputSnapshot.items.find(i=>i.id===s.id)
     const entries = draft.survey.stations.filter(row=>row.source===s.id)
-    if (item && item.revision===(s.revision??0) && s.file===item.file && s.bytes===item.bytes &&
+    if (item && (draft.matchingSources?.includes(s.id)??item.revision===(s.revision??0)) && s.file===item.file && s.bytes===item.bytes &&
       s.scan?.points===item.points && entries.length===1 && rigid(entries[0].transform))
       result.set(s.id,entries[0].transform)
   }
@@ -60,14 +60,15 @@ export function sampleFrame(p:Project,d:DirectDraft,id:string):SampleFrame|undef
   if(!src?.available||src.error||!src.scan?.samples)return
   const item=d.inputSnapshot?.items.find(i=>i.id===id)
   const revision=src.revision??0
-  if(d.inputSnapshot&&(!item||item.revision!==revision||item.bytes!==src.bytes||
+  if(d.inputSnapshot&&(!item||!(d.matchingSources?.includes(id)??item.revision===revision)||item.bytes!==src.bytes||
     item.file!==src.file||item.points!==src.scan.points))return
   const digest=item?.digest??(id===p.id?d.sourceHash:undefined)
   if(!digest)return
-  if(!d.survey)return {revision,digest}
+  const frame={revision:item?.revision??revision,digest}
+  if(!d.survey)return frame
   const rows=d.survey.stations.filter(row=>row.source===id)
   const transform=rows[0]?.transform
-  if(item&&rows.length===1&&rigid(transform))return {revision,digest,transform}
+  if(item&&rows.length===1&&rigid(transform))return {...frame,transform}
 }
 
 export function sameSampleFrame(a:SampleFrame|undefined,b:SampleFrame){

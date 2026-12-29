@@ -109,6 +109,8 @@ export type DirectDraft = {
   survey?: SurveyEvidence
   /** Human notes for this delivery only. A checkpoint starts a fresh review. */
   stationReview?: {source:string; state:'checked'|'issue'|'pending'; note:string; time:number; revision:string}[]
+  /** Server projection only. IDs whose registered content still matches this snapshot. */
+  matchingSources?:string[]
   /** Local, immutable copy of the chosen sources. Never grants a model access. */
   inputSnapshot?: InputSet
   scanInput?: ScanIdentity & {scope:'primary'; setId?:string; setName?:string}
