@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PerspectiveCamera, Scene } from 'three'
+import { PerspectiveCamera, Scene, type Points } from 'three'
 import { useCloudOverlay } from './cloudOverlay'
-import { hierarchy, unpack, readDisplay, mountStream } from './scanStream'
+import { hierarchy, unpack, readDisplay, mountStream, surveyBatches } from './scanStream'
 import type { ScanSource } from './types'
 
 const index={min:[10,20,-5],step:[.5,.25,.125],size:64,intensityRange:[0,500] as [number,number],
@@ -94,6 +94,11 @@ it('keeps other stations drawn when a tile fails and replaces only the failed le
     })
     const original=scene.getObjectByName('point-cloud:aa')!.children[0]
     expect(original).toBeDefined()
+    const geometry=(original as Points).geometry
+    const sourceRGB=geometry.getAttribute('rgb')
+    const incomplete=surveyBatches(layer,new AbortController().signal)
+    await incomplete.next()
+    await expect(incomplete.next()).rejects.toThrow('索引')
     fail=false
     const repaired=await load()
     if(!('resources' in repaired))throw Error('expected stream')
@@ -102,9 +107,16 @@ it('keeps other stations drawn when a tile fails and replaces only the failed le
     await vi.waitFor(()=>{step();expect(useCloudOverlay.getState().drawn).toBe(6)})
     expect(scene.getObjectByName('point-cloud:aa')!.children[0]).toBe(original)
     expect(useCloudOverlay.getState().issues?.size).toBe(0)
+    const batches=[]
+    for await(const batch of surveyBatches(layer,new AbortController().signal))batches.push(batch)
+    expect(batches.flatMap(b=>b.ranges.map(r=>r.key))).toEqual(['aa/r','bb/r','cc/r'])
+    useCloudOverlay.setState({fit:{cloud:layer,bands:new Map(batches.map(b=>[b.ranges[0].key,new Uint8Array([0,4])]))}})
+    expect([...geometry.getAttribute('rgb').array]).toEqual([38,185,165,240,66,85])
+    useCloudOverlay.setState({fit:undefined})
+    expect(geometry.getAttribute('rgb')).toBe(sourceRGB)
   }finally{
     dispose?.()
-    useCloudOverlay.setState({issues:undefined,detail:undefined,drawn:undefined})
+    useCloudOverlay.setState({fit:undefined,issues:undefined,detail:undefined,drawn:undefined})
     vi.unstubAllGlobals()
   }
 })

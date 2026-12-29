@@ -128,3 +128,15 @@
 .ls-library .ls-index-summary button {color:var(--accent)}
 .ls-library .ls-line:has([aria-label="批量分组"]) {flex-wrap:wrap}
 .ls-library [aria-label="批量分组"] {min-width:120px}
+
+.cloud-fit small { color:var(--ink-muted); line-height:1.55; overflow-wrap:anywhere }
+.cloud-fit select,.cloud-fit input { margin-left:auto; width:140px; padding:4px 6px; background:var(--panel); color:var(--ink); border:1px solid var(--rule); border-radius:4px }
+.cloud-fit progress { width:100%; height:4px; accent-color:var(--accent) }
+.cloud-fit section { border-top:1px solid var(--rule); padding-top:8px; font-variant-numeric:tabular-nums }
+.cloud-fit .fit-head { margin:2px 0 8px }
+.cloud-fit .fit-head b { font-size:21px; margin-right:4px }
+.cloud-fit .fit-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; border-block:1px solid var(--rule); padding:6px 0; margin-bottom:8px }
+.cloud-fit .fit-band { display:grid; grid-template-columns:9px minmax(74px,auto) 1fr 49px; align-items:center; gap:6px; margin:5px 0; text-align:end }
+.cloud-fit .fit-band i { width:9px; height:9px; border-radius:2px }
+.cloud-fit .fit-band div { height:5px; border-radius:3px; background:var(--wash) }
+.cloud-fit [role=alert] { color:var(--accent) }

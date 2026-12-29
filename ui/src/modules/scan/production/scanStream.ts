@@ -1,5 +1,6 @@
 import { studioFetch } from '../../../engine/studio'
 import { Box3, Vector3, type Camera, type Scene } from 'three'
+import { paintBands } from './surfaceDistance'
 import { densityPolicy, detailFrustum, insideCut } from './cloudDensity'
 import { useClip3d } from '@lapin/viewport/section3d'
 import { pointBudget, PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
@@ -117,6 +118,44 @@ export async function readDisplay(project:string,draft:string|undefined,sources:
   return {project,resources:new Map(rows.map(r=>[r.source.id,r]))} as Stream
 }
 
+async function fetchTiles(r:Resource,names:string[],signal:AbortSignal) {
+  const {url,index,counts}=r.tiles!
+  const res=await request(url+'?nodes='+names.join(','),signal)
+  const data=await res.arrayBuffer()
+  signal.throwIfAborted()
+  return unpack(r.source.id,names,data,index,counts,r.placement)
+}
+
+// Walk every indexed node exactly once, independently of camera and display LOD.
+export async function* surveyBatches(stream:Stream,signal:AbortSignal) {
+  const snapshot=stream.resources
+  for(const r of snapshot.values()){
+    if(!r.tiles||r.missing)throw Error('需要完整的点云索引，请在工程设置中重建异常项。')
+    const nodes=r.tiles.index.nodes
+    let at=0
+    while(at<nodes.length){
+      if(stream.resources!==snapshot||stream.resources.get(r.source.id)!==r)throw Error('点云已更新，请重新计算。')
+      const names:string[]=[]
+      let count=0
+      while(at<nodes.length&&names.length<12&&count<250000){
+        const [name,n]=nodes[at++]
+        names.push(name)
+        count+=n
+      }
+      const tiles=await fetchTiles(r,names,signal)
+      const xyz=new Float32Array(count*3)
+      let offset=0
+      const ranges=tiles.map(tile=>{
+        const start=offset
+        xyz.set(tile.positions,start)
+        offset+=tile.positions.length
+        return {key:tile.link+'/'+tile.name,start:start/3,end:offset/3}
+      })
+      yield {xyz,ranges}
+    }
+  }
+}
+
 export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,standalone:boolean,invalidate:()=>void) {
   const abort=new AbortController()
   const layer=new PointCloudLayer({
@@ -127,11 +166,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
       if(!r||r.missing)return []
       try {
         if(!r.tiles)return [await sampleTile(stream.project,r,abort.signal)]
-        const {url,index,counts}=r.tiles
-        const res=await request(url+'?nodes='+names.join(','),abort.signal)
-        const data=await res.arrayBuffer()
-        abort.signal.throwIfAborted()
-        return unpack(id,names,data,index,counts,r.placement)
+        return await fetchTiles(r,names,abort.signal)
       } catch {
         // Ignore late failures from removed/replaced stations and concurrent batches.
         const current=stream.resources.get(id)
@@ -160,17 +195,27 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
     useCloudOverlay.setState({issues})
     styleLayer()
   }
+  const tints=new Map<string,(name:string)=>Uint8Array|undefined>()
   const styleLayer=()=>{
-    const style=useCloudOverlay.getState().style
+    const {style,fit}=useCloudOverlay.getState()
+    const painting=fit?.cloud===stream
+    if(painting)for(const id of stream.resources.keys()){
+      if(!tints.has(id))tints.set(id,name=>{
+        const bands=fit.bands.get(id+'/'+name)
+        return bands&&paintBands(bands,3)
+      })
+    }
     layer.sync([...stream.resources.values()].filter(r=>!r.missing).map(({source,rev})=>({
       id:source.id,rev,shown:true,halftone:false,hiddenClasses:[],pointSize:style.size,
-      colorMode:style.color==='height'?'elevation':style.color==='intensity'?'intensity':'rgb',
-      overlay:{opacity:style.opacity,through:style.through,mono:style.color==='mono'},
+      colorMode:painting?'rgb':style.color==='height'?'elevation':style.color==='intensity'?'intensity':'rgb',
+      overlay:{opacity:style.opacity,through:style.through,mono:!painting&&style.color==='mono',
+        tint:painting?tints.get(source.id):undefined},
     })))
   }
   stream.sync=sync
   const stop=useCloudOverlay.subscribe((s,prev)=>{
-    if(s.style!==prev.style)styleLayer()
+    if(s.fit!==prev.fit)tints.clear()
+    if(s.style!==prev.style||s.fit!==prev.fit)styleLayer()
     if(s.density!==prev.density||s.limit!==prev.limit||s.focus!==prev.focus)invalidate()
   })
   layer.onStatus=(id,state)=>{

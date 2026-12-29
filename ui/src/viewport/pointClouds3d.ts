@@ -39,7 +39,7 @@ export interface CloudSpec {
   colorMode: ColorMode;
   pointSize: number;
   /** Read-only survey overlays use the same octree and clipping as linked clouds. */
-  overlay?: { opacity: number; through: boolean; mono: boolean };
+  overlay?: { opacity: number; through: boolean; mono: boolean; tint?: (tile: string) => Uint8Array | undefined };
   /** The ASPRS classes hidden (0–31; above 31 counts as 31). */
   hiddenClasses: readonly number[];
   /**
@@ -208,6 +208,21 @@ export function tileObject(t: Tile, mat: THREE.Material): THREE.Points {
   return o;
 }
 
+// Keep the original colours for clearing an overlay, including tiles streamed in later.
+type CachedTile = { object: THREE.Points; used: number; original?: THREE.BufferAttribute };
+
+function tintTile(tile: CachedTile, tint: NonNullable<CloudSpec['overlay']>['tint']) {
+  const { geometry, userData } = tile.object;
+  const rgb = tint?.(userData.pointTile);
+  if (!rgb && !tile.original) return;
+  const attr = geometry.getAttribute('rgb') as THREE.BufferAttribute;
+  if (rgb && rgb.length !== attr.array.length) return;
+  tile.original ??= attr;
+  geometry.dispose();
+  geometry.setAttribute('rgb', rgb ? new THREE.BufferAttribute(rgb, 3, true) : tile.original);
+  if (!rgb) tile.original = undefined;
+}
+
 interface Cloud {
   spec: CloudSpec;
   hierarchy: Hierarchy | null;
@@ -218,7 +233,7 @@ interface Cloud {
   status: { state: string; stage?: string; done?: number; error?: string } | null;
   group: THREE.Group;
   mat: THREE.ShaderMaterial;
-  tiles: Map<string, { object: THREE.Points; used: number }>;
+  tiles: Map<string, CachedTile>;
   loading: Set<string>;
   boxes: Map<string, THREE.Box3>;
 }
@@ -268,6 +283,8 @@ export class PointCloudLayer {
         this.group.add(group);
         void this.ask(c);
       }
+      if (c.spec.overlay?.tint !== spec.overlay?.tint)
+        for (const tile of c.tiles.values()) tintTile(tile, spec.overlay?.tint);
       c.spec = spec;
       c.group.visible = spec.shown;
       this.style(c);
@@ -398,7 +415,9 @@ export class PointCloudLayer {
           const o = tileObject(t, c.mat);
           o.visible = false;
           c.group.add(o);
-          c.tiles.set(t.name, { object: o, used: 0 });
+          const tile = { object: o, used: 0 };
+          if (c.spec.overlay?.tint) tintTile(tile, c.spec.overlay.tint);
+          c.tiles.set(t.name, tile);
         }
       }).catch(() => undefined).finally(() => {
         for (const n of batch) c.loading.delete(n);

@@ -14,6 +14,7 @@ import { sourcesOf } from './scanSources';
 import { AgentContext } from '../agentState';
 import { currentDirectCopy } from '../workCopy';
 import { colors } from './viewer/cloud';
+import { CloudFit } from './CloudFit';
 import { DetailBox } from './DetailBox';
 import { customLimit, densityLabels, densityStatus, type Density } from './cloudDensity';
 import { mountStream, readDisplay } from './scanStream';
@@ -117,6 +118,7 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
   const on = useCloudOverlay(s => s.visibility?.project === project ? s.visibility.on : !path);
   const setOn = (on: boolean) => useCloudOverlay.setState({ visibility: { project, on }, ...(on && !sources.length ? { layers: undefined } : {}) });
   const issues=useCloudOverlay(s=>s.preview?.project===project?s.issues:undefined)
+  const [loadedKey,setLoadedKey]=useState('');
   const [settings, setSettings] = useState(false);
   const loaded = useCloudOverlay(s => s.preview?.path === path && s.preview.project === project ? s.preview.cloud : undefined);
   const api = useCamera(s => s.api);
@@ -156,6 +158,7 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
       }else{
         useCloudOverlay.setState({preview:{project,path,cloud},issues:undefined,drawn:undefined,detail:undefined,focus:undefined,visibility:{project,on:true}})
       }
+      setLoadedKey(key)
     }).catch(error=>{
       if(signal.aborted)return
       setOn(false)
@@ -173,6 +176,7 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
+    {path && on && loaded && loadedKey===key && <CloudFit key={key} cloud={loaded} total={scan.points} stations={sources.length} temporary={!!placements?.size}/>}
     {settings && <CloudSettings input={input} placements={placements} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
   </div>;
 }
@@ -182,6 +186,7 @@ function CloudSettings({ input, placements, anchor, scan, close }: { input:Proje
   const box = useRef<HTMLDivElement>(null);
   const style = useCloudOverlay(s => s.style);
   const preview = useCloudOverlay(s => s.preview?.project===project?s.preview.cloud:undefined);
+  const painted = useCloudOverlay(s=>!!s.fit);
   const streamed = useCloudOverlay(s => s.drawn??0);
   const issues=useCloudOverlay(s=>s.preview?.project===project?s.issues:undefined)
   const affected=issues?.size??0
@@ -233,9 +238,9 @@ function CloudSettings({ input, placements, anchor, scan, close }: { input:Proje
     {(!!indexed||focus)&&<button className="ls-btn" onClick={()=>{
       useCloudOverlay.setState({focus:focus?undefined:'draw'}); close()
     }}>{focus?'取消框选细化':'框选细化'}</button>}
-    <label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
+    {painted?<strong>着色 · 贴合度（清除结果后恢复）</strong>:<label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
       {Object.entries(colors).map(([key, label]) => <option key={key} value={key} disabled={key === 'rgb' && !scan.hasColor}>{label}</option>)}
-    </select></label>
+    </select></label>}
     <label>不透明度<input type="range" aria-label="不透明度" min="10" max="100" step="5" value={style.opacity * 100}
       onChange={e => change({opacity: e.target.valueAsNumber / 100})} /><output>{Math.round(style.opacity * 100)}%</output></label>
     <label>点大小<input type="range" aria-label="点大小" min="1" max="5" step=".5" value={style.size}
