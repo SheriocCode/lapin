@@ -1,6 +1,6 @@
 # 学海楼多站建模与审查
 
-[评测方法](README.md) · [工程资料管理](../docs/ai/development/POINT-CLOUD-PROJECTS.md) · [交接](../docs/ai/development/CURRENT.md)
+[评测方法](README.md) · [工程资料管理](../docs/ai/archive/POINT-CLOUD-PROJECTS.md) · [交接](../docs/ai/development/CURRENT.md)
 
 ## 委托和可比性
 

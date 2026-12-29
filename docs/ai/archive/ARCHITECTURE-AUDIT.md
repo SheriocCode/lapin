@@ -1,4 +1,6 @@
-# 阶段 0 · 现状与取舍
+# 阶段 0 · 原始代码审计
+
+> **历史记录** · 保留当时的实现、验证条件和失败案例。旧入口、操作顺序和授权只适用于记录当时。今天使用 [桌面工程](../development/PROJECTS.md)，开发请读 [当前交接](../development/CURRENT.md)。
 
 审计对象是本机检查点 `634514b9d`，相对 `1a2556817` 含 90 个文件的变化。依据为源代码、离线测试、历史委托和交付记录。没有启动新模型会话或重新核验真实工程。下列决定针对下一阶段投入，未删除或禁用任何现有功能。
 
@@ -12,7 +14,7 @@
 | [对话客户端](../../../studio/server/codexClient.ts) → [Codex](../../../studio/server/codex.ts) | 会话绑定项目和本轮工具调用。可读选择、测量、取剖面、预览移墙和试算楼板 | 该客户端显式关掉 shell 等工具，设置只读和空执行环境。常规对话最多 16 次调用，实验分支 32 次。此入口不等同于独立 Codex 工程会话 |
 | [脚本入口](../../../studio/server/labService.ts) → [楼板实验](../../../studio/server/slabLab.ts) → [实验会话](../../../studio/server/labAgent.ts) | 可写脚本探索区域采样，试算轮廓、比较候选、检查原件摘要 | 需要待审草稿与楼板，最多 70 万区域样本，单轮至多 12 次脚本。默认 JS，目标、输出和反馈由宿主规定。无法用此结果代表整层建模 |
 | [计算原型](../../../studio/server/engineeringLab.ts) → [工程动作](../../../studio/server/engineeringModel.ts) → [语言调度](../../../studio/server/labCode.ts) | 有墙、柱、门窗的有限参数修订与校验，另有 [C# 入口](../../../studio/engineering/Program.cs) | 缺少 `engineeringScript.ts`。服务仍从 prepareLab 进入默认 JS。现有代码和参数单测无法证明 Python、C# 工作区已可用 |
-| [实验面板](../../../ui/src/modules/scan/production/SlabLab.tsx) 与 [视口](../../../ui/src/modules/scan/production/viewer/Viewer.tsx) | 面板启动实验并打开外部报告。视口已有候选状态、边拾取与绘制代码 | 面板没有把实验方案送入 [预览状态](../../../ui/src/modules/scan/production/labView.ts) 并将选择传回服务形成闭环。不能宣称可指边后持续修改 |
+| 实验面板（审计时的 `SlabLab.tsx`） 与 视口（审计时的 `Viewer.tsx`） | 面板启动实验并打开外部报告。视口已有候选状态、边拾取与绘制代码 | 面板没有把实验方案送入 [预览状态](../../../ui/src/modules/scan/production/labView.ts) 并将选择传回服务形成闭环。不能宣称可指边后持续修改 |
 | [原生宿主](../../../engine/src/Host/Lapin.Host/HeadlessRun.cs) 与 [协议](../../headless-run.md) | 现有工程或新建工程上，可通过查询、命令和另存完成批处理。历史转换证明脚本曾利用此路径 | 命令和模块取决于版本。进程返回 0 仍应检查每个步骤。历史转换有 RVT 和源码输入，尚未验证在当前版本从点云直建 |
 
 ## 一个反例如何改变优先级

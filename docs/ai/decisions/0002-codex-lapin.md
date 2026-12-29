@@ -1,6 +1,6 @@
 # 0002 · 让 Codex 主导探索，由 Lapin 保护工程
 
-**已接受** · [接入现状](../development/ARCHITECTURE-AUDIT.md)
+**已接受** · [当前编辑边界](0008-live-astra.md) · [早期审计](../archive/ARCHITECTURE-AUDIT.md)
 
 已有对话能读取选择和执行少量测量，预定义参数也便于校验。但把每个推理步骤绑定到宿主预置动作，模型遇到新问题时很难改变方法。
 

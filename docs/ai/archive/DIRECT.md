@@ -1,5 +1,7 @@
 # 从 Lapin 委托 Astra 建模与修订
 
+> **历史记录** · 保留当时的实现、验证条件和失败案例。旧入口、操作顺序和授权只适用于记录当时。今天使用 [桌面工程](../development/PROJECTS.md)，开发请读 [当前交接](../development/CURRENT.md)。
+
 [开发入口](../README.md) · [阶段目标](../../../ROADMAP.md) · [B2 实测](../../../benchmarks/B2.md)
 
 ## 使用方式

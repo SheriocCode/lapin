@@ -1,5 +1,7 @@
 # 在 Lapin 内使用自主复核
 
+> **专题参考** · 本文保留早期 Studio 功能或实验记录。桌面工程的操作和授权边界见 [工程指南](../docs/ai/development/PROJECTS.md) 与 [Astra 编辑](../docs/ai/development/ASTRA-EDITING.md)。
+
 适用于本地 Scan2BIM 工作区。生成的都是待审草稿。只有人可以把一个明确版本的草稿发布到正式工程。
 
 [原生进程](worker/README.md) · [Codex 与 OpenCode 工具会话](PILOT.md)

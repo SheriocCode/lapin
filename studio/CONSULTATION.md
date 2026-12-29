@@ -1,5 +1,7 @@
 # Codex 与 OpenCode 会审
 
+> **专题参考** · 本文保留早期 Studio 功能或实验记录。桌面工程的操作和授权边界见 [工程指南](../docs/ai/development/PROJECTS.md) 与 [Astra 编辑](../docs/ai/development/ASTRA-EDITING.md)。
+
 「会审」优先使用已安装的 Codex。切换模型后，已有讨论保留原模型标识。重试失败成员需切回原模型。服务端按模型、角色和选择隔离最近问答。Codex 通过 app-server 的动态工具调用，OpenCode 使用 MCP。两者复用 `server/consultationTools.mjs` 内的取证和提交校验。
 
 会审按角色独立执行。同一次会审中，测绘工程师可以说明点云依据，建筑建模师与质量审查员还可以建议修订。具体权限取自任务内保存的角色和工具配置。服务端收到答复后只追加会审记录。试算、修订草稿与批准版本仍由各自的本地入口处理。

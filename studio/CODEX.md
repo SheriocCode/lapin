@@ -1,6 +1,8 @@
 # Codex 驱动的原生 Lapin 建模
 
-> 本页说明原生问答与局部审查。工程委托、审查、版本关系见[原生工作区](../docs/ai/development/NATIVE.md)。
+> **专题参考** · 本文保留早期 Studio 功能或实验记录。桌面工程的操作和授权边界见 [工程指南](../docs/ai/development/PROJECTS.md) 与 [Astra 编辑](../docs/ai/development/ASTRA-EDITING.md)。
+
+原生问答与局部审查的历史设计见 [早期原生工作区](../docs/ai/archive/NATIVE.md)。
 
 ## 产品方向
 

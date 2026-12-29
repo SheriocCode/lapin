@@ -1,5 +1,7 @@
 # 点云项目与多源工程
 
+> **历史记录** · 保留当时的实现、验证条件和失败案例。旧入口、操作顺序和授权只适用于记录当时。今天使用 [桌面工程](../development/PROJECTS.md)，开发请读 [当前交接](../development/CURRENT.md)。
+
 ## 委托与对照
 
 工程师把同一建筑的大厅、走廊和后补扫描放到一个工程，重开后能找到原任务与审查稿，在同一个原生三维视口检查各份扫描。原实现按单个文件路径、大小和修改时间派生项目标识，追加扫描会拆开工程。用同两份扫描验证是否还需要切项目、重建任务或重置视角。
@@ -161,4 +163,4 @@ work/
 - `studio/tests/multiCloud.e2e.mjs` 检查旧服务提示与零文件上传、批量导入、显隐、追加、重开、分组、解除恢复、拒绝错误内容、同内容重连及分块权限。
 - `ui/src/modules/scan/production/scanStream.test.ts` 检查分块解码与截断。相邻的 `cloudOverlay.test.ts` 覆盖预览预算、世界坐标、工作副本校验与场景清理。
 
-当前进度和唯一下一项见 [CURRENT](CURRENT.md)。
+当前进度和唯一下一项见 [CURRENT](../development/CURRENT.md)。
