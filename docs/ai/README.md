@@ -29,6 +29,7 @@
 | [0007 桌面工程入口](decisions/0007-desktop-studio.md) | 现行。区分开发版与独立发行。 |
 | [0008 共享工作区与原生事务](decisions/0008-live-astra.md) | 现行。普通修订直接作用于工作模型。 |
 | [0009 版本比较与精确还原](decisions/0009-history-and-comparison.md) | 现行。区分原生字段、关系、几何联动和编辑历史。 |
+| [0010 点云文件坐标](decisions/0010-cloud-coordinates.md) | 现行。持久配准写入文件，视口变换仅作临时预览。 |
 
 ## 维护方式
 
