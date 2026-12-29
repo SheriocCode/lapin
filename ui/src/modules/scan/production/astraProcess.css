@@ -56,3 +56,8 @@
 .field-overlay .ap-note-editor button:hover {background:var(--accent);color:var(--panel);filter:brightness(1.1)}
 
 .ap-places .ap-viewport-image {grid-column:1/-1;display:block;width:100%;height:108px;object-fit:contain;background:var(--wash)}
+
+.ap-cloud {margin:6px 0;color:var(--ink-muted);font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.ap-cloud summary {cursor:pointer;padding:3px 0}
+.ap-cloud summary:hover,.ap-cloud[open] summary {color:var(--accent)}
+.ap-cloud > div,.ap-cloud > strong {display:block;margin-left:14px}

@@ -44,7 +44,7 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     await assert.rejects(projectTurn(store,p,{...context,id:'stale'},controller.signal,async()=>{throw Error('unexpected')}),/已变化/)
     await projectTurn(store,p,context,controller.signal,async o=>{
       assert.equal(o.workspace,workspaceRoot)
-      assert.deepEqual(o.tools.map(tool=>tool.name),['lapin_files'])
+      assert.deepEqual(o.tools.map(tool=>tool.name),['lapin_files','lapin_cloud_usage'])
       assert.match(await o.call('lapin_files',{}),/synthetic.xyz/)
       writeFileSync(join(o.workspace!,'inspect.py'),'# initial')
       return {threadId:'files',answer:'完成'}
@@ -72,6 +72,18 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
       await assert.rejects(projectTurn(store,p,{...context,id:initialized,places:[bad]},controller.signal,async()=>{throw Error('invalid')}),/视口附图/)
     const first=await projectTurn(store,p,{...context,places:[photo],version:(await state()).version,id:initialized,files:[p.id]},controller.signal,async o=>{
       assert.equal(o.workspace,workspaceRoot)
+      const [source]=JSON.parse(o.prompt).references
+      assert.match(source,/synthetic.xyz$/)
+      const report={source,input:source,stage:'复测',method:'crop',region:'入口',sampling:'无抽样',readPoints:1,usedPoints:1}
+      const usage=(changes:Record<string,unknown>)=>o.call('lapin_cloud_usage',{...report,...changes})
+      await assert.rejects(usage({source:'unregistered.xyz'}),/未登记/)
+      await assert.rejects(usage({input:'Workspace/../other.xyz'}),/工作区已有文件/)
+      await assert.rejects(usage({readPoints:2}),/原件总点数/)
+      await assert.rejects(usage({usedPoints:2}),/使用点数超过/)
+      await assert.rejects(usage({readPoints:-1}),/非负整数/)
+      await usage({})
+      writeFileSync(join(o.workspace!,'cache.xyz'),'0 0 0\n')
+      await usage({input:'Workspace/cache.xyz',method:'unknown',readPoints:null,usedPoints:null})
       assert.deepEqual(JSON.parse(o.prompt).places,[camera])
       assert.deepEqual(JSON.parse(o.prompt).imagePlaces,[1])
       assert.deepEqual(turnInput(o.prompt,o.images).slice(1),[{type:'image',url:image}])
@@ -109,6 +121,14 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     },frame=>{if('traceId' in frame&&frame.ready)ticket=frame.traceId})
     if(!live){
       const steps=store.storage.load().projects[0].dialogue!.at(-1)!.trace!.steps
+      const clouds=steps.flatMap(s=>s.kind==='cloud'?[s.usage]:[])
+      assert.equal(clouds.length,3)
+      assert.equal(clouds[0].total,1)
+      assert.equal(clouds[0].report,undefined)
+      assert.equal(clouds[1].report?.input,clouds[0].source)
+      assert.equal(clouds[1].report?.usedPoints,1)
+      assert.equal(clouds[2].report?.input,'Workspace/cache.xyz')
+      assert.equal(clouds[2].report?.readPoints,null)
       const notes=steps.flatMap(s=>s.kind==='instruction'?[s]:[])
       assert.deepEqual(notes.map(n=>n.targets?.length),[1,2,0])
       assert.deepEqual(notes[2].places?.map(p=>p.kind),['surface','camera'])
@@ -126,7 +146,7 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     assert.equal(await walls(),0)
     assert.equal((await firstChanges()).added.length,0)
     assert.equal(readFileSync(join(workspaceRoot,'inspect.py'),'utf8'),'# updated')
-    assert.deepEqual(readdirSync(workspaceRoot),['inspect.py'])
+    assert.deepEqual(readdirSync(workspaceRoot),['cache.xyz','inspect.py'])
     assert.equal(p.versions.length,0)
     await call('doc.redo')
     await call('project.save',{path})
@@ -166,7 +186,7 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     assert.deepEqual(await names(),['A1','B1'])
     const workspace=join(root,'Workspace')
     const note=join(workspace,'note.txt')
-    if(!live)assert.deepEqual(readdirSync(workspace),['inspect.py','note.txt'])
+    if(!live)assert.deepEqual(readdirSync(workspace),['cache.xyz','inspect.py','note.txt'])
     if(mode!=='1')assert.ok(!JSON.stringify(p.dialogue).includes(nextName))
     t.diagnostic('First turn applied two native edits')
     const second=await turn(ask+'读取上一轮写入当前目录的 note.txt，把第一面墙改名为文件中的完整名称（去除首尾空白），第二面墙保持不动。',live?undefined:async o=>{
@@ -210,7 +230,7 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     for(let i=0;i<50&&(await names())[1]!=='B1';i++)await new Promise(r=>setTimeout(r,20))
     assert.deepEqual(await names(),['Later','B1'])
     assert.equal(editing(store),false)
-    if(!live)assert.deepEqual(readdirSync(workspace),['inspect.py','note.txt'])
+    if(!live)assert.deepEqual(readdirSync(workspace),['cache.xyz','inspect.py','note.txt'])
     const saved=store.storage.load().projects[0].dialogue!
     assert.deepEqual(saved.map(m=>m.trace?.status),['done','done','done','done','failed','failed','failed','stopped'])
     assert.deepEqual(saved.map(m=>m.edits),[0,2,2,1,0,0,0,0])

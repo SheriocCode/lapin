@@ -246,9 +246,15 @@ export type AstraPlace=Pick<FieldMark,'point'|'selection'|'view'|'cut'|'source'>
 }
 export type AstraFocus={id?:string;selection:string[];view:string;viewId?:string|null;places?:AstraPlace[]}
 export type AstraTarget={id:string;name:string;type:string}
+export type CloudMethod='raw'|'crop'|'voxel'|'stride'|'other'|'unknown'
+export type CloudUsage={
+  source:string; total?:number
+  report?:{stage:string; input:string; method:CloudMethod; region:string; sampling:string; readPoints:number|null; usedPoints:number|null}
+}
 export type AstraStep={index:number;at:number}&(
   |{kind:'message'|'notice';text:string}
   |{kind:'instruction';text:string;targets?:AstraTarget[];places?:AstraPlace[];view?:string;viewId?:string|null}
+  |{kind:'cloud';usage:CloudUsage}
   |{kind:'file';file:Evidence}
   |{kind:'command';command:string;output:string;exit?:number;duration?:number;status:'running'|'done'|'failed'|'interrupted'}
   |{kind:'tool';label:string;target?:string;name?:string;edit:boolean;status:'running'|'done'|'failed'|'interrupted'}

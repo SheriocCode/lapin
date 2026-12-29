@@ -167,6 +167,22 @@ export const AstraProcess=memo(function AstraProcess({steps,...props}:Props){
         <span>{row.text}</span>
       </div>
     }
+    if(row.kind==='cloud'){
+      const {source,total,report}=row.usage
+      const count=(n?:number|null)=>n==null?'未知':n.toLocaleString('zh-CN')+' 点'
+      const methods={raw:'原始密度',crop:'局部裁剪',voxel:'体素抽样',stride:'间隔抽样',other:'其他处理',unknown:'方式未知'}
+      return <details key={row.index} className="ap-cloud">
+        <summary>{report?report.stage+' · '+methods[report.method]+' · 使用 '+count(report.usedPoints):'引用点云 · '+source.split('/').pop()}</summary>
+        <div>登记原件　{source}</div>
+        <div>原件总数　{count(total)}</div>
+        {report?<><strong>Astra 报告</strong>
+          <div>实际输入　{report.input}</div>
+          <div>处理范围　{report.region}</div>
+          <div>采样说明　{report.sampling}</div>
+          <div>读取 {count(report.readPoints)} · 使用 {count(report.usedPoints)}</div>
+        </>:<div>引用仅提供文件位置，读取情况以分析报告为准。</div>}
+      </details>
+    }
     if(row.kind==='notice')return <small key={row.index}>{row.text}</small>
     return <Operations key={row.index} {...props} items={items}/>
   })}</div>

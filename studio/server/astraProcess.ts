@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { displayText,observeFiles } from './astraEvidence.ts'
 import { record } from './policy.ts'
-import type { AstraStep, AstraMessage, AstraFocus, AstraTarget } from '../../ui/src/modules/scan/production/types.ts'
+import type { CloudUsage, AstraStep, AstraMessage, AstraFocus, AstraTarget } from '../../ui/src/modules/scan/production/types.ts'
 
 export type ProcessFrame={step:AstraStep}|{traceId:string;ready:boolean}
 export type ProcessSink=(frame:ProcessFrame)=>void
@@ -113,5 +113,6 @@ export function capture(root:string,draft:string|undefined,emit:ProcessSink){
   return {id,steps,tool,event,finish,
     message:(key:string,text:string)=>put({kind:'message',text},'text-'+key),
     instruction:(text:string,focus:Pick<AstraFocus,'view'|'viewId'|'places'>,targets:AstraTarget[])=>put({kind:'instruction',text,view:focus.view,viewId:focus.viewId,places:focus.places,targets}),
+    cloud:(usage:CloudUsage)=>put({kind:'cloud',usage}),
     ready:()=>emit({traceId:id,ready:true})}
 }
