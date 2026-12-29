@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, extname, join, resolve } from 'node:path'
-import { mkdirSync, linkSync, openSync, fstatSync, createReadStream, createWriteStream, existsSync, readdirSync, unlinkSync } from 'node:fs'
+import { mkdirSync, linkSync, openSync, statSync, fstatSync, createReadStream, createWriteStream, existsSync, readdirSync, unlinkSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
@@ -278,7 +278,10 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
       insist(project&&req.headers.origin===origin&&data.id===project.id,'当前工程已变化。',409)
       if(key.endsWith('/files'))return json(res,tree(project.root))
       if(key.endsWith('/copy'))return json(res,await copyProjectFile(store,data.name,data.target))
-      const folder=visibleRoots.includes(data.name)
+      const folder=data.name===''||visibleRoots.includes(data.name)||(
+        typeof data.name==='string'&&visibleRoots.includes(data.name.split('/')[0])&&
+        data.name.split('/').every((part:string)=>part&&part!=='.'&&part!=='..'&&!/[\\:\0]/.test(part))&&
+        statSync(join(project.root,data.name),{throwIfNoEntry:false})?.isDirectory())
       insist(typeof data.name==='string'&&(folder||tree(project.root).includes(data.name)),'未找到工程文件。',404)
       const path=join(project.root,data.name)
       if(folder)checkedDirectory(path)

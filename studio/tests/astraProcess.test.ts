@@ -36,7 +36,7 @@ test('Python outputs, image views and corrections stay ordered, bounded and loca
     o.event!('item/started',{item})
     writeFileSync(join(work,'inspect_cloud.py'),[
       "import pathlib, struct, zlib",
-      "points = pathlib.Path('../Sources/PointClouds/hall.xyz').read_text().splitlines()",
+      "points = pathlib.Path('../Sources/hall.xyz').read_text().splitlines()",
       "print('count =',len(points))",
       "def chunk(tag,data): return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))",
       "png = bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',struct.pack('>IIBBBBB',2,2,8,0,0,0,0))",
@@ -68,7 +68,7 @@ test('Python outputs, image views and corrections stay ordered, bounded and loca
   const image=files.find(f=>f.action==='viewed')!
   assert.equal(preview(root,image.name,image.stamp).mime,'image/png')
   assert.throws(()=>preview(root,'Workspace/../.lapin/state.json',script.stamp))
-  assert.throws(()=>preview(root,'Sources/PointClouds/hall.xyz',script.stamp))
+  assert.throws(()=>preview(root,'Sources/hall.xyz',script.stamp))
   linkSync(join(root,script.name),join(root,'Workspace','link.py'))
   assert.throws(()=>preview(root,script.name,script.stamp))
   writeFileSync(join(root,image.name),'new')

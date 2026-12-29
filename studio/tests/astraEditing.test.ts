@@ -176,7 +176,7 @@ test('Astra on synthetic walls, two turns, undo, conflicts and rollback'+(live?'
     const instruction=mode==='1'?'将文本 A2 写入当前目录的 note.txt，供下一轮使用。':'将下次使用的墙名写入当前目录的 note.txt。'
     const result=await turn(ask+'将两面墙分别改名为 A1 和 B1。'+instruction,mode==='1'?undefined:async o=>{
       assert.ok(editing(store))
-      assert.match(o.prompt,/Sources\/PointClouds\/synthetic.xyz/)
+      assert.match(o.prompt,/Sources\/synthetic.xyz/)
       assert.match(await o.call('lapin_nodes',{ids:selection}),/Manual/)
       assert.match(await o.call('lapin_files',{}),/synthetic.lapin/i)
       assert.match(await o.call('lapin_catalogue',{filter:'element.rename'}),/element.rename/)

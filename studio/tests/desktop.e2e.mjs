@@ -197,7 +197,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await page.locator('[data-direct-cloud="5"]').first().waitFor({timeout:15000})
           await panel.getByRole('button',{name:'恢复组合'}).click({timeout:5000})
           await page.locator('[data-direct-cloud="1000005"]').first().waitFor({timeout:15000})
-          const source=join(projects,'首次建模','Sources','PointClouds','upper.xyz')
+          const source=join(projects,'首次建模','Sources','upper.xyz')
           assert.deepEqual(readFileSync(source),readFileSync(other))
           await panel.locator('.project-source button').filter({hasText:'upper.xyz'}).click({timeout:5000})
           const props=page.locator('.cloud-properties')
@@ -531,7 +531,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           const work=join(projects,name,'Workspace')
           writeFileSync(join(work,'section.py'),[
             'import struct,zlib,pathlib',
-            "points=pathlib.Path('../Sources/PointClouds/room.xyz').read_text().splitlines()",
+            "points=pathlib.Path('../Sources/room.xyz').read_text().splitlines()",
             "print('Points:',len(points))",
             "def chunk(t,b): return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b))",
             "pixels=[bytearray([0]+[28,36,47]*200) for i in range(240)]",
@@ -560,7 +560,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalHeight===240,null,{timeout:5000})
           await page.getByRole('dialog').getByLabel('关闭').click()
           await page.evaluate(()=>window.sendFrame({step:{index:4,kind:'cloud',at:Date.now(),usage:{
-            source:'Sources/PointClouds/room.xyz',total:144000,report:{input:'Sources/PointClouds/room.xyz',
+            source:'Sources/room.xyz',total:144000,report:{input:'Sources/room.xyz',
               method:'raw',region:'全室',stage:'平面分析',sampling:'无抽样',readPoints:144000,usedPoints:144000}
           }}}))
           await right.getByText('平面分析 · 原始密度 · 使用 144,000 点').click({timeout:5000})

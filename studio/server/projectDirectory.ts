@@ -1,4 +1,4 @@
-import {ensureFolder,scanPattern} from './projectFiles.ts'
+import {filesIn,ensureFolder,scanPattern} from './projectFiles.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -56,7 +56,7 @@ export function createProjectDirectory(target: string, name = basename(resolve(t
   // The parent must exist. Never initialize in, overwrite or remove an existing directory.
   mkdirSync(root)
   const header = {format:'lapin-project',version,id:randomUUID(),name}
-  for (const sub of ['Models','Sources/PointClouds','Sources/Images','Sources/Drawings','Workspace','Deliverables','.lapin/projects','.lapin/versions'])
+  for (const sub of ['Models','Sources','Workspace','Deliverables','.lapin/projects','.lapin/versions'])
     mkdirSync(join(root,sub),{recursive:true})
   const db = new DatabaseSync(join(root,'.lapin','project.db'))
   try {
@@ -66,7 +66,7 @@ export function createProjectDirectory(target: string, name = basename(resolve(t
       'CREATE TABLE sources(id TEXT PRIMARY KEY, survey TEXT NOT NULL REFERENCES surveys(id), location TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, stamp TEXT NOT NULL) STRICT;' +
       'CREATE TABLE runs(id TEXT PRIMARY KEY, survey TEXT NOT NULL REFERENCES surveys(id), payload TEXT NOT NULL) STRICT;')
     const {agents,templates} = emptyData()
-    db.prepare('INSERT INTO identity VALUES(?,?,0,?)').run(header.id,version,JSON.stringify({agents,templates}))
+    db.prepare('INSERT INTO identity VALUES(?,?,0,?)').run(header.id,version,JSON.stringify({agents,templates,sourceBase:'Sources'}))
     db.exec('COMMIT')
   } finally { db.close() }
   // Publish the entry last. A partial creation cannot masquerade as a ready project.
@@ -80,7 +80,7 @@ export class ProjectDirectory implements Storage {
   readonly project: ProjectFiles
   readonly path: string
   readonly dir: string
-  get imports() { return directory(join(this.root,'Sources','PointClouds')) }
+  get imports() { return directory(join(this.root,'Sources')) }
   private readonly db: DatabaseSync
 
   constructor(input: string) {
@@ -88,19 +88,14 @@ export class ProjectDirectory implements Storage {
     this.root = root
     this.dir = directory(join(root,'.lapin'))
     directory(join(this.dir,'projects'))
-    directory(join(root,'Sources','PointClouds'))
+    directory(join(root,'Sources'))
     const models = directory(join(root,'Models'))
-    const images=join(root,'Sources','Images')
+    const images=this.imports
     this.project = {
       root,
-      images:()=>{
-        if(!lstatSync(images,{throwIfNoEntry:false})?.isDirectory()||realpathSync.native(images)!==images)return []
-        return readdirSync(images,{withFileTypes:true})
-          .filter(e=>e.isFile()&&validImage(e.name)&&lstatSync(join(images,e.name),{throwIfNoEntry:false})?.nlink===1)
-          .map(e=>e.name).sort()
-      },
+      images:()=>Array.from(filesIn(images),f=>f.name).filter(name=>validImage(basename(name))).sort(),
       image:name=>{
-        insist(validImage(name),'请选择工程中的图片。')
+        insist(typeof name==='string'&&name.split('/').every(validName)&&validImage(basename(name)),'请选择工程中的图片。')
         return file(join(directory(images),name))
       },
       id,name,
@@ -126,7 +121,6 @@ export class ProjectDirectory implements Storage {
       insist(!this.db.prepare('SELECT 1 FROM surveys LIMIT 1 OFFSET 1').get(),'一个工程只能包含一组点云。请先离线拆分工程。',409)
       insist(rows.length === 1 && rows[0].id === id && rows[0].format === version,'工程入口与数据库不匹配。',409)
       for(const dir of ['Workspace','Deliverables'])ensureFolder(root,dir)
-      for(const dir of ['Images','Drawings'])ensureFolder(join(root,'Sources'),dir)
       ensureFolder(this.dir,'versions')
       this.db.exec('COMMIT')
     } catch (error) {
@@ -143,7 +137,7 @@ export class ProjectDirectory implements Storage {
   }
 
   private location(path: string) {
-    const root = join(this.root,'Sources','PointClouds')
+    const root = join(this.root,'Sources')
     const parts = relative(root,path).split(sep)
     insist(parts.length>0 && parts.every(validName) && scanPattern.test(basename(path)) && join(root,...parts) === path,
       '扫描必须是工程内的受管文件。',409)
@@ -158,7 +152,7 @@ export class ProjectDirectory implements Storage {
   load(): Data {
     const db = this.db
     const meta = db.prepare('SELECT revision,settings FROM identity').get()!
-    const {agents,templates} = JSON.parse(String(meta.settings))
+    const {agents,templates,sourceBase} = JSON.parse(String(meta.settings))
     const data: Data = {...emptyData(),revision:Number(meta.revision),agents,templates}
     const imports = this.imports
     const files = new Map(db.prepare('SELECT * FROM sources').all().map(row => [row.id,row]))
@@ -173,8 +167,10 @@ export class ProjectDirectory implements Storage {
         insist(sourceId.test(source.id) && asset?.survey === p.id && typeof asset.location === 'string' &&
           typeof asset.digest === 'string' && /^[a-f0-9]{64}$/.test(asset.digest),'扫描引用不完整。')
         files.delete(source.id)
-        const path = join(imports,asset.location)
-        insist(this.location(path) === asset.location && basename(path) === source.file,'扫描引用越界或名称不符。')
+        // Older databases stored paths relative to Sources/PointClouds. Preserve files in place.
+        const location=sourceBase==='Sources'?asset.location:'PointClouds/'+asset.location
+        const path = join(imports,location)
+        insist(this.location(path) === location && basename(path) === source.file,'扫描引用越界或名称不符。')
         data.files[source.id] = path
         ;(data.hashes ??= {})[source.id] = asset.digest
         const stamps = data.fingerprints ??= {}
@@ -205,8 +201,11 @@ export class ProjectDirectory implements Storage {
     db.exec('BEGIN IMMEDIATE')
     try {
       const {agents,templates} = data
+      // Rewrite the complete set in the same transaction as the base change to avoid path collisions.
+      const settings=JSON.parse(String(db.prepare('SELECT settings FROM identity').get()!.settings))
+      if(settings.sourceBase!=='Sources')db.exec('DELETE FROM sources')
       const changed = db.prepare('UPDATE identity SET revision=?, settings=? WHERE id=? AND revision=?')
-        .run(data.revision,JSON.stringify({agents,templates}),this.project.id,data.revision-1)
+        .run(data.revision,JSON.stringify({agents,templates,sourceBase:'Sources'}),this.project.id,data.revision-1)
       insist(changed.changes === 1,'工程已变化，请重新打开。',409)
       // Progress events update one survey frequently. Keep unrelated rows and their
       // insertion order intact. Only update a row when the payload actually differs.

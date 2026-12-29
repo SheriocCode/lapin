@@ -75,7 +75,7 @@ test('offline inventory is read-only and publication preserves edits, lineage, s
     const newDir=join(target,'.lapin','projects',id,'direct',draft.id)
     assert.equal(readFileSync(join(target,'Models',draft.modelFile!),'utf8'),'edit')
     assert.equal(readFileSync(join(target,'.lapin','versions','v2.lapin'),'utf8'),'delivery')
-    assert.equal(copy.files[id],join(target,'Sources','PointClouds','hall.xyz'))
+    assert.equal(copy.files[id],join(target,'Sources','hall.xyz'))
     assert.ok(!existsSync(join(newDir,'working.lapin')))
     assert.ok(!existsSync(join(newDir,'session.log')))
   }finally{db.close()}

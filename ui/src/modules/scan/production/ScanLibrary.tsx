@@ -67,7 +67,7 @@ export function ScanLibrary({p,paths,back,append,refresh,lock}:{p:Project;paths?
             <input type="checkbox" checked={checked.includes(s.id)} aria-label={'勾选 '+s.file} disabled={busy}
               onChange={e=>check(e.target.checked?[...checked,s.id]:checked.filter(id=>id!==s.id))}/>
             <button aria-current={current.id===s.id} title={paths?.[s.id]??s.file} disabled={busy} onClick={()=>select(s.id)}>
-            <Cloud size={14}/><span className="ls-ell">{s.file}<small>{paths?.[s.id]?.slice("Sources/PointClouds/".length).split("/").slice(0,-1).join("/")}</small><small>{repair.includes(s)&&issues?.has(s.id)?issues.get(s.id)==='missing'?'预览不可用':'分块异常 · 固定预览':sourceState(s)}</small></span>
+            <Cloud size={14}/><span className="ls-ell">{s.file}<small>{paths?.[s.id]?.slice("Sources/".length).split("/").slice(0,-1).join("/")}</small><small>{repair.includes(s)&&issues?.has(s.id)?issues.get(s.id)==='missing'?'预览不可用':'分块异常 · 固定预览':sourceState(s)}</small></span>
             </button></div>)}
         {!!p.detached?.length&&<section><b>已解除关联</b>
           {p.detached.map(s=><button key={s.id} title={'恢复 '+s.file} disabled={busy} onClick={()=>void act(async()=>{

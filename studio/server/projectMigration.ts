@@ -102,7 +102,7 @@ async function plan(home:string,selected?:Choice[]) {
         issues.push(label+' 文件映射无效'); continue
       }
       const expected=workspace.hashes?.[s.id]
-      const asset=await add(label,file,['Sources','PointClouds',randomUUID(),s.file],expected,s.id)
+      const asset=await add(label,file,['Sources',randomUUID(),s.file],expected,s.id)
       if(!asset)continue
       s.available=true
       if(asset.bytes!==s.bytes)issues.push(label+' 文件大小变化')

@@ -133,7 +133,7 @@ export function ProjectModels(props:Props) {
         onClick={e=>{e.preventDefault();reveal(path)}}><FolderOpen/></button>}
     </summary>
   }
-  const managed=new Set([...Object.values(project?.paths??{}),...project?.images?.map(file=>'Sources/Images/'+file)??[],
+  const managed=new Set([...Object.values(project?.paths??{}),...project?.images?.map(file=>'Sources/'+file)??[],
     ...project?.models.map(file=>'Models/'+file)??[]])
   const extras=files.filter(file=>!managed.has(file)&&!/^Models\/[^/]+\.lapin\.bak$/i.test(file))
   function folder(path:string){return extras.filter(file=>file.startsWith(path+'/'))}
