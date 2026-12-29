@@ -5,7 +5,7 @@ import { basename, join, extname, relative, sep } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { Project, Run, Scan, ScanSource } from '../../ui/src/modules/scan/production/types.ts'
-import { builtin, insist, Problem } from './policy.ts'
+import { builtin, insist, Problem, string } from './policy.ts'
 import { home, dataDir, Native } from './native.ts'
 import { WorkspaceStorage, digestFile, fingerprint, type Storage, type Data } from './storage.ts'
 export { digestFile, fingerprint, replaceFile, writeJson, type Data } from './storage.ts'
@@ -40,7 +40,7 @@ export class Store extends EventEmitter {
     }
     catch (error) { this.close(); throw error }
     for (const project of this.data.projects) for (const source of [project,...project.references??[]]) {
-      if (!source.scan) { delete source.progress; delete source.message }
+      if (!source.scan || (source.progress!=null&&source.progress<1)) { delete source.progress; delete source.message }
     }
     for(const preset of builtin) if(!this.data.agents.some(a=>a.id===preset.id))
       this.data.agents.push(structuredClone(preset))
@@ -187,7 +187,7 @@ export class Store extends EventEmitter {
         insist(!hash||![p,...refs??[]].some(x=>this.expectedHash(p,x)===hash),'已存在相同点云。',409)
         p.detached=detached!.filter(x=>x!==s)
         p.references=[...refs??[],s]
-        try { this.source(s); s.available=true } catch { s.available=false }
+        this.checkScan(p,s)
       } else {
         p.references=refs!.filter(x=>x!==s)
         p.detached=[...detached??[],s]
@@ -283,16 +283,35 @@ export class Store extends EventEmitter {
       await this.importScan(file,digest,p)
     }
   }
+  private checkScan(p:Project,s:ScanSource) {
+    let file:string
+    try { file=this.source(s); s.available=true } catch { s.available=false; return }
+    if(!this.storage.project||!s.scan||this.indexing.has(s.id))return
+    try{
+      const preview=statSync(join(this.previewDir(p,s),'cloud.bin'),{throwIfNoEntry:false})
+      s.tilesMissing=preview?.size!==s.scan.samples*16||
+        s.scan.points>s.scan.samples&&!hasTileIndex(file,s.bytes,s.scan.points)
+    }catch{ s.tilesMissing=true }
+  }
   discover() {
     for (const p of this.data.projects) for (const s of [p,...p.references??[]]) {
-      try { this.source(s); s.available=true } catch { s.available=false }
+      this.checkScan(p,s)
     }
     if (!this.storage.project && existsSync(dataDir)) for (const entry of readdirSync(dataDir, {withFileTypes:true})) {
       if (entry.isFile() && /\.(laz|las|e57|ply|xyz|pts)$/i.test(entry.name)) this.addSource(join(dataDir,entry.name))
     }
     this.persist()
   }
-  async index(p: Project, s: ScanSource=p, rebuild=false) {
+  queueIndexes(p:Project,ids:unknown){
+    insist(Array.isArray(ids)&&ids.length>0&&ids.length<=1+(p.references?.length??0),'请选择项目内的点云。')
+    // Resolve the entire selection before submitting work. All tasks share indexTail.
+    const selected=[...new Set(ids)].map(id=>this.scanSource(p,string(id,128,'点云编号')))
+    const pending=selected.filter(s=>s.available&&!this.indexing.has(s.id))
+    for(const s of pending)void this.index(p,s,true,true)
+    if(pending.length)this.persist()
+    return {queued:pending.length,skipped:selected.length-pending.length}
+  }
+  async index(p: Project, s: ScanSource=p, rebuild=false, batch=false) {
     if (this.indexing.has(s.id)) return
     // Never rewrite an in-flight viewport response. Windows can deny both
     // truncation and replacement while another process reads the old preview.
@@ -314,7 +333,7 @@ export class Store extends EventEmitter {
     let engine: Native | undefined
     try {
       Object.assign(s,{error:undefined,scan:prior,progress:0,message:'等待索引'})
-      this.persist()
+      if(!batch)this.persist()
       await previous
       cancel.signal.throwIfAborted()
       const source=this.source(s)
@@ -343,14 +362,16 @@ export class Store extends EventEmitter {
       insist(scan.points && scan.samples && scan.bounds?.length===6 && scan.box?.length===6 &&
         statSync(join(dir,'cloud.bin')).size===scan.samples*16,'点云预览数据不完整')
       this.source(s)
-      Object.assign(s,{previewId,scan,message:undefined,progress:1,revision:(s.revision??0)+1})
+      const tilesMissing=!!this.storage.project&&scan.points>scan.samples&&!hasTileIndex(source,s.bytes,scan.points)
+      Object.assign(s,{previewId,scan,tilesMissing,message:tilesMissing?'分块不可用 · 保留预览':undefined,progress:1,revision:(s.revision??0)+1})
     } catch(e) {
       s.error=e instanceof Problem?e.message:'索引失败，请检查文件内容、格式与本机点云服务。'
       s.progress=undefined
       s.message=undefined
       if(prior&&s.available){
         try{
-          this.source(s)
+          const file=this.source(s)
+          s.tilesMissing=prior.points>prior.samples&&!hasTileIndex(file,s.bytes,prior.points)
           s.message='重建失败 · 保留预览'
           s.error=undefined
         }catch{ /* The source itself is no longer valid. */ }

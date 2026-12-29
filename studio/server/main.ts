@@ -402,6 +402,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
     else if (key==='/api/scans/edit') store.editScan(store.project(data.project),data)
     else if (key==='/api/index') {
       const p=store.project(data.project)
+      if(data.sources!==undefined)return json(res,store.queueIndexes(p,data.sources))
       void store.index(p,store.scanSource(p,data.source??p.id),data.rebuild===true)
     }
     else if (key==='/api/project') {

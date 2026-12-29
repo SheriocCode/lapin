@@ -144,6 +144,7 @@ export type DirectDraft = {
   sourceHash?: string
 }
 export type ScanSource = {
+  tilesMissing?: boolean
   previewId?: string
   label?: string
   group?: string
