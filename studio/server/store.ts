@@ -1,4 +1,4 @@
-import { hasTileIndex } from './scanTiles.ts'
+import { hasTileIndex, indexKey } from './scanTiles.ts'
 import { filesIn, publishModel, scanPattern, unusedName } from './projectFiles.ts'
 import { createReadStream, existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
 import { basename, join, extname, relative, sep } from 'node:path'
@@ -136,7 +136,54 @@ export class Store extends EventEmitter {
     this.checkVersionFile(p,n,hash)
     return n
   }
+  // Display resources have no entry in the input registry or its audit snapshots.
+  private outputs=new Map<string,{project:string;source:ScanSource;stamp:string}>()
+  viewProject(id:string):Project {
+    if(id==='00000000000000000000'&&this.storage.project&&!this.data.projects.length)
+      return {id,file:'',bytes:0,name:'',available:false,versions:[]}
+    return this.project(id)
+  }
+  displaySource(p:Project,id:string){
+    const entry=this.outputs.get(id)
+    return entry?.project===p.id?entry.source:this.scanSource(p,id)
+  }
+  private outputFile(name:string){
+    const root=this.storage.project?.root
+    insist(root&&typeof name==='string'&&name.startsWith('Workspace/')&&scanPattern.test(name)&&
+      name.split('/').every(x=>x&&x!=='.'&&x!=='..'&&!/[\\:\0]/.test(x)),'请选择工作区中的点云。')
+    const file=join(root,name)
+    const stat=lstatSync(file,{throwIfNoEntry:false})
+    insist(stat?.isFile()&&stat.nlink===1&&realpathSync.native(file)===file,'工作区点云已移动或不可用。',409)
+    return file
+  }
+  async viewOutput(p:Project,name:string,rebuild=false){
+    const file=this.outputFile(name), stamp=indexKey(file)
+    const id=createHash('sha256').update(p.id+'/'+name).digest('hex').slice(0,24)
+    const previous=this.outputs.get(id)
+    insist(!this.indexing.has(id),'文件正在更新，请稍后重试。',409)
+    if(!rebuild&&previous?.stamp===stamp&&previous.source.scan)return previous.source
+    const source:ScanSource={id,file:basename(file),bytes:statSync(file).size,available:true,output:name,
+      previewId:previous?.source.previewId}
+    this.outputs.set(id,{project:p.id,source,stamp})
+    await this.index(p,source,true)
+    insist(source.scan,source.error||'点云索引失败。',409)
+    return source
+  }
+  changedOutputs(p:Project,ids:string[]){
+    insist(Array.isArray(ids)&&ids.length<=2048,'点云列表无效。')
+    return ids.filter(id=>{
+      const entry=this.outputs.get(id)
+      if(entry?.project!==p.id)return true
+      try{return indexKey(this.outputFile(entry.source.output!))!==entry.stamp}catch{return true}
+    })
+  }
   source(s: ScanSource) {
+    if(s.output){
+      const entry=this.outputs.get(s.id)
+      const file=this.outputFile(s.output)
+      insist(entry?.source===s&&entry.stamp===indexKey(file),'工作区点云已更改，请重新加载。',409)
+      return file
+    }
     const path = this.data.files[s.id]
     if (path && existsSync(path)) this.storage.checkSource?.(path)
     // Pre-multiple-source workspaces used the path fingerprint as project ID.
@@ -327,6 +374,7 @@ export class Store extends EventEmitter {
   }
   async index(p: Project, s: ScanSource=p, rebuild=false, batch=false) {
     if (this.indexing.has(s.id)) return
+    const publish=()=>{if(!s.output)this.persist()}
     // Never rewrite an in-flight viewport response. Windows can deny both
     // truncation and replacement while another process reads the old preview.
     const previousDir=this.previewDir(p,s), previousId=s.previewId
@@ -347,11 +395,11 @@ export class Store extends EventEmitter {
     let engine: Native | undefined
     try {
       Object.assign(s,{error:undefined,scan:prior,progress:0,message:'等待索引'})
-      if(!batch)this.persist()
+      if(!batch)publish()
       await previous
       cancel.signal.throwIfAborted()
       const source=this.source(s)
-      if (!this.data.hashes?.[s.id]) {
+      if (!s.output&&!this.data.hashes?.[s.id]) {
         const digest=createHash('sha256')
         for await (const chunk of createReadStream(source,{signal:cancel.signal})) digest.update(chunk)
         this.source(s)
@@ -364,14 +412,14 @@ export class Store extends EventEmitter {
       mkdirSync(dir)
       created=true
       s.message='正在构建空间索引'
-      this.persist()
+      publish()
       engine=new Native(cancel.signal)
       let last=0
       const scan=await engine.call<Scan>({op:'open',source,dir},(progress,message)=>{
         if (Date.now()-last<500) return
         last=Date.now()
         Object.assign(s,{progress,message})
-        this.persist()
+        publish()
       })
       insist(scan.points && scan.samples && scan.bounds?.length===6 && scan.box?.length===6 &&
         statSync(join(dir,'cloud.bin')).size===scan.samples*16,'点云预览数据不完整')
@@ -394,7 +442,7 @@ export class Store extends EventEmitter {
       release()
       engine?.close()
       this.indexing.delete(s.id)
-      this.persist()
+      publish()
       // Retire only generated previews after the new pointer commits. Leave
       // any busy file for later maintenance, never delete a scan directory.
       const retired = s.previewId === previewId ? (previousId ? previousDir : undefined) : dir

@@ -146,6 +146,8 @@ export type DirectDraft = {
   sourceHash?: string
 }
 export type ScanSource = {
+  /** Session-only display resource. Never added to a source manifest. */
+  output?:string
   tilesMissing?: boolean
   previewId?: string
   label?: string

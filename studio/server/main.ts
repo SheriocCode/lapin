@@ -171,7 +171,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
       if (tiles) return serveScanTiles(store,res,tiles[1],tiles[2],url.searchParams.get('nodes'))
       const reference=key.match(/^\/api\/projects\/([a-f0-9]+)\/scans\/([a-f0-9]+)\/cloud\.bin$/)
       if (reference) {
-        const p=store.project(reference[1]), s=store.scanSource(p,reference[2])
+        const p=store.viewProject(reference[1]), s=store.displaySource(p,reference[2])
         insist(s.available&&s.scan,'点云不可用或尚未就绪',404)
         store.source(s)
         return stream(res,join(store.previewDir(p,s),'cloud.bin'))
@@ -261,6 +261,12 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
     if (key==='/api/upload'||key==='/api/scans') return json(res,await upload(store,req,url))
     const viewportInput=key==='/api/direct/turn'||key==='/api/direct/steer'
     const data=await body(req,viewportInput?24*1024*1024:undefined)
+    if(key==='/api/engineering/cloud'){
+      insist(store.storage.project&&req.headers.origin===origin&&data.id===store.storage.project.id,'当前工程已变化。',409)
+      const p=store.viewProject(data.project)
+      if(data.check)return json(res,store.changedOutputs(p,data.check))
+      return json(res,await store.viewOutput(p,data.name,data.rebuild===true))
+    }
     if(key==='/api/engineering/files'||key==='/api/engineering/reveal'||key==='/api/engineering/copy'){
       const project=store.storage.project
       insist(project&&req.headers.origin===origin&&data.id===project.id,'当前工程已变化。',409)

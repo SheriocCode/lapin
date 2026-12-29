@@ -46,7 +46,7 @@ const cache=new Map<string,ReturnType<typeof readIndex>>()
 // The client may only request named nodes of a currently attached source.
 // Offsets and lengths always come from the validated local PointStore.
 export async function serveScanTiles(store:Store,res:ServerResponse,project:string,source:string,names:string|null) {
-  const p=store.project(project), s=store.scanSource(p,source)
+  const p=store.viewProject(project), s=store.displaySource(p,source)
   insist(s.available&&s.scan,'点云未就绪',409)
   try {
     const key=indexKey(store.source(s))
@@ -80,7 +80,7 @@ export async function serveScanTiles(store:Store,res:ServerResponse,project:stri
         at+=length
       }
     } finally {await input.close()}
-    insist(store.scanSource(p,source)===s&&s.available&&indexKey(store.source(s))===key,'点云资料已变化',409)
+    insist(store.displaySource(p,source)===s&&s.available&&indexKey(store.source(s))===key,'点云资料已变化',409)
     res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':size,'Cache-Control':'no-store'})
     res.end(out)
   } catch(e) {
