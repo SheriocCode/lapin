@@ -116,3 +116,8 @@
   .ls-library-grid { grid-template-columns: 1fr; }
   .ls-library-list { max-height: 26vh; }
 }
+
+.survey-detail-box { position:absolute; inset:0; pointer-events:none; z-index:12; }
+.survey-detail-draw { position:absolute; inset:0; pointer-events:auto; cursor:crosshair; touch-action:none; }
+.survey-detail-outline { position:absolute; border:2px solid var(--accent); box-sizing:border-box; }
+.survey-detail-end { position:absolute; top:64px; left:50%; transform:translateX(-50%); background:var(--raised); color:var(--ink); padding:6px 12px; border-radius:14px; border:1px solid var(--accent); pointer-events:auto; white-space:nowrap; }

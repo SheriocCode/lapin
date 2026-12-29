@@ -14,6 +14,7 @@ import { sourcesOf } from './scanSources';
 import { AgentContext } from '../agentState';
 import { currentDirectCopy } from '../workCopy';
 import { colors } from './viewer/cloud';
+import { DetailBox } from './DetailBox';
 import { customLimit, densityLabels, densityStatus, type Density } from './cloudDensity';
 import { mountStream, readDisplay } from './scanStream';
 import { emptySurveyView, mountPreview, visibleSources, useCloudOverlay, type Appearance } from './cloudOverlay';
@@ -73,7 +74,7 @@ export function DirectCloud3D({ camera, canvas, scene, invalidate }: Overlay3DPr
     return pickSample(root,camera.current,canvas.current.getBoundingClientRect(),x,y,
       useClip3d.getState().planes,api?.probe,style.through,Math.max(4,style.size/2))
   }
-  return <SamplePicker.Provider value={preview?pick:undefined}>{field}</SamplePicker.Provider>;
+  return <SamplePicker.Provider value={preview?pick:undefined}>{field}{preview&&'resources' in preview.cloud&&<DetailBox/>}</SamplePicker.Provider>;
 }
 
 DirectCloud3D.duringWalk = true;
@@ -154,7 +155,7 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     return () => {
       controller.abort();
       const active = useCloudOverlay.getState().preview;
-      if (active?.project === project && active.path === path) useCloudOverlay.setState({ preview: undefined });
+      if (active?.project === project && active.path === path) useCloudOverlay.setState({ preview: undefined, focus: undefined });
     };
     // The source objects are refreshed on every status event. Reload only for
     // a different immutable source list, never for unrelated job progress.
@@ -179,6 +180,7 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
   const style = useCloudOverlay(s => s.style);
   const preview = useCloudOverlay(s => s.preview?.project===project?s.preview.cloud:undefined);
   const streamed = useCloudOverlay(s => s.drawn??0);
+  const focus = useCloudOverlay(s => s.focus);
   const density = useCloudOverlay(s => s.density);
   const limit = useCloudOverlay(s => s.limit);
   const detail = useCloudOverlay(s => s.detail);
@@ -219,12 +221,15 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
     </label>}
     <strong>点云预览</strong>
     {preview&&<span>{'resources' in preview?'按需加载':preview.count<scan.points?'抽样预览':'完整预览'} {('resources' in preview?streamed:preview.count).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>}
-    <label>显示密度<select value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density})}>
+    <label>显示密度<select value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density,focus:undefined})}>
       {Object.entries(densityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
     </select></label>
     {density==='custom'&&<label>点数预算（万）<input type="range" min={50} max={1200} step={50} value={limit}
       onChange={e=>useCloudOverlay.setState({limit:customLimit(e.target.valueAsNumber)})}/><output>{limit}</output></label>}
     {preview&&'resources' in preview&&detail&&<span>预算 {detail.budget/10000} 万 · {densityStatus(detail,streamed)}</span>}
+    {preview&&'resources' in preview&&<button className="ls-btn" onClick={()=>{
+      useCloudOverlay.setState({focus:focus?undefined:'draw'}); close()
+    }}>{focus?'取消框选细化':'框选细化'}</button>}
     <label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
       {Object.entries(colors).map(([key, label]) => <option key={key} value={key} disabled={key === 'rgb' && !scan.hasColor}>{label}</option>)}
     </select></label>

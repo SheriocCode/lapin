@@ -1,8 +1,16 @@
 import { describe,it,expect } from 'vitest'
-import { Box3, Vector3 } from 'three'
-import { densityPolicy, densityStatus, insideCut } from './cloudDensity'
+import { Box3, Vector3, OrthographicCamera } from 'three'
+import { detailFrustum, densityPolicy, densityStatus, insideCut } from './cloudDensity'
 
 describe('survey point budgets',()=>{
+  it('limits refinement to the screen rectangle and preserves depth clipping',()=>{
+    const camera=new OrthographicCamera(-1,1,1,-1,.1,10)
+    const region=detailFrustum(camera,{left:.5,top:0,width:.5,height:.5})
+    expect(region.containsPoint(new Vector3(.5,.5,-1))).toBe(true)
+    expect(region.containsPoint(new Vector3(-.5,.5,-1))).toBe(false)
+    expect(region.containsPoint(new Vector3(.5,-.5,-1))).toBe(false)
+    expect(region.containsPoint(new Vector3(.5,.5,-11))).toBe(false)
+  })
   it('keeps budgets independent of marker size and reduces work during flight',()=>{
     expect(densityPolicy('auto',100,3e6,false).budget).toBe(3e6)
     expect(densityPolicy('full',100,3e6,true)).toMatchObject({budget:1.5e6,spacing:undefined})

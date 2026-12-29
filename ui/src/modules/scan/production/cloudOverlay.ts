@@ -1,4 +1,4 @@
-import type { Density, DetailState } from './cloudDensity'
+import type { Density, DetailState, DetailRect } from './cloudDensity'
 import { studioFetch } from '../../../engine/studio'
 import { create } from 'zustand';
 import { Box3, Vector3, type Scene } from 'three';
@@ -23,6 +23,7 @@ export const useCloudOverlay = create<{
   layers?: Layers;
   rawDraft?: string;
   framed?: string;
+  focus?: 'draw' | DetailRect;
   density: Density;
   limit: number;
   detail?: DetailState;

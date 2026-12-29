@@ -1,4 +1,4 @@
-import type { Box3 } from 'three'
+import { Frustum, Matrix4, type Camera, type Box3 } from 'three'
 import type { ClipPlane } from '@lapin/viewport/section3d'
 
 export const densityLabels={auto:'跟随视图',fast:'流畅',balanced:'均衡',precise:'高精度',full:'原始密度',custom:'自定义'}
@@ -25,4 +25,15 @@ export function densityStatus(s:DetailState,drawn:number) {
   if(!s.wanted)return '视野内无分块'
   if(s.limited)return '已达预算 · 可放大或缩小剖切范围'
   return s.full?'可见分块已全部加载':'按需加载完成'
+}
+
+// Rectangle in viewport fractions, independent of display scaling and lens shift.
+export type DetailRect={left:number;top:number;width:number;height:number}
+export function detailFrustum(camera:Camera,r:DetailRect) {
+  const crop=new Matrix4().set(
+    1/r.width,0,0,(1-2*r.left-r.width)/r.width,
+    0,1/r.height,0,(2*r.top+r.height-1)/r.height,
+    0,0,1,0,0,0,0,1)
+  camera.updateMatrixWorld()
+  return new Frustum().setFromProjectionMatrix(crop.multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse))
 }

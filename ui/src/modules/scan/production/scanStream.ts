@@ -1,6 +1,6 @@
 import { studioFetch } from '../../../engine/studio'
 import { Box3, Vector3, type Camera, type Scene } from 'three'
-import { densityPolicy, insideCut } from './cloudDensity'
+import { densityPolicy, detailFrustum, insideCut } from './cloudDensity'
 import { useClip3d } from '@lapin/viewport/section3d'
 import { pointBudget, PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
 import type { DisplayQuality, LodCamera } from '@lapin/viewport/lod'
@@ -116,7 +116,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
   }
   const stop=useCloudOverlay.subscribe((s,prev)=>{
     if(s.style!==prev.style)sync()
-    if(s.density!==prev.density||s.limit!==prev.limit)invalidate()
+    if(s.density!==prev.density||s.limit!==prev.limit||s.focus!==prev.focus)invalidate()
   })
   const stats=new Map<string,{drawn:number;wanted:number;limited:boolean}>()
   layer.onStatus=(id,state)=>{
@@ -129,12 +129,14 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
       clearTimeout(settle)
       settle=setTimeout(()=>{settle=undefined;invalidate()},180)
     }
-    const {density,limit}=useCloudOverlay.getState()
+    const {density,limit,focus}=useCloudOverlay.getState()
+    const region=focus&&focus!=='draw'?detailFrustum(camera,focus):undefined
     const active=moving||settle!==undefined
-    const policy=densityPolicy(density,limit,pointBudget(quality),active)
+    const policy=densityPolicy(region&&density!=='custom'?'full':density,limit,pointBudget(quality),active)
     const {planes}=useClip3d.getState()
     layer.setPixelRatio(ratio)
-    layer.update(camera,lod,quality,false,{...policy,intersects:planes.length?box=>insideCut(box,planes):undefined})
+    layer.update(camera,lod,quality,false,{...policy,intersects:planes.length||region?
+      box=>(!region||region.intersectsBox(box))&&insideCut(box,planes):undefined})
     if(stats.size!==resources.size)return
     let count=0,wanted=0,limited=false
     for(const row of stats.values()){count+=row.drawn;wanted+=row.wanted;limited||=row.limited}
