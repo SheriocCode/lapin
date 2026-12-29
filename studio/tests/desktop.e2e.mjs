@@ -125,9 +125,32 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
         await panel.getByText('首次建模',{exact:true}).waitFor({timeout:20000})
         await panel.getByRole('button',{name:'导入点云'}).click()
         const dialog=page.getByRole('dialog')
+        // Exercise real indexed streaming in the last, isolated first-model project.
+        if(review){
+          const rows=Array.from({length:10000},(_,i)=>((i%100)/10)+' '+(Math.floor(i/100)/10)+' 0').join('\n')
+          writeFileSync(join(root,'room.xyz'),Array.from({length:100},(_,z)=>rows.replace(/ 0$/gm,' '+z/50)).join('\n')+'\n1 2 1\n')
+        }
         await dialog.locator('input[type=file]').setInputFiles(join(root,'room.xyz'))
         await dialog.getByText('导入 1 份点云').click()
-        await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
+        if(review){
+          await page.waitForFunction(()=>Number(document.querySelector('[data-direct-cloud]')?.dataset.directCloud)>0,null,{timeout:30000})
+          await page.getByRole('button',{name:'点云显示设置',exact:true}).click()
+          const options=page.getByRole('dialog',{name:'点云显示设置'})
+          await options.getByLabel('显示密度').selectOption('full',{timeout:6000})
+          await options.getByText('可见分块已全部加载',{exact:false}).waitFor({timeout:15000})
+          await page.locator('[data-direct-cloud="1000001"]').first().waitFor({timeout:5000})
+          await options.getByText('框选细化',{exact:true}).click()
+          const overlay=page.locator('.survey-detail-draw')
+          const rect=await overlay.boundingBox({timeout:5000})
+          assert.ok(rect&&rect.width>100&&rect.height>100)
+          await page.mouse.move(rect.x+rect.width*.4,rect.y+rect.height*.4)
+          await page.mouse.down()
+          await page.mouse.move(rect.x+rect.width*.6,rect.y+rect.height*.6,{steps:5})
+          await page.mouse.up()
+          await page.locator('.survey-detail-outline').waitFor({timeout:4000})
+          await page.locator('.survey-detail-end').click()
+          await page.locator('.survey-detail-outline').waitFor({state:'detached',timeout:4000})
+        }else await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
         const right=page.locator('[data-agent-dock=right]')
         await right.getByRole('tab',{name:'Astra'}).click()
         await right.getByRole('button',{name:'引用点云'}).click()
@@ -394,7 +417,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
               if(!String(url).includes('/api/direct/'))return original(url,options)
               if(String(url).endsWith('/api/direct/steer')){
                 window.correction=JSON.parse(options.body)
-                window.sendFrame({step:{index:window.correction.places?6:5,places:window.correction.places,kind:'instruction',text:window.correction.text,
+                window.sendFrame({step:{index:window.correction.places?7:6,places:window.correction.places,kind:'instruction',text:window.correction.text,
                   targets:window.correction.selection.map(id=>({id,name:'围护 180',type:'Wall'})),at:Date.now()}})
                 return Promise.resolve(Response.json({ok:true}))
               }
@@ -469,8 +492,14 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await right.getByLabel('查看 plan.png',{exact:true}).click()
           await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalHeight===240,null,{timeout:5000})
           await page.getByRole('dialog').getByLabel('关闭').click()
+          await page.evaluate(()=>window.sendFrame({step:{index:4,kind:'cloud',at:Date.now(),usage:{
+            source:'Sources/PointClouds/room.xyz',total:144000,report:{input:'Sources/PointClouds/room.xyz',
+              method:'raw',region:'全室',stage:'平面分析',sampling:'无抽样',readPoints:144000,usedPoints:144000}
+          }}}))
+          await right.getByText('平面分析 · 原始密度 · 使用 144,000 点').click({timeout:5000})
+          await right.getByText('读取 144,000 点 · 使用 144,000 点').waitFor({timeout:3000})
           // Select a real model element after the original message has been sent.
-          await page.evaluate(id=>window.sendFrame({step:{index:4,kind:'tool',edit:true,status:'done',label:'检查墙体',target:id,at:Date.now()}}),wall)
+          await page.evaluate(id=>window.sendFrame({step:{index:5,kind:'tool',edit:true,status:'done',label:'检查墙体',target:id,at:Date.now()}}),wall)
           await right.getByText('1 次模型编辑',{exact:true}).click({timeout:5000})
           await right.locator('.ap-tool button').click({timeout:5000})
           await right.locator('.astra-focus b').filter({hasText:'围护 180'}).waitFor({timeout:5000})
