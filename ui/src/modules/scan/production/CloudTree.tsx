@@ -29,6 +29,7 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
   const located=(s:ScanSource)=>!placements||placements.has(s.id)
   const visible=connected&&on?visibleSources(project,layers,placements):[]
   const preview=useCloudOverlay(s=>s.preview?.project===id?s.preview:undefined)
+  const issues=useCloudOverlay(s=>s.issues)
   const drawn=useCloudOverlay(s=>s.drawn)
   const readyCount=visibleSources(project,undefined,placements).length
   const allVisible=visible.length===readyCount
@@ -65,11 +66,11 @@ export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
           const seen=visible.includes(s)
           const ready=usable.includes(s.id)
           const title=!ready?sourceState(s):!located(s)?'切换至原始坐标查看':!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
-          const failed=preview?.failedSource===s.id
+          const failed=s.tilesMissing||!!(seen&&preview&&issues?.has(s.id))
           const building=s.progress!==undefined&&s.progress<1&&!!s.message
-          const display=seen&&preview?('resources' in preview.cloud?'按需加载':preview.failedSource?'抽样预览':'完整预览'):undefined
+          const display=seen&&preview?('resources' in preview.cloud?'按需加载':'完整预览'):undefined
           const label=building?'索引中 '+Math.round(100*(s.progress??0))+'%':
-            s.error?'索引失败':s.message==='重建失败 · 保留预览'?s.message:failed?'分块不可用':display
+            s.error?'索引失败':s.message==='重建失败 · 保留预览'?s.message:failed?issues?.get(s.id)==='missing'?'预览不可用':seen?'分块异常 · 固定预览':'分块异常':display
           return <div className="project-source" key={s.id}>
             <button title={s.file+' · '+sourceState(s)} disabled={!ready||disabled}
               onClick={()=>connected&&located(s)?focus([s]):visit()}><span>{s.file}{label&&<small className="survey-index-state">{label}

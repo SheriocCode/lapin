@@ -5,13 +5,14 @@ import { useClip3d } from '@lapin/viewport/section3d'
 import { pointBudget, PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
 import type { DisplayQuality, LodCamera } from '@lapin/viewport/lod'
 import { checkDirectPath } from '../workCopy'
-import { readLayers, useCloudOverlay } from './cloudOverlay'
+import { readLayers, readSamples, useCloudOverlay } from './cloudOverlay'
 import { placedBox, placePoints, type Placements } from './surveyPlacement'
 import type { ScanSource } from './types'
 
 type Index = { min:number[]; step:number[]; size:number; intensityRange:[number,number]; nodes:[string,number][] }
-type Resource = { url:string; index:Index; tree:Hierarchy; counts:Map<string,number>; placement?:number[] }
-export type Stream = { resources:Map<string,Resource>; fallback:(id:string)=>void }
+type Station = { source:ScanSource; placement?:number[]; rev:string; limit:number }
+type Resource = Station & { tree:Hierarchy; tiles?:{url:string;index:Index;counts:Map<string,number>}; missing?:boolean }
+export type Stream = { project:string; resources:Map<string,Resource>; sync?:()=>void }
 
 // Same cube ordering and grid spacing as Lapin.PointClouds.PointStore v1.
 export function hierarchy(index:Index,s:ScanSource,placement?:number[]):Hierarchy {
@@ -58,68 +59,121 @@ async function request(url:string,signal:AbortSignal) {
   return res
 }
 
+// Present a failed station as a single leaf, preserving the same placement,
+// picking and clipping as its neighbours. Fetch its preview only when in view.
+function sampled(station:Station):Resource {
+  const {source,placement,limit,rev}=station
+  const scan=source.scan!
+  const b=placedBox(scan.bounds,placement)
+  const count=Math.min(limit,scan.samples)
+  return {source,placement,limit,rev:rev+'/sample/'+count,tree:{
+    id:source.id,box:b,core:scan.core&&placedBox(scan.core,placement),points:count,
+    nodes:[['r',count,b[0],b[1],b[2],b[3],b[4],b[5],0]],color:scan.hasColor,
+    intensity:true,classification:false,intensityRange:[0,255]
+  }}
+}
+async function sampleTile(project:string,r:Resource,signal:AbortSignal):Promise<Tile>{
+  const {source,tree,placement}=r
+  const n=source.scan!.samples
+  const data=await readSamples(project,source.id,n,signal)
+  const xyz=new Float32Array(data),rgba=new Uint8Array(data)
+  const count=tree.points,positions=new Float32Array(count*3),colors=new Int32Array(count),values=new Int32Array(count)
+  for(let i=0;i<count;i++){
+    const k=4*Math.floor(i*n/count),c=k*4+12
+    positions[3*i]=xyz[k];positions[3*i+1]=xyz[k+1];positions[3*i+2]=xyz[k+2]
+    colors[i]=rgba[c]<<16|rgba[c+1]<<8|rgba[c+2]
+    values[i]=rgba[c+3]
+  }
+  if(placement)placePoints(positions,3,placement)
+  return {link:source.id,name:'r',positions,colors,values}
+}
 export async function readDisplay(project:string,draft:string|undefined,sources:ScanSource[],signal:AbortSignal,
-  report:(msg:string)=>void,fallback:(id:string)=>void,previewOnly:boolean,placements?:Placements) {
+  report:(msg:string)=>void,placements?:Placements,previous?:Stream) {
   const large=sources.some(s=>s.scan!.points>s.scan!.samples)||sources.reduce((n,s)=>n+s.scan!.points,0)>2_000_000
-  if(large&&!previewOnly){
-    if(draft)await checkDirectPath(project,draft)
-    const resources=new Map<string,Resource>()
-    for(const s of sources){
-      try {
-        const url='/api/projects/'+project+'/scans/'+s.id+'/tiles'
+  if(!large)return readLayers(project,draft,sources,signal,report,placements)
+  if(draft)await checkDirectPath(project,draft)
+  const rows:Resource[]=[]
+  let next=0
+  async function worker(){
+    while(next<sources.length){
+      signal.throwIfAborted()
+      const i=next++,source=sources[i],placement=placements?.get(source.id)
+      if(placements&&!placement)throw Error('本稿缺少该站的坐标变换。')
+      const rev=[source.id,source.previewId??source.revision,placement?.join(':')].join('/')
+      const station={source,placement,rev,limit:Math.floor(2_000_000/sources.length)}
+      const cached=previous?.resources.get(source.id)
+      if(source.tilesMissing){rows[i]=sampled(station);continue}
+      if(cached?.tiles&&cached.rev===rev){rows[i]={...cached,limit:station.limit};continue}
+      const url='/api/projects/'+project+'/scans/'+source.id+'/tiles'
+      try{
         const index:Index=await (await request(url,signal)).json()
-        const placement=placements?.get(s.id)
-        if(placements&&!placement)throw Error('本稿缺少该站的坐标变换。')
-        resources.set(s.id,{url,index,tree:hierarchy(index,s,placement),counts:new Map(index.nodes),placement})
-      } catch {
+        rows[i]={...station,tree:hierarchy(index,source,placement),tiles:{url,index,counts:new Map(index.nodes)}}
+      }catch{
         signal.throwIfAborted()
-        fallback(s.id)
-        return
+        rows[i]=sampled(station)
       }
     }
-    return {resources,fallback}
   }
-  return readLayers(project,draft,sources,signal,report,placements)
+  await Promise.all(Array.from({length:Math.min(4,sources.length)},worker))
+  return {project,resources:new Map(rows.map(r=>[r.source.id,r]))} as Stream
 }
 
 export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,standalone:boolean,invalidate:()=>void) {
-  const {resources}=stream
   const abort=new AbortController()
   const layer=new PointCloudLayer({
     status:async()=>({state:'ready'}),
-    hierarchy:async id=>resources.get(id)!.tree,
+    hierarchy:async id=>stream.resources.get(id)?.tree??null,
     tiles:async(id,names)=>{
-      const source=resources.get(id)!
+      const r=stream.resources.get(id)
+      if(!r||r.missing)return []
       try {
-        const res=await request(source.url+'?nodes='+names.join(','),abort.signal)
+        if(!r.tiles)return [await sampleTile(stream.project,r,abort.signal)]
+        const {url,index,counts}=r.tiles
+        const res=await request(url+'?nodes='+names.join(','),abort.signal)
         const data=await res.arrayBuffer()
         abort.signal.throwIfAborted()
-        return unpack(id,names,data,source.index,source.counts,source.placement)
+        return unpack(id,names,data,index,counts,r.placement)
       } catch {
-        if(!abort.signal.aborted){abort.abort();stream.fallback(id)}
+        // Ignore late failures from removed/replaced stations and concurrent batches.
+        const current=stream.resources.get(id)
+        if(!abort.signal.aborted&&current?.rev===r.rev&&!current.missing){
+          stream.resources.set(id,current.tiles?sampled(current):{...current,missing:true})
+          sync()
+        }
         return []
       }
     },
   },invalidate)
   const bounds=new Box3()
-  for(const {tree} of resources.values()){
-    const b=tree.core??tree.box
-    bounds.union(new Box3(new Vector3(...b.slice(0,3)),new Vector3(...b.slice(3))))
-  }
-  if(standalone) scene.userData.lapinSurveyFit=bounds
+  const stats=new Map<string,{drawn:number;wanted:number;limited:boolean}>()
   const sync=()=>{
+    const {resources}=stream
+    const issues=new Map<string,'sample'|'missing'>()
+    bounds.makeEmpty()
+    stats.clear()
+    for(const [id,{tree,tiles,missing}] of resources){
+      if(!tiles)issues.set(id,missing?'missing':'sample')
+      if(missing)continue
+      const b=tree.core??tree.box
+      bounds.union(new Box3(new Vector3(...b.slice(0,3)),new Vector3(...b.slice(3))))
+    }
+    if(standalone)scene.userData.lapinSurveyFit=bounds.isEmpty()?undefined:bounds
+    useCloudOverlay.setState({issues})
+    styleLayer()
+  }
+  const styleLayer=()=>{
     const style=useCloudOverlay.getState().style
-    layer.sync([...resources.keys()].map(id=>({
-      id,rev:id,shown:true,halftone:false,hiddenClasses:[],pointSize:style.size,
+    layer.sync([...stream.resources.values()].filter(r=>!r.missing).map(({source,rev})=>({
+      id:source.id,rev,shown:true,halftone:false,hiddenClasses:[],pointSize:style.size,
       colorMode:style.color==='height'?'elevation':style.color==='intensity'?'intensity':'rgb',
       overlay:{opacity:style.opacity,through:style.through,mono:style.color==='mono'},
     })))
   }
+  stream.sync=sync
   const stop=useCloudOverlay.subscribe((s,prev)=>{
-    if(s.style!==prev.style)sync()
+    if(s.style!==prev.style)styleLayer()
     if(s.density!==prev.density||s.limit!==prev.limit||s.focus!==prev.focus)invalidate()
   })
-  const stats=new Map<string,{drawn:number;wanted:number;limited:boolean}>()
   layer.onStatus=(id,state)=>{
     if(state.drawn!=null)stats.set(id,{drawn:state.drawn,wanted:state.wanted??0,limited:!!state.limited})
   }
@@ -138,7 +192,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
     layer.setPixelRatio(ratio)
     layer.update(camera,lod,quality,false,{...policy,intersects:planes.length||region?
       box=>(!region||region.intersectsBox(box))&&insideCut(box,planes):undefined})
-    if(stats.size!==resources.size)return
+    if(stats.size!==layer.group.children.length)return
     let count=0,wanted=0,limited=false
     for(const row of stats.values()){count+=row.drawn;wanted+=row.wanted;limited||=row.limited}
     const detail={budget:policy.budget,full:policy.full,moving:active,wanted,limited}
@@ -152,6 +206,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
   scene.add(layer.group)
   sync()
   return ()=>{
+    delete stream.sync
     abort.abort()
     clearTimeout(settle)
     stop()

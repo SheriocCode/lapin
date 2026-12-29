@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { hierarchy, unpack, readDisplay } from './scanStream'
+import { PerspectiveCamera, Scene } from 'three'
+import { useCloudOverlay } from './cloudOverlay'
+import { hierarchy, unpack, readDisplay, mountStream } from './scanStream'
 import type { ScanSource } from './types'
 
 const index={min:[10,20,-5],step:[.5,.25,.125],size:64,intensityRange:[0,500] as [number,number],
@@ -40,18 +42,69 @@ describe('PointStore v1 on the native review overlay',()=>{
   })
 })
 
-it('identifies the unavailable source and retries streaming on a fresh read',async()=>{
+it('isolates failed indexes across 21 stations and reuses healthy hierarchies',async()=>{
   const scan={points:10,samples:2,bounds:[0,0,0,1,1,1]}
-  const sources=['one','two'].map(id=>({id,scan} as ScanSource))
-  const fallback=vi.fn()
-  const load=()=>readDisplay('p',undefined,sources,new AbortController().signal,vi.fn(),fallback,false)
+  const sources=Array.from({length:21},(_,i)=>({id:String(i),scan} as ScanSource))
+  const load=(previous?:import('./scanStream').Stream)=>readDisplay('p',undefined,sources,new AbortController().signal,vi.fn(),undefined,previous)
   let fail=true
-  vi.stubGlobal('fetch',vi.fn(async(url:string)=>new Response(JSON.stringify(index),{status:fail&&url.includes('/two/')?409:200})))
+  const fetch=vi.fn(async(url:string)=>new Response(JSON.stringify(index),{status:fail&&/scans\/(2|17)\//.test(url)?409:200}))
+  vi.stubGlobal('fetch',fetch)
   try{
-    expect(await load()).toBeUndefined()
-    expect(fallback).toHaveBeenCalledWith('two')
+    const first=await load()
+    if(!('resources' in first))throw Error('expected stream')
+    expect(first.resources.size).toBe(21)
+    expect([...first.resources.values()].filter(r=>!r.tiles).map(r=>r.source.id)).toEqual(['2','17'])
+    expect(first.resources.get('2')?.tree.points).toBe(2)
+    expect(first.resources.get('20')?.tree.points).toBe(10)
     fail=false
-    const result=await load()
-    expect(result&&'resources' in result&&result.resources.size).toBe(2)
+    fetch.mockClear()
+    const second=await load(first)
+    if(!('resources' in second))throw Error('expected stream')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect([...second.resources.values()].every(r=>r.tiles)).toBe(true)
+    expect(second.resources.get('20')?.tree).toBe(first.resources.get('20')?.tree)
   }finally{vi.unstubAllGlobals()}
+})
+
+it('keeps other stations drawn when a tile fails and replaces only the failed leaf after repair',async()=>{
+  const scan={points:2,samples:1,bounds:[0,0,0,1,1,1]}
+  const sources=['aa','bb','cc'].map(id=>({id,scan} as ScanSource))
+  const scene=new Scene(),camera=new PerspectiveCamera(65,1,.01,100)
+  camera.position.set(.5,.5,3)
+  const step=()=>scene.userData.lapinSurveyUpdate(camera,{kind:'perspective',eye:[.5,.5,3],fovDeg:65,heightPx:800},'normal',1)
+  let fail=true
+  const fetch=vi.fn(async(url:string)=>{
+    if(url.endsWith('/tiles'))return Response.json({...index,size:1,min:[0,0,0],nodes:[['r',2]]})
+    if(url.endsWith('cloud.bin'))return url.includes('/cc/')?new Response(null,{status:404}):new Response(new Float32Array([.1,.2,.3,0]))
+    if(fail&&!url.includes('/aa/'))return new Response(null,{status:409})
+    return new Response(new ArrayBuffer(36))
+  })
+  vi.stubGlobal('fetch',fetch)
+  let dispose:(()=>void)|undefined
+  try{
+    const load=()=>readDisplay('ff',undefined,sources,new AbortController().signal,vi.fn())
+    const layer=await load()
+    if(!('resources' in layer))throw Error('expected stream')
+    dispose=mountStream(scene,null,layer,true,vi.fn())
+    await vi.waitFor(()=>{
+      step()
+      expect(useCloudOverlay.getState().drawn).toBe(3)
+      expect(useCloudOverlay.getState().issues?.get('bb')).toBe('sample')
+      expect(useCloudOverlay.getState().issues?.get('cc')).toBe('missing')
+    })
+    const original=scene.getObjectByName('point-cloud:aa')!.children[0]
+    expect(original).toBeDefined()
+    fail=false
+    const repaired=await load()
+    if(!('resources' in repaired))throw Error('expected stream')
+    layer.resources=repaired.resources
+    layer.sync!()
+    await vi.waitFor(()=>{step();expect(useCloudOverlay.getState().drawn).toBe(6)})
+    expect(scene.getObjectByName('point-cloud:aa')!.children[0]).toBe(original)
+    expect(useCloudOverlay.getState().issues?.size).toBe(0)
+  }finally{
+    dispose?.()
+    useCloudOverlay.setState({issues:undefined,detail:undefined,drawn:undefined})
+    vi.unstubAllGlobals()
+  }
 })

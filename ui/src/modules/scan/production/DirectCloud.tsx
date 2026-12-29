@@ -108,13 +108,12 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
   const placements = draftPlacements(input, id, raw);
   const sources = visibleSources(input, layers, placements);
   const indexing = sourcesOf(input).some(s => s.available && !s.scan && !s.error);
-  const key = sources.map(s => s.id + '/' + (s.revision??0) + '/' + s.scan!.samples + '/' + (placements?.get(s.id)?.join(':') ?? '')).join(',');
+  const key = sources.map(s => s.id + '/' + (s.previewId??s.revision??0) + '/' + !!s.tilesMissing + '/' + s.scan!.samples + '/' + (placements?.get(s.id)?.join(':') ?? '')).join(',');
   const samples = Math.min(2_000_000, sources.reduce((n,s) => n+s.scan!.samples, 0));
   const scan = { samples, points: sources.reduce((n,s) => n+s.scan!.points, 0), hasColor: sources.some(s => s.scan!.hasColor) };
   const on = useCloudOverlay(s => s.visibility?.project === project ? s.visibility.on : !path);
   const setOn = (on: boolean) => useCloudOverlay.setState({ visibility: { project, on }, ...(on && !sources.length ? { layers: undefined } : {}) });
-  const [fallback, setFallback] = useState<{key:string;source:string}>();
-  const failedSource = fallback?.key===key?fallback.source:undefined;
+  const issues=useCloudOverlay(s=>s.preview?.project===project?s.issues:undefined)
   const [settings, setSettings] = useState(false);
   const loaded = useCloudOverlay(s => s.preview?.path === path && s.preview.project === project ? s.preview.cloud : undefined);
   const api = useCamera(s => s.api);
@@ -133,40 +132,41 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     });
     return () => cancelAnimationFrame(frame);
   }, [api, path, project, on, loaded, indexing]);
+  // Preserve the live layer (and its GPU cache) when one station is repaired.
+  useEffect(()=>()=>{
+    const active=useCloudOverlay.getState().preview
+    if(active?.project===project&&active.path===path)
+      useCloudOverlay.setState({preview:undefined,focus:undefined,issues:undefined,drawn:undefined,detail:undefined})
+  },[project,id,path,on,!!key])
   useEffect(() => {
     if (!on || !key) return;
     const controller = new AbortController();
-    const { signal } = controller;
-    const request = readDisplay(project, id, sources, signal, notifyProblem, source => {
-      if (!signal.aborted) {
-        notifyProblem('分块不可用，已切换抽样预览。可在工程树重建索引。');
-        setFallback({key,source});
+    const {signal}=controller
+    const prior=useCloudOverlay.getState().preview
+    const stream=prior?.project===project&&prior.path===path&&'resources' in prior.cloud?prior.cloud:undefined
+    void readDisplay(project,id,sources,signal,notifyProblem,placements,stream).then(cloud=>{
+      const state=useSession.getState()
+      if(signal.aborted||!(path?state.doc?.path===path:emptySurveyView(state)))return
+      if(stream&&'resources' in cloud&&useCloudOverlay.getState().preview===prior){
+        stream.resources=cloud.resources
+        stream.sync?.()
+      }else{
+        useCloudOverlay.setState({preview:{project,path,cloud},issues:undefined,drawn:undefined,detail:undefined,focus:undefined,visibility:{project,on:true}})
       }
-    }, !!failedSource, placements);
-    void request.then(cloud => {
-      const state = useSession.getState();
-      if (cloud && !signal.aborted && (path ? state.doc?.path === path : emptySurveyView(state)))
-        useCloudOverlay.setState({ preview: { project, path, cloud, failedSource }, drawn: undefined, detail: undefined, visibility: { project, on: true } });
-    }).catch(error => {
-      if (signal.aborted) return;
-      setOn(false);
-      notifyProblem(error instanceof Error ? error.message : '点云预览读取失败。');
-    });
-    return () => {
-      controller.abort();
-      const active = useCloudOverlay.getState().preview;
-      if (active?.project === project && active.path === path) useCloudOverlay.setState({ preview: undefined, focus: undefined });
-    };
-    // The source objects are refreshed on every status event. Reload only for
-    // a different immutable source list, never for unrelated job progress.
-  }, [project, id, path, key, on, failedSource]);
+    }).catch(error=>{
+      if(signal.aborted)return
+      setOn(false)
+      notifyProblem(error instanceof Error?error.message:'点云预览读取失败。')
+    })
+    return ()=>controller.abort()
+  },[project,id,path,key,on])
   const loading = on && !!key && !loaded;
   const total = scan.points.toLocaleString('zh-CN');
   return <div className="astra-cloud" data-no-i18n>
     <button type="button" aria-label="叠加点云" aria-pressed={on} aria-busy={loading}
       title={on ? '关闭点云预览' : '在三维中叠加 ' + total + ' 个点'} onClick={() => setOn(!on)}>
       {loading ? <LoaderCircle size={14} className="ls-spin" /> : <Scan size={14} />}
-      {loading ? '读取中' : on&&failedSource ? '抽样预览' : placements ? '稿件坐标' : id && raw === id ? '原始坐标' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+1) : ''}
+      {loading ? '读取中' : on&&issues?.size ? '异常 '+issues.size+' 份' : placements ? '稿件坐标' : id && raw === id ? '原始坐标' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+1) : ''}
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
@@ -180,7 +180,10 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
   const style = useCloudOverlay(s => s.style);
   const preview = useCloudOverlay(s => s.preview?.project===project?s.preview.cloud:undefined);
   const streamed = useCloudOverlay(s => s.drawn??0);
-  const failedSource = useCloudOverlay(s=>s.preview?.project===project&&s.preview.failedSource);
+  const issues=useCloudOverlay(s=>s.preview?.project===project?s.issues:undefined)
+  const affected=issues?.size??0
+  const missing=[...issues?.values()??[]].filter(v=>v==='missing').length
+  const indexed=preview&&'resources' in preview?preview.resources.size-affected:0
   const focus = useCloudOverlay(s => s.focus);
   const density = useCloudOverlay(s => s.density);
   const limit = useCloudOverlay(s => s.limit);
@@ -222,14 +225,14 @@ function CloudSettings({ project, survey, anchor, scan, close }: { project:strin
     </label>}
     <strong>点云预览</strong>
     {preview&&<span>{'resources' in preview?'按需加载':preview.count<scan.points?'抽样预览':'完整预览'} {('resources' in preview?streamed:preview.count).toLocaleString('zh-CN')} / {scan.points.toLocaleString('zh-CN')} 点</span>}
-    {failedSource&&<span className="survey-warning">分块不可用，当前仅显示固定抽样。请在工程树重建索引。</span>}
-    <label>显示密度<select disabled={!!failedSource} value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density,focus:undefined})}>
+    {!!affected&&<span className="survey-warning">按需加载 {indexed} 份 · 固定预览 {affected-missing} 份 · 未显示 {missing} 份。可在工程树修复异常索引。</span>}
+    <label>显示密度<select disabled={!indexed} value={density} onChange={e=>useCloudOverlay.setState({density:e.target.value as Density,focus:undefined})}>
       {Object.entries(densityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
     </select></label>
-    {!failedSource&&density==='custom'&&<label>点数预算（万）<input type="range" min={50} max={1200} step={50} value={limit}
+    {!!indexed&&density==='custom'&&<label>点数预算（万）<input type="range" min={50} max={1200} step={50} value={limit}
       onChange={e=>useCloudOverlay.setState({limit:customLimit(e.target.valueAsNumber)})}/><output>{limit}</output></label>}
-    {preview&&'resources' in preview&&detail&&<span>预算 {detail.budget/10000} 万 · {densityStatus(detail,streamed)}</span>}
-    {preview&&'resources' in preview&&<button className="ls-btn" onClick={()=>{
+    {!!indexed&&detail&&<span>{affected?'正常分块 · ':''}预算 {detail.budget/10000} 万 · {densityStatus(detail,streamed)}</span>}
+    {(!!indexed||focus)&&<button className="ls-btn" onClick={()=>{
       useCloudOverlay.setState({focus:focus?undefined:'draw'}); close()
     }}>{focus?'取消框选细化':'框选细化'}</button>}
     <label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
