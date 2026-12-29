@@ -9,11 +9,12 @@ import { connect, useSession } from './engine/session';
 import { hideSplash, watchStartup } from './app/splash';
 import { startNativeMenu } from './shell/nativeMenuSync';
 import { enter, guardWindowClose, openStartupFile } from './engine/files';
-import { agentsEnabled, showScan } from './modules/scan/agentState';
+import { desktop, homeLibrary } from './app/studioRecent';
+import { agentsEnabled, enterScanWorkspace } from './modules/scan/agentState';
 import { useInterface, withPreset } from './app/interface';
 import './theme.css';
 import { languageReady, startTranslator, setLang } from './i18n';
-import { useUi } from './app/store';
+import { notifyProblem, useUi } from './app/store';
 import { paneFromUrl, syncWindows } from './app/windows';
 import { checkForUpdates } from './app/updates';
 import { startReplies } from './shell/replies';
@@ -46,13 +47,27 @@ if (isGuest()) {
       if (localStorage.getItem('lapin.interface') == null)
         useInterface.setState({ ...withPreset('comfortable'), workspace: 'architecture' });
       enter();
-      showScan();
+      // In Studio a refresh reconnects to the engine's actual document.
+      // Only a cloud preview has a task route without a document.
+      const preview = !desktop || (!desktop.fresh && !useSession.getState().doc?.path &&
+        new URLSearchParams(location.search).has('project'));
+      enterScanWorkspace(preview);
+      if (desktop?.fresh) {
+        const template = sessionStorage.getItem('studio.newTemplate');
+        sessionStorage.removeItem('studio.newTemplate');
+        if (template && !useSession.getState().doc?.path && !useSession.getState().doc?.dirty) {
+          void import('./shell/templates').then(({ templates, startFrom }) => {
+            const choice = templates().find(t => t.id === template);
+            if (choice) return startFrom(choice);
+          }).catch(e => notifyProblem(String(e)));
+        }
+      }
     } else void openStartupFile();
   });
   if (!detached) void guardWindowClose();
 }
 // A newer build of the desktop app, looked for once the app has settled.
-if (!detached) setTimeout(() => void checkForUpdates(), 8000);
+if (!detached && import.meta.env.VITE_LAPIN_AGENTS !== '1') setTimeout(() => void checkForUpdates(), 8000);
 // Replies to the user's reports, asked for only once they opted in (docs/decisions-pending.md 177).
 if (!detached && !isGuest()) startReplies();
 // Autosave, when the preferences ask for it (decision 1304).
@@ -73,7 +88,14 @@ void uiLanguage.then(() => {
   createRoot(document.getElementById('root')!).render(<StrictMode><WindowBoundary><App /></WindowBoundary></StrictMode>);
   startTranslator(document.getElementById('root')!);
   // The app shown for a while: this start finished, the next is a normal one (safe mode after two that did not: report 172).
-  if (!detached) setTimeout(startFinished, 10_000);
+  if (!detached) {
+    setTimeout(startFinished, 10_000);
+    // Selecting a project can intentionally reload a healthy window within
+    // ten seconds. Do not count clean navigations as consecutive crashes.
+    if (desktop || homeLibrary) window.addEventListener('pagehide', () => {
+      if (useSession.getState().connected) startFinished();
+    }, { capture: true });
+  }
 });
 
 installRecentErrors();

@@ -1,6 +1,6 @@
 // Explicit opt-in, generated room only. The real CLI gets a local raster of the synthetic section.
 import assert from 'node:assert/strict'
-import {withStudio,scanTool} from './browser.mjs'
+import {withStudio,openCodex} from './browser.mjs'
 import {offsetRoom} from './offsetRoom.mjs'
 if(process.env.LAPIN_CODEX_LIVE!=='1')throw Error('Set LAPIN_CODEX_LIVE=1 for the synthetic visual test.')
 await withStudio(async world=>{
@@ -18,7 +18,7 @@ await withStudio(async world=>{
   await page.locator('.ls-row').filter({has:page.getByText('W001',{exact:true})}).click()
   await page.getByRole('button',{name:/^(在三维视图中编辑|在 Lapin 中编辑)$/}).click()
   await page.waitForFunction(()=>Number(document.querySelector('[data-testid="view3d"]')?.dataset.cloudPoints)>0)
-  await scanTool(page,'codex')
+  await openCodex(page)
   const panel=page.locator('.ls-codex')
   await panel.getByLabel('本轮允许发送剖面图').check()
   await panel.getByLabel('给 Codex 的指令').fill('合成实验。请调用 lapin_section 查看 XY 50% 切片，厚度 150 mm。读图中右下方比例尺的数值及单位。接着自选两个不同位置横切墙身（CROSS），用 lapin_measure 核查整面墙。请报告 XY 图的比例尺和整墙 P95，判断能否从扫描确认墙厚。不要修改。')

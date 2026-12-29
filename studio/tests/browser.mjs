@@ -32,13 +32,19 @@ export function launchBrowser() {
   })
 }
 
+export async function openCodex(page) {
+  const right=page.locator('[data-agent-dock=right]')
+  await right.getByRole('tab',{name:'助手',exact:true}).click()
+  await right.getByLabel('协作方式').selectOption('ask')
+}
+
 export async function scanTool(page, tool) {
   const button = page.locator('[data-tip-tool="scanAgent.' + tool + '"]:visible').first()
   if (!await button.isVisible()) await page.locator('button[data-tab="scanAgent"]').click()
   await button.click()
 }
 
-function makeRoom(source) {
+export function makeRoom(source) {
   let seed = 202612
   const random = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296)
   const points = []
@@ -49,7 +55,7 @@ function makeRoom(source) {
   writeFileSync(source, points.join('\n') + '\n')
 }
 
-async function reservePort() {
+export async function reservePort() {
   const temp = createServer()
   temp.listen(0, '127.0.0.1')
   await once(temp, 'listening')
@@ -60,7 +66,7 @@ async function reservePort() {
 
 // Call once per test process. Native paths are captured on module load, so
 // set these before importing any part of the Studio server.
-export async function withStudio(callback, producer) {
+export async function withStudio(callback) {
   const home = mkdtempSync(join(tmpdir(), 'lapin-studio-e2e-'))
   const scans = join(home, 'scans')
   const source = join(scans, 'room.xyz')
@@ -79,7 +85,7 @@ export async function withStudio(callback, producer) {
     const { createStudio } = await import('../server/main.ts')
     closeEditors = (await import('../editor/bridge.ts')).closeEditors
     const port = await reservePort()
-    studio = createStudio(port,undefined,undefined,producer)
+    studio = createStudio(port)
     const { server, store, runner } = studio
     const project = store.addSource(source)
     await store.index(project)
@@ -92,7 +98,7 @@ export async function withStudio(callback, producer) {
       const closed=once(studio.server,'close')
       studio.shutdown()
       await closed
-      studio=createStudio(port,undefined,undefined,producer)
+      studio=createStudio(port)
       studio.server.listen(port,'127.0.0.1')
       await once(studio.server,'listening')
       return studio.store

@@ -11,7 +11,8 @@ public sealed record ModelDiff(
     IReadOnlyList<EntityChange> Added, IReadOnlyList<EntityChange> Removed, IReadOnlyList<EntityChange> Changed,
     int RelationsAdded, int RelationsRemoved, int RelationsChanged)
 {
-    public bool Any => Added.Count + Removed.Count + Changed.Count + RelationsAdded + RelationsRemoved + RelationsChanged > 0;
+    public int RelationsRekeyed { get; init; }
+    public bool Any => Added.Count + Removed.Count + Changed.Count + RelationsAdded + RelationsRemoved + RelationsChanged + RelationsRekeyed > 0;
 }
 
 /// <summary>Two manifests compared part by part: which parts came, went or changed, and how many per area (a module; "project" for the document).</summary>
@@ -42,8 +43,28 @@ public static class ModelCompare
         return fields;
     }
 
+    // A wall join may be rebuilt with a fresh id. Pair identical joins one to one,
+    // retaining differences in direction, participants, end settings and multiplicity.
+    static Dictionary<string, Relation> RebuiltJoins(Dictionary<string, Relation> a, Dictionary<string, Relation> b)
+    {
+        var removed = a.Values.Where(r => r.Class == IfcClass.RelConnectsPathElements && !b.ContainsKey(r.Id))
+            .GroupBy(r => r.Relating).ToDictionary(g => g.Key, g => g.ToList());
+        var pairs = new Dictionary<string, Relation>();
+        foreach (var r in b.Values)
+        {
+            if (r.Class != IfcClass.RelConnectsPathElements || a.ContainsKey(r.Id) ||
+                !removed.TryGetValue(r.Relating, out var matches)) continue;
+            var index = matches.FindIndex(old => Same(old, r));
+            if (index < 0) continue;
+            pairs.Add(r.Id, matches[index]);
+            matches.RemoveAt(index);
+        }
+        return pairs;
+    }
+
     /// <summary>From <paramref name="a"/> to <paramref name="b"/>: what b added, removed and changed.</summary>
-    public static ModelDiff Compare(IEnumerable<Entity> aEntities, IEnumerable<Relation> aRelations, IEnumerable<Entity> bEntities, IEnumerable<Relation> bRelations)
+    public static ModelDiff Compare(IEnumerable<Entity> aEntities, IEnumerable<Relation> aRelations, IEnumerable<Entity> bEntities, IEnumerable<Relation> bRelations, bool review = false,
+        Action<Relation?, Relation?>? onRelation = null)
     {
         var a = aEntities.ToDictionary(e => e.Id);
         var b = bEntities.ToDictionary(e => e.Id);
@@ -59,10 +80,26 @@ public static class ModelCompare
 
         var ra = aRelations.ToDictionary(r => r.Id);
         var rb = bRelations.ToDictionary(r => r.Id);
-        var rAdded = rb.Keys.Count(id => !ra.ContainsKey(id));
-        var rRemoved = ra.Keys.Count(id => !rb.ContainsKey(id));
-        var rChanged = rb.Values.Count(r => ra.TryGetValue(r.Id, out var was) && !Same(was, r));
-        return new ModelDiff(added, removed, changed, rAdded, rRemoved, rChanged);
+        var pairs = review ? RebuiltJoins(ra, rb) : [];
+        var pairedOld = pairs.Values.Select(r => r.Id).ToHashSet();
+        int rAdded = 0, rRemoved = 0, rChanged = 0;
+        foreach (var r in rb.Values)
+        {
+            if (ra.TryGetValue(r.Id, out var was))
+            {
+                if (Same(was, r)) continue;
+                rChanged++;
+            }
+            else if (!pairs.TryGetValue(r.Id, out was)) rAdded++;
+            onRelation?.Invoke(was, r);
+        }
+        foreach (var r in ra.Values)
+        {
+            if (rb.ContainsKey(r.Id) || pairedOld.Contains(r.Id)) continue;
+            rRemoved++;
+            onRelation?.Invoke(r, null);
+        }
+        return new ModelDiff(added, removed, changed, rAdded, rRemoved, rChanged) { RelationsRekeyed = pairs.Count };
     }
 
     /// <summary>Two manifests part by part: the same path with another hash is a changed part.</summary>

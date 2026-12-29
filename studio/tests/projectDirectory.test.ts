@@ -1,0 +1,252 @@
+import { upgradeLayout } from '../server/upgradeLayout.ts'
+import { tree, copyProjectFile } from '../server/projectFiles.ts'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test, { type TestContext } from 'node:test'
+import { createProjectDirectory, ProjectDirectory } from '../server/projectDirectory.ts'
+import { digestFile, Store } from '../server/store.ts'
+
+function setup(t: TestContext) {
+  const parent=realpathSync.native(mkdtempSync(join(tmpdir(),'lapin-project-')))
+  const root=join(parent,'独立工程')
+  const entry=createProjectDirectory(root)
+  const opened = new Set<Store>()
+  function open(path=entry) {
+    const store=new Store(new ProjectDirectory(path))
+    opened.add(store)
+    return store
+  }
+  t.after(()=>{
+    for(const store of opened) store.close()
+    rmSync(parent,{recursive:true,force:true})
+  })
+  return {root,parent,entry,open}
+}
+
+function scan(store:Store,name='hall.xyz') {
+  const file=store.makeImport(name)
+  writeFileSync(file,'1 2 3\n')
+  const p=store.addSource(file,'大厅',digestFile(file))
+  store.persist()
+  return p
+}
+
+test('upgrading a project never repopulates the shared workspace from legacy runs',t=>{
+  const {open,root}=setup(t)
+  const store=open()
+  store.index=async()=>{}
+  const p=scan(store)
+  const id=randomUUID()
+  const old=join(store.projectDir(p),'runs',id)
+  const artifacts=join(store.projectDir(p),'direct',id,'artifacts')
+  mkdirSync(old,{recursive:true})
+  mkdirSync(artifacts,{recursive:true})
+  writeFileSync(join(old,'build.json'),'{}')
+  writeFileSync(join(artifacts,'script.py'),'# old')
+  p.direct=[{id,status:'failed',goal:'old',commands:0,started:1,ended:2,sourceHash:digestFile(store.source(p))}]
+  const file=join(root,'Workspace','script.py')
+  writeFileSync(file,'# current')
+  assert.ok(store.storage instanceof ProjectDirectory)
+  upgradeLayout(store.storage,store.data)
+  assert.deepEqual(tree(root).filter(name=>name.startsWith('Workspace/')),['Workspace/script.py'])
+  assert.equal(readFileSync(file,'utf8'),'# current')
+})
+
+test('an empty engineering project owns models before any scans, with one writer',t=>{
+  const {open,root,entry}=setup(t)
+  const store=open(root)
+  assert.throws(()=>createProjectDirectory(root))
+  assert.throws(()=>open(),/其他进程/)
+  store.discover()
+  assert.equal(store.data.projects.length,0)
+  const files=store.storage.project!
+  assert.deepEqual(files.models(),[])
+  for(const name of ['../escape.lapin','a/b.lapin','a\\b.lapin','x.lapin:stream','CON.lapin','x.json','x.lapin.'])
+    assert.throws(()=>files.model(name,true))
+  const model=files.model('建筑.lapin',true)
+  writeFileSync(model,'sample')
+  assert.throws(()=>files.model('建筑.lapin',true),/同名/)
+  assert.equal(files.model('建筑.lapin',false),model)
+  assert.ok(!existsSync(join(root,'.lapin','workspace.json')))
+  store.close()
+  const again=open(entry)
+  assert.deepEqual(again.publicState().engineering,{id:files.id,name:'独立工程',models:['建筑.lapin']})
+  assert.equal(again.data.revision,1)
+})
+
+test('moving the folder preserves source identity, history, drafts and published files',t=>{
+  const {open,root,parent}=setup(t)
+  const store=open(), p=scan(store), id=randomUUID()
+  const draft=join(store.projectDir(p),'direct',id)
+  mkdirSync(draft,{recursive:true})
+  const model=join(draft,'draft.lapin')
+  writeFileSync(model,'fixture')
+  const hash=digestFile(model)
+  const n=store.stageVersion(p,0,model,hash)
+  p.versions.push({number:n,time:Date.now(),runId:id,digest:hash,count:1})
+  p.direct=[{id,started:1,ended:2,goal:'check wall',status:'ready',commands:0,hash,elements:1,sourceHash:digestFile(store.source(p))}]
+  store.persist()
+  store.close()
+  const moved=join(parent,'另一个目录')
+  renameSync(root,moved)
+  const again=open(moved)
+  again.discover()
+  const restored=again.project(p.id)
+  assert.equal(restored.direct?.[0].goal,'check wall')
+  assert.equal(digestFile(again.publishedFile(restored,1)),hash)
+  assert.equal(again.source(restored).startsWith(moved),true)
+  assert.ok(!readFileSync(again.path).includes(Buffer.from(parent)))
+})
+
+test('an engineering directory rejects a second cloud root before writing',t=>{
+  const {open}=setup(t)
+  const store=open(),p=scan(store)
+  assert.throws(()=>scan(store,'second.xyz'),/追加/)
+  assert.throws(()=>store.storage.commit({...store.data,projects:[p,p]}),/一组点云/)
+  assert.equal(store.data.projects.length,1)
+})
+
+test('missing and modified assets stay unavailable, including after a second restart',async t=>{
+  const {open}=setup(t)
+  const store=open(), a=scan(store)
+  const path=store.source(a), other=store.makeImport('west.xyz')
+  writeFileSync(other,'4 5 6\n')
+  store.index=async()=>{}
+  await store.importScan(other,digestFile(other),a)
+  store.close()
+  renameSync(path,path+'.gone')
+  writeFileSync(other,'different')
+  for(let i=0;i<2;i++){
+    const again=open()
+    again.discover()
+    for(const p of again.data.projects) {
+      assert.equal(p.available,false)
+      assert.throws(()=>again.source(p))
+      assert.ok(again.expectedHash(p,p))
+      assert.equal(p.references?.[0].available,false)
+    }
+    again.close()
+  }
+})
+
+test('a rejected transaction leaves the database, revision and event stream untouched',t=>{
+  const {open}=setup(t)
+  const store=open(), p=scan(store)
+  const revision=store.data.revision
+  let events=0
+  store.on('changed',()=>events++)
+  store.data.files[p.id]='../hall.xyz'
+  assert.throws(()=>store.persist(),/受管文件/)
+  assert.equal(events,0)
+  assert.equal(store.data.revision,revision)
+  store.close()
+  const again=open()
+  assert.equal(again.data.revision,revision)
+  assert.ok(again.source(again.project(p.id)))
+})
+
+test('no fallback to another database, format or external resource',t=>{
+  const {open,root,entry,parent}=setup(t)
+  const header=JSON.parse(readFileSync(entry,'utf8'))
+  writeFileSync(entry,JSON.stringify({...header,version:100}))
+  assert.throws(()=>open(),/版本/)
+  writeFileSync(entry,JSON.stringify({...header,id:randomUUID()}))
+  assert.throws(()=>open(),/不匹配/)
+  writeFileSync(entry,JSON.stringify(header))
+  const store=open(), external=join(parent,'other.xyz')
+  writeFileSync(external,'data')
+  assert.throws(()=>store.addSource(external))
+  const linked=store.makeImport('linked.xyz')
+  linkSync(external,linked)
+  assert.throws(()=>store.addSource(linked))
+  scan(store)
+  store.close()
+  const db=new DatabaseSync(join(root,'.lapin','project.db'))
+  db.exec("UPDATE sources SET location='../../other.xyz'")
+  db.close()
+  assert.throws(()=>open(),/受管文件|越界/)
+})
+
+test('keep local review history in order without retaining provider sessions',t=>{
+  const {open}=setup(t)
+  const store=open(), p=scan(store)
+  for (const title of ['first','second']) {
+    store.data.runs.unshift({
+      id:randomUUID(),project:p.id,title,prompt:title,graph:{nodes:[],edges:[]},
+      box:[0,0,0,1,1,1],agents:[],status:'review',created:1,base:0,steps:{},
+      log:[],planner:'local',changes:{},elements:[],skipped:[],session:'private-thread',
+      discussion:[{question:'door?',answer:'check height',time:1,trace:[],changes:{},session:'private-thread'}]
+    })
+    store.persist()
+  }
+  store.data.runs[0].decision='retain wall'
+  store.persist()
+  store.close()
+  const again=open()
+  assert.deepEqual(again.data.runs.map(r=>r.title),['second','first'])
+  assert.equal(again.data.runs[0].decision,'retain wall')
+  assert.equal(again.data.runs[0].discussion?.[0].answer,'check height')
+  assert.equal(again.data.runs[0].discussion?.[0].session,undefined)
+  assert.equal(again.data.runs[0].session,undefined)
+})
+
+test('an imported scan can be detached and reattached after a move',async t=>{
+  const {open,parent,root}=setup(t)
+  const store=open(), p=scan(store)
+  const file=store.makeImport('second.xyz')
+  writeFileSync(file,'3 4 5\n')
+  // Keep this persistence test independent of native workers.
+  t.mock.method(store,'index',async()=>{})
+  const {source}=await store.importScan(file,digestFile(file),p)
+  store.editScan(p,{source,action:'detach',revision:0})
+  store.close()
+  const moved=join(parent,'moved')
+  renameSync(root,moved)
+  const again=open(moved), restored=again.project(p.id)
+  assert.equal(restored.detached?.[0].id,source)
+  again.editScan(restored,{source,action:'restore',revision:1})
+  assert.equal(readFileSync(again.source(again.scanSource(restored,source)),'utf8'),'3 4 5\n')
+})
+
+test('real file tree, additive publication, refresh, relink and processed cloud registration',async t=>{
+  const {root,open}=setup(t)
+  const store=open()
+  store.index=async()=>{}
+  const p=scan(store)
+  const imported=store.makeImport('hall.xyz')
+  assert.equal(imported,join(root,'Sources','PointClouds','hall (2).xyz'))
+  writeFileSync(imported,'new')
+  const sub=join(store.storage.imports,'floor')
+  mkdirSync(sub)
+  const nested=join(sub,'hall.xyz')
+  writeFileSync(nested,'other')
+  await store.discoverFiles()
+  await store.discoverFiles()
+  assert.equal(p.references?.length,2)
+  const original=store.data.files[p.id]
+  const moved=join(sub,'moved.xyz')
+  renameSync(original,moved)
+  store.discover()
+  await store.discoverFiles()
+  assert.equal(store.data.files[p.id],moved)
+  assert.equal(p.references?.length,2)
+  mkdirSync(join(root,'Workspace','run'))
+  writeFileSync(join(root,'Workspace','run','hall.xyz'),'aligned')
+  await copyProjectFile(store,'Workspace/run/hall.xyz','scan')
+  assert.equal(p.references?.length,3)
+  writeFileSync(join(root,'Models','test.lapin'),'v1')
+  await copyProjectFile(store,'Models/test.lapin','delivery')
+  writeFileSync(join(root,'Models','test.lapin'),'v2')
+  await copyProjectFile(store,'Models/test.lapin','delivery')
+  assert.equal(readFileSync(join(root,'Deliverables','test.lapin'),'utf8'),'v1')
+  assert.equal(readFileSync(join(root,'Deliverables','test (2).lapin'),'utf8'),'v2')
+  assert.ok(tree(root).includes('Workspace/run/hall.xyz'))
+  assert.ok(!tree(root).some(name=>name.startsWith('.lapin/')))
+  await assert.rejects(copyProjectFile(store,'Models/../.lapin/project.db','delivery'))
+  store.close()
+  assert.equal(open().data.projects[0].references?.length,3)
+})

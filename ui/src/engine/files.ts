@@ -1,3 +1,6 @@
+import { startFinished } from '../app/safeMode';
+import { desktop, homeLibrary, managedDocument } from '../app/studioRecent';
+import { checkStudioClose } from './studio';
 /**
  * Projects on disk: New, Open, Save, Save as, recovery of unsaved work. In
  * the desktop app the paths come from the native dialogs; in a browser
@@ -235,6 +238,7 @@ export function clearRecent(): void {
 }
 
 function remember(path: string): void {
+  if (managedDocument(path)) return;
   try { localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recentProjects().filter((p) => p !== path)].slice(0, 8))); } catch { /* no storage: no list */ }
 }
 
@@ -247,7 +251,7 @@ export function enter(): void {
   if (cde.opened || cde.cloned || cde.unpushed || cde.linked || cde.reference) useCde.setState({ opened: null, cloned: null, unpushed: null, linked: false, reference: null });
   forget3d();
   const plan = emptyPane('plan');
-  useUi.setState({ screen: 'workspace', storeyId: null, tool: null, panes: [plan], pane: 0, ...plan });
+  useUi.setState({ screen: 'workspace', enteredWorkspace: true, storeyId: null, tool: null, panes: [plan], pane: 0, ...plan });
   useUi.setState((s) => ({ viewTabs: [...s.viewTabs, { ...emptyPane('3d'), storeyId: null }] }));
 }
 
@@ -383,14 +387,14 @@ let saving: Promise<boolean> | null = null;
 export const saveDone = (): Promise<boolean> => saving ?? Promise.resolve(true);
 
 /** Saves the project (to its file; `as`: to one chosen); `auto`: an autosave (decision 1304), to the file it has only, said in passing. */
-export async function saveProject(as = false, auto = false): Promise<boolean> {
+export async function saveProject(as = false, auto = false, destination?: string): Promise<boolean> {
   // One save at a time: one asked while another writes waits for it (a big project takes a while), in the order asked.
-  const run = (saving ?? Promise.resolve(true)).catch(() => false).then(() => writeProject(as, auto));
+  const run = (saving ?? Promise.resolve(true)).catch(() => false).then(() => writeProject(as, auto, destination));
   saving = run;
   try { return await run; } finally { if (saving === run) saving = null; }
 }
 
-async function writeProject(as: boolean, auto = false): Promise<boolean> {
+async function writeProject(as: boolean, auto = false, destination?: string): Promise<boolean> {
   const current = useSession.getState().doc?.path ?? null;
   // An autosave: only a project with a file of its own on the desktop, and only while it still has changes to save.
   if (auto && (engineInBrowser || !current || !useSession.getState().doc?.dirty)) return false;
@@ -411,7 +415,7 @@ async function writeProject(as: boolean, auto = false): Promise<boolean> {
       return false;
     }
   }
-  const target = as || !current ? await pickPath('save', current ?? pageName ?? 'project.lapin') : current;
+  const target = destination ?? (as || !current ? await pickPath('save', current ?? pageName ?? 'project.lapin') : current);
   if (!target) return false;
   const path = target.endsWith('.lapin') ? target : `${target}.lapin`;
   try {
@@ -511,10 +515,17 @@ export async function guardWindowClose(): Promise<void> {
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   const win = getCurrentWindow();
   await win.onCloseRequested(async (e) => {
+    if ((desktop || homeLibrary) && useSession.getState().connected) startFinished();
     // The settings changed a moment ago reach the user's folder before the window goes (decision 470).
     await flushUserSettings();
     // A save on its way finishes before the window and its engine go (forum topic 320: closed mid-save, nothing was written).
     await saveDone();
+    try { await checkStudioClose(); }
+    catch (error) {
+      e.preventDefault();
+      notify(error instanceof Error ? error.message : '工程暂时无法关闭。');
+      return;
+    }
     if (!useSession.getState().doc?.dirty) return;
     e.preventDefault();
     const dialog = await import('@tauri-apps/plugin-dialog');

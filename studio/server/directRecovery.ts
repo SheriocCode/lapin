@@ -1,3 +1,4 @@
+import { verifyDraftInputs } from './scanInputs.ts'
 import { randomUUID } from 'node:crypto'
 import { carryPending } from './fieldLineage.ts'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
@@ -52,6 +53,7 @@ async function restore(store:Store,p:Project,attempt:DirectDraft) {
 
     const engine=localEngine()
     insist(engine,'请安装匹配的本机 Lapin 引擎后再核验。',503)
+    insist(completion || !store.storage.project,'独立工程只能恢复已核验的候选文件。',409)
     const legacy=completion?undefined:legacySession(previous)
     const frozen=join(previous,'draft.lapin')
     const candidate=legacy?join(legacy,'work','draft.lapin'):frozen
@@ -73,7 +75,7 @@ async function restore(store:Store,p:Project,attempt:DirectDraft) {
         if(revision)await check(join(legacy,'work','base.lapin'),revision.hash,'建模基线')
         if(lstatSync(frozen,{throwIfNoEntry:false}))await check(frozen,hash,'留存工程')
       }
-      await check(store.source(p),sourceHash!,'原始点云',true)
+      await verifyDraftInputs(store,p,attempt,signal)
       if(revision)await check(baseline,revision.hash,'冻结基线')
       await check(candidate,hash,'候选工程')
     }
@@ -93,7 +95,7 @@ async function restore(store:Store,p:Project,attempt:DirectDraft) {
     insist(store.project(p.id)===p && drafts && drafts.includes(attempt) && attempt.status==='failed',
       '委托状态已变化，请刷新。',409)
     const restored:DirectDraft={
-      id,started,ended:Date.now(),commands:0,status:'ready',elements,hash,sourceHash,scanInput:attempt.scanInput,
+      id,started,ended:Date.now(),commands:0,status:'ready',elements,hash,sourceHash,inputSnapshot:structuredClone(attempt.inputSnapshot),baseVersion:attempt.baseVersion,
       recoveredFrom:attempt.id,goal:attempt.goal,context:attempt.context,revision:structuredClone(revision),
       message:'本机已核验点云与工程，并用 Lapin 重新打开。原执行记录与人工编辑均保留，请审查恢复稿。'
     }

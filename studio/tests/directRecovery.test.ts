@@ -138,15 +138,15 @@ test('a complete turn with a nonzero exit freezes a recoverable candidate before
   const digest=digestFile(source)
   let calls=0
   const service=new DirectService({
-    directConfig:()=>({digest,python:'',cli:'',dotnet:'',engine:{product:'',host:'',modules:''},env:{}}),
-    async prepare(_,base,source){
+    astraRuntime:()=>({digest,python:'',cli:'',dotnet:'',engine:{product:'',host:'',modules:''},env:{}}),
+    async prepare(_,base,files){
       assert.equal(dirname(base),tmpdir())
       assert.match(basename(base),/^lapin-[a-z0-9]{6}$/i)
       t.after(()=>rmSync(base,{recursive:true,force:true,maxRetries:5}))
       const work=join(base,'work'),scan=join(base,'input','scan.laz')
       mkdirSync(work)
       mkdirSync(dirname(scan))
-      copyFileSync(source,scan)
+      copyFileSync(files[0].file,scan)
       return {work,scan,cliVersion:'test'}
     },
     async model(_,work,d){
@@ -163,7 +163,10 @@ test('a complete turn with a nonzero exit freezes a recoverable candidate before
     },
     async reopen(){throw Error('must not auto-deliver')}
   })
-  const id=service.start(store,p,{confirm:true,goal:'建模'})
+  const {saveInputs}=await import('../server/scanInputs.ts')
+  p.scan={points:12} as NonNullable<typeof p.scan>
+  const set=await saveInputs(store,p,{name:'文件',selection:[{id:p.id,revision:0}]})
+  const id=service.start(store,p,{confirm:true,goal:'建模',inputSet:set.id})
   const d=p.direct![0]
   while(!d.ended)await once(store,'changed')
   assert.equal(d.status,'failed')

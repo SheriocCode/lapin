@@ -1,43 +1,42 @@
+import type { RelationDetail } from './relationChanges'
 import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
 import { BufferGeometry, DoubleSide, EdgesGeometry, Float32BufferAttribute, Group, LineBasicMaterial,
-  LineSegments, Mesh, MeshBasicMaterial, type Scene } from 'three'
+  LineSegments, Mesh, MeshBasicMaterial, Uint32BufferAttribute, type Scene } from 'three'
 import type { Overlay3DProps } from '@lapin/platform/module'
 import { setLooks, type Look } from '@lapin/platform/looks'
 import { useUi } from '@lapin/app/store'
-import { useSession } from '@lapin/engine/session'
+import { engine, useSession } from '@lapin/engine/session'
 import { useCamera } from '@lapin/viewport/camera'
-import { showAstra } from '../agentState'
+import { showChanges } from '../agentState'
 import type { DirectDraft, Project } from './types'
 import { api } from './runtime'
 
-type Part={id:string;name:string;type:string;geometryOnly?:boolean}
-type Original={id:string;positions:number[];indices:number[]}
+export type Measurement={key:string;before:number|number[];after:number|number[]}
+export type Part={
+  id:string;name:string;type:string;geometryOnly?:boolean;at?:number;fields?:string[]
+  values?:Measurement[];openingValues?:Measurement[];host?:string;fill?:string;focusId?:string
+}
+type Original={id:string;positions:number[]|Float32Array;indices:number[]|Int32Array}
 export type Diff=Record<'added'|'changed'|'removed',Part[]>&{
-  relations:{added:number;changed:number;removed:number}
+  other?:(Part&{change:"added"|"changed"|"removed"})[]
+  relationDetails?:RelationDetail[]
+  relations:{added:number;changed:number;removed:number;rekeyed?:number}
+  metadata?:{added:number;changed:number;removed:number}
   views?:{id:string;name:string;change:'added'|'changed'|'removed';previousName?:string|null}[]
   preview?:Original[]|null
-  // Transform the mounted model into the selected right-hand draft without opening it.
+  // Substitute only the parts of the selected version that differ from the open file.
   replacement?:{hidden:string[];meshes:Original[]}
 }
 export type Mode='before'|'delta'|'after'
-export type Pair={mark?:string;path:string;mounted:string;before:string;after:string;mode:Mode;only:boolean;diff?:Diff;error?:string}
+export type Pair={history?:boolean;version:number;path:string;mounted:string;before:string;after:string;mode:Mode;only:boolean;diff?:Diff;error?:string;primary?:Diff;relatedRows?:Part[];showRelated?:boolean}
 export const usePair=create<{pair?:Pair}>(()=>({}))
-export function updatePair(change:Partial<Pick<Pair,'only'|'mode'>>){
+export function updatePair(change:Partial<Pick<Pair,'only'|'mode'|'showRelated'>>){
   const {pair}=usePair.getState()
   if(pair)usePair.setState({pair:{...pair,...change}})
 }
-// One mounted document, one frozen delivery. Switching display modes or
-// reopening the review panel must not start another native comparison.
-let loaded:{key:string;result:Promise<Diff>}|undefined
-export function forgetDelivery(){loaded=undefined}
-export function delivery(p:Project,d:DirectDraft){
-  const key=JSON.stringify([p.id,d.id,d.revision?.hash,d.hash])
-  if(loaded?.key===key)return loaded.result
-  const result=api<Diff>('direct/diff',{project:p.id,id:d.id})
-  loaded={key,result}
-  result.catch(()=>{if(loaded?.result===result)loaded=undefined})
-  return result
+export function workingBase(p:Project,d:DirectDraft,head=p.versions.at(-1)){
+  return {survey:p.id,draft:d.id,base:head?.number??0,digest:head?.digest??d.revision?.hash??d.hash,revision:!!d.revision}
 }
 let request:AbortController|undefined
 export function endPair(){
@@ -45,39 +44,50 @@ export function endPair(){
   usePair.setState({pair:undefined})
 }
 export const baseline='@baseline'
-export function options(p:Project,d:DirectDraft) {
-  const drafts=(p.direct??[]).filter(x=>x.id!==d.id&&x.status==='ready'&&x.hash&&x.sourceHash&&x.sourceHash===d.sourceHash)
-  const parent=drafts.find(x=>x.id===d.revision?.id)
-  const frozen=d.revision&&(parent?.hash!==d.revision.hash)
-  const suggested=d.revision?(frozen?baseline:parent!.id):(drafts.find(x=>x.started<=d.started)??drafts.at(-1))?.id
-  return {drafts,frozen,suggested}
+export const working='@working'
+export function comparisonBase(p:Project){
+  return p.versions.at(-1)?.directId??baseline
 }
-export async function compareWith(p:Project,d:DirectDraft,before:string,after=d.id,mark?:string) {
+// The engine preview includes derived meshes (e.g. a wall cut by a door).
+// The engine has already excluded equivalent surfaces. Show related changes by default.
+export function splitPreview(diff:Diff,live:Diff){
+  const direct=new Set([...live.added,...live.changed,...live.removed].flatMap(p=>[p.id,p.focusId]))
+  const relatedRows=diff.changed.filter(p=>p.geometryOnly&&!direct.has(p.id)&&!p.openingValues?.length)
+  if(!relatedRows.length)return {}
+  const derived=new Set(relatedRows.map(p=>p.id))
+  const primary={...diff,changed:diff.changed.filter(p=>!derived.has(p.id)),
+    preview:diff.preview?.filter(p=>!derived.has(p.id))??diff.preview}
+  return {primary,relatedRows,showRelated:true}
+}
+export function renderDiff(pair:Pair){
+  // Full before must show the actual original meshes, even with derived highlights off.
+  return pair.showRelated||pair.mode==='before'&&!pair.only?pair.diff:pair.primary??pair.diff
+}
+export async function compareWith(p:Project,d:DirectDraft,selection?:{before:string;after:string},live?:Diff) {
+  const before=selection?.before??comparisonBase(p)
+  const after=selection?.after??working
+  if(!before||before===after)return
+  if(selection&&![before,after].every(id=>p.versions.some(v=>v.directId===id)))return
   const path=useSession.getState().doc?.path
-  if(!path||useSession.getState().doc?.dirty)return
+  if(!path)return
+  const version=useSession.getState().version
   endPair()
   const controller=request=new AbortController()
-  const pair:Pair={path,mounted:d.id,before,after,only:false,mode:'delta',mark}
+  const pair:Pair={version,path,mounted:d.id,before,after,history:!!selection,only:false,mode:'delta'}
   usePair.setState({pair})
-  showAstra()
+  showChanges()
   try{
-    const ctx=await api<{hash:string}>('direct/context',{project:p.id,id:d.id},controller.signal)
-    if(ctx.hash!==d.hash)throw Error('当前副本有已保存的人工修改，请先将编辑另存为待审稿。')
-    const target=p.direct?.find(x=>x.id===after)
-    if(!target||before===after)throw Error('请选择两份不同的可用稿件。')
-    const read=(left:string,right:string)=>api<Diff>('direct/compare',{project:p.id,before:left,after:right},controller.signal)
-    // A named draft always means its verified delivery, even when it also
-    // happens to be the revision parent. Only @baseline reads base.lapin.
-    const diff={...await (before===baseline?delivery(p,target):read(before,after))}
+    const preview=(head?:Project['versions'][number])=>engine.call<Diff>('project.changes',{
+      path,...workingBase(p,d,head),preview:true})
+    const diff=await (selection?api<Diff>('direct/compare',{project:p.id,before,after},controller.signal):preview())
     controller.signal.throwIfAborted()
-    if(after!==d.id){
-      // B → mounted supplies B's original meshes and identifies the parts
-      // of the mounted model to suppress. A → B alone drives change labels.
-      const right=await read(after,d.id)
-      if(!right.preview)throw Error('目标稿的临时几何超出预览容量，请打开目标稿再对比。')
+    if(selection){
+      const right=await preview(p.versions.find(v=>v.directId===after))
+      if(!right.preview)throw Error('所选版本与当前模型差异过大，无法生成三维预览。')
       diff.replacement={hidden:[...right.added,...right.changed].map(x=>x.id),meshes:right.preview}
     }
-    if(!controller.signal.aborted)usePair.setState({pair:{...pair,diff}})
+    if(selection&&!diff.preview)throw Error('版本差异过大，无法生成三维预览。')
+    if(!controller.signal.aborted)usePair.setState({pair:{...pair,diff,...(live?splitPreview(diff,live):{})}})
   }catch(e){
     if(!controller.signal.aborted)usePair.setState({pair:{...pair,error:e instanceof Error?e.message:'无法比较这两稿。'}})
   }
@@ -109,7 +119,8 @@ export function originals(scene:Scene,items:Original[],diff?:Diff){
   const parts=[...items,...(diff?.replacement?.meshes??[])].map((item,index)=>{
     const g=new BufferGeometry()
     g.setAttribute('position',new Float32BufferAttribute(item.positions,3))
-    g.setIndex(item.indices)
+    // Native previews use LPF1 typed buffers. Three only wraps plain arrays in setIndex.
+    g.setIndex(new Uint32BufferAttribute(item.indices,1))
     const body=new Mesh(g,surface)
     const lines=new LineSegments(new EdgesGeometry(g,20),ink)
     body.raycast=lines.raycast=()=>undefined
@@ -141,9 +152,9 @@ export function originals(scene:Scene,items:Original[],diff?:Diff){
 
 export function Revision3D({scene,canvas,invalidate}:Overlay3DProps) {
   const path=useSession(s=>s.doc?.path)
-  const dirty=useSession(s=>s.doc?.dirty)
+  const version=useSession(s=>s.version)
   const active=useUi(s=>s.view==='3d')
-  const diff=usePair(s=>active&&!dirty&&s.pair?.path===path?s.pair?.diff:undefined)
+  const diff=usePair(s=>active&&s.pair?.version===version&&s.pair.path===path?renderDiff(s.pair):undefined)
   useLayoutEffect(()=>{
     if(!scene||!diff)return
     let frame=0,release:(()=>void)|undefined
@@ -153,7 +164,7 @@ export function Revision3D({scene,canvas,invalidate}:Overlay3DProps) {
       const meshes=originals(scene.current,diff.preview??[],diff)
       const show=()=>{
         const pair=usePair.getState().pair
-        if(pair?.diff!==diff)return
+        if(!pair||renderDiff(pair)!==diff)return
         meshes.display(pair.mode,pair.only)
         if(host)host.dataset.astraCompare=pair.mode
         invalidate?.current?.()
@@ -171,8 +182,9 @@ export function Revision3D({scene,canvas,invalidate}:Overlay3DProps) {
 export function useComparisonLooks(pair?:Pair){
   const nodes=useSession(s=>s.nodes)
   useLayoutEffect(()=>{
-    if(!pair?.diff)return
-    setLooks('astra-compare',comparisonLooks(pair.diff,nodes.keys(),pair.mode,pair.only))
+    const diff=pair&&renderDiff(pair)
+    if(!pair||!diff)return
+    setLooks('astra-compare',comparisonLooks(diff,nodes.keys(),pair.mode,pair.only))
     return ()=>setLooks('astra-compare',{})
   },[pair,nodes])
 }

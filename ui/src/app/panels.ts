@@ -23,7 +23,10 @@ export interface FloatRect { x: number; y: number; w: number; h: number }
 
 export type PropsTab = 'properties' | 'tool' | 'assistant' | 'pinned';
 
+export type WorkspaceTool = 'properties' | 'astra';
 export interface PanelsState {
+  /** Session-only. Never persist a review or a provider across windows. */
+  workspaceTool?: WorkspaceTool;
   browserSide: Side;
   propsSide: Side;
   /** With both panels on one side: the browser's share of its height. */
@@ -227,7 +230,8 @@ export function showOverlay(side: 'browser' | 'props', tab?: PanelTab): void {
 
 /** The right panel on the assistant, tool properties, or back on properties. */
 export function showPropsTab(tab: PropsTab): void {
-  usePanels.setState({ propsTab: tab, propsOpen: true, overlay: null });
+  usePanels.setState({ propsTab: tab, propsOpen: true, overlay: null,
+    workspaceTool: tab === 'assistant' ? 'astra' : 'properties' });
   save();
 }
 

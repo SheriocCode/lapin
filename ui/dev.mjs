@@ -1,6 +1,7 @@
 // Serve React and the Studio API from one loopback origin, with one native editor.
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import { createServer as createVite } from 'vite'
@@ -21,7 +22,7 @@ const origin = 'http://' + host + ':' + port
 const nonce = randomBytes(24).toString('base64')
 let vite
 
-async function dev() {
+export async function startDev(projectStore) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid STUDIO_PORT')
   process.env.VITE_LAPIN_AGENTS = '1'
   process.env.LAPIN_PRODUCT_FILE = join(root, '.artifacts/dev-engine' + slot, 'product.json')
@@ -33,7 +34,7 @@ async function dev() {
     },
     async close() { await vite?.close() },
   }
-  const app = createStudio(port, undefined, ui)
+  const app = createStudio(port, projectStore, ui)
   const { server, store } = app
   // Claim the port before starting a build or writing to the project store.
   // Do not accept commands until the editor and Vite are both ready.
@@ -82,7 +83,7 @@ async function dev() {
   }
 }
 
-dev().catch(error => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) startDev().catch(error => {
   console.error(error.code === 'EADDRINUSE'
     ? origin + ' is already in use. Stop Lapin with pnpm studio:stop before switching modes.'
     : error)

@@ -21,10 +21,10 @@ export const RUN_FACTOR = 3;
 /** Rising and sinking pace (m/s). */
 export const CLIMB_SPEED = 1;
 
-export interface WalkStart { eye: Vec3; yaw: number; pitch: number; name: string; owner?: symbol; station?: { floorZ: number } }
+export interface WalkStart { eye: Vec3; yaw: number; pitch: number; name: string; owner?: symbol; flyFov?: number; station?: { floorZ: number } }
 
 /** Where a walk starts (null: not walking); the 3D view takes it up and clears it when the walk ends. */
-export const useWalk = create<{ start: WalkStart | null; fly: boolean; height: number }>(() => ({ start: null, fly: false, height: EYE_HEIGHT }));
+export const useWalk = create<{ start: WalkStart | null; fly: boolean; height: number; selectionHit?: { start: WalkStart; selection: string[]; point: Vec3 } }>(() => ({ start: null, fly: false, height: EYE_HEIGHT }));
 
 /** A picked floor can be a scan sample without a mesh, or below the active storey.
  * Trust its elevation and stay put until the user explicitly walks. */
@@ -40,7 +40,7 @@ export function adjustEyeHeight(steps: number) {
     : st);
 }
 
-export const exitWalk = () => useWalk.setState({ start: null, fly: false });
+export const exitWalk = () => useWalk.setState({ start: null, fly: false, selectionHit: undefined });
 
 /** Flying (through everything, no gravity) or walking with a body. */
 export const toggleFly = () => useWalk.setState((st) => ({ fly: !st.fly }));

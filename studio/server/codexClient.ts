@@ -40,8 +40,8 @@ export function environment() {
 const disabled = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'hooks', 'multi_agent', 'multi_agent_v2',
   'browser_use', 'computer_use', 'code_mode', 'image_generation', 'view_image', 'memories', 'remote_plugin',
   'skill_mcp_dependency_install', 'tool_suggest', 'auth_elicitation']
-const args = ['app-server', '--listen', 'stdio://', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0',
-  '-c', 'features.skip_host_skill_discovery=true', ...disabled.flatMap(key => ['-c', 'features.' + key + '=false'])]
+const serverArgs = (project:boolean)=>['app-server', '--listen', 'stdio://', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0',
+  '-c', 'features.skip_host_skill_discovery=true', ...disabled.filter(key=>!project||!['shell_tool','unified_exec'].includes(key)).flatMap(key => ['-c', 'features.' + key + '=false'])]
 
 type Pending = {
   method: string
@@ -72,8 +72,10 @@ export class CodexClient {
   private mcp?: Record<string, { enabled: boolean }>
   private closed = false
 
+  private readonly project:boolean
   constructor(cwd: string, onEvent: (method: string, params: any) => void,
-    onTool: (params: any, attach?: (uri:string)=>void) => Promise<string>, onExit: (error: Error) => void) {
+    onTool: (params: any, attach?: (uri:string)=>void) => Promise<string>, onExit: (error: Error) => void,project=false) {
+    this.project=project
     this.cwd = cwd
     this.onEvent = onEvent
     this.onTool = onTool
@@ -84,7 +86,7 @@ export class CodexClient {
     if (this.child || this.closed) throw new Problem('不可重复启动 Codex 会话。', 409)
     const path = findCodex()
     if (!path) throw new Problem('找不到 Codex CLI，请安装或设置 STUDIO_CODEX_BIN。', 503)
-    const child = this.child = childProcess.spawn(path, args, {
+    const child = this.child = childProcess.spawn(path, serverArgs(this.project), {
       cwd: this.cwd, env: environment(), windowsHide: true, stdio: 'pipe',
     })
     const failed = () => this.finish(new Problem('Codex 进程已断开，请检查本机安装和登录状态。', 503))
@@ -119,10 +121,12 @@ export class CodexClient {
     if (!this.child || this.closed) throw new Problem('Codex 未连接。', 503)
     if (method === 'thread/start' || method === 'thread/resume') {
       if (!this.mcp) throw new Problem('Codex 尚未初始化。', 503)
-      params = { ...params, cwd: this.cwd, sandbox: 'read-only', approvalPolicy: 'never',
-        config: { mcp_servers: this.mcp }, ...(method === 'thread/start' ? { environments: [] } : {}) }
+      params = { ...params, cwd: this.cwd, sandbox: this.project?'workspace-write':'read-only', approvalPolicy: 'never',
+        config: { mcp_servers: this.mcp, ...(this.project?{windows:{sandbox:'elevated'}}:{}) }, ...(!this.project&&method === 'thread/start' ? { environments: [] } : {}) }
     } else if (method === 'turn/start') {
-      params = { ...params, environments: [], approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false } }
+      params = { ...params, ...(!this.project?{environments:[]}:{ }), approvalPolicy: 'never',
+        sandboxPolicy: this.project?{type:'workspaceWrite',writableRoots:[this.cwd],networkAccess:false,
+          excludeTmpdirEnvVar:true,excludeSlashTmp:true}:{ type: 'readOnly', networkAccess: false } }
     }
     const id = ++this.serial
     return new Promise<T>((resolve, reject) => {

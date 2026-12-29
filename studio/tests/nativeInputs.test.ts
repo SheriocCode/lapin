@@ -117,9 +117,9 @@ test('two synthetic scans produce distinct native walls that survive reopen and 
     assert.equal(saved.goal,goal)
     assert.deepEqual(saved.inputSnapshot,JSON.parse(JSON.stringify(set)))
     assert.equal(saved.hash,hash)
-    assert.throws(()=>revisionInput(store,project,{id,hash,view:'3d',selection:[]},saved.sourceHash!),/请先打开/)
+    assert.throws(()=>revisionInput(store,project,{id,hash,view:'3d',selection:[]}),/请先打开/)
     const work=directCopy(store,project,id)!
-    assert.throws(()=>revisionInput(store,project,{id,hash,view:'3d',selection:[]},saved.sourceHash!),/多源/)
+    assert.equal(revisionInput(store,project,{id,hash,view:'3d',selection:[]}).parent.id,id)
     assert.equal(digestFile(work),hash)
     await command(url,'project.open',{path:work})
     await command(url,'doc.execute',{command:'architecture.setWallReferenceLength',args:{id:items[0].element,length:4}})

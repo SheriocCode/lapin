@@ -7,6 +7,10 @@
   "scripts": {
     "setup": "pnpm install && pnpm build:engine",
     "build:engine": "dotnet build engine/Lapin.slnx -v q -nologo",
+    "studio:package": "node studio/package.mjs",
+    "studio:desktop": "node studio/desktop.mjs",
+    "project:migrate": "node --experimental-strip-types studio/migrate.mjs",
+    "project": "node --experimental-strip-types studio/project.mjs",
     "dev": "node --experimental-strip-types ui/dev.mjs",
     "dev:core": "node scripts/dev.mjs",
     "studio": "node studio/launch.mjs start",

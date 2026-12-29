@@ -470,7 +470,7 @@ public sealed partial class ProjectFiles(Func<Session, string, Diff> open, Actio
         }
         var x = Side(a);
         var y = Side(b);
-        var diff = ModelCompare.Compare(x.Entities, x.Relations, y.Entities, y.Relations);
+        var diff = ModelCompare.Compare(x.Entities, x.Relations, y.Entities, y.Relations, review: true);
         var parts = ModelCompare.Parts(x.Manifest, y.Manifest);
         static JsonArray Changes(IEnumerable<EntityChange> list) => new(list.Select(c => (JsonNode)new JsonObject
         {
@@ -481,7 +481,7 @@ public sealed partial class ProjectFiles(Func<Session, string, Diff> open, Actio
         {
             ["a"] = x.Label, ["b"] = y.Label, ["same"] = !diff.Any,
             ["entities"] = new JsonObject { ["added"] = Changes(diff.Added), ["removed"] = Changes(diff.Removed), ["changed"] = Changes(diff.Changed) },
-            ["relations"] = new JsonObject { ["added"] = diff.RelationsAdded, ["removed"] = diff.RelationsRemoved, ["changed"] = diff.RelationsChanged },
+            ["relations"] = new JsonObject { ["added"] = diff.RelationsAdded, ["removed"] = diff.RelationsRemoved, ["changed"] = diff.RelationsChanged, ["rekeyed"] = diff.RelationsRekeyed },
             ["parts"] = new JsonObject
             {
                 ["added"] = new JsonArray(parts.Added.Select(s => (JsonNode)s).ToArray()), ["removed"] = new JsonArray(parts.Removed.Select(s => (JsonNode)s).ToArray()),
@@ -1168,6 +1168,9 @@ public sealed partial class EngineDispatcher(Session session, ProjectFiles files
             case "doc.redo": return (null, session.Redo(session.Author, StepCount()));
             // The caller's own undo and redo steps by name, most recent first ({max}, default 100): {undo: [{label, at}], redo, undoCount, redoCount, limit}.
             case "doc.history": return (UndoHistory(), null);
+            case "project.astra": return AstraOperation(p);
+            case "project.changes": return (WorkingChanges(p), null);
+            case "project.restoreElement": return (null, RestoreElement(p));
             // How many steps undo keeps (Preferences → General → Undo; 0: every one, the default): {limit} sets it; and the memory
             // they may hold, {budgetMb} (decision 4347: 64 MB by default, 0 for no limit); the host's alone. Both are answered.
             case "doc.undoLimit":

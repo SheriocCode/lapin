@@ -3,11 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test,after } from 'node:test'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { CodexClient } from '../server/codexClient.ts'
 
 const dir=mkdtempSync(join(tmpdir(),'lapin-codex-test-'))
 process.env.LAPIN_STUDIO_HOME=dir
-const {conversation,codexControl,codexBusy,codexModel,validateMove}=await import('../server/codex.ts')
+const {streamAstra}=await import('../server/astraStream.ts')
+const {runCodex,conversation,codexControl,codexBusy,codexModel,validateMove}=await import('../server/codex.ts')
 after(()=>rmSync(dir,{recursive:true,force:true}))
 const scope='b'.repeat(64)
 const req={scope,allowRemote:true,prompt:'检查选择'}
@@ -131,4 +134,73 @@ test('Wall displacement is finite and bounded in millimetres',()=>{
     assert.throws(()=>validateMove({id:'wall',dxMm,dyMm}))
   }
   assert.deepEqual(validateMove({id:'W7',dxMm:-100,dyMm:0,command:'save'}),{id:'W7',dxMm:-100,dyMm:0})
+})
+
+test('Astra streams public text and operations before completion, without command payloads',async t=>{
+  let release!:()=>void
+  const pause=new Promise<void>(resolve=>{release=resolve})
+  const server=createServer((_,res)=>{
+    void streamAstra(res,new AbortController().signal,async run=>{
+      await run({key:'progress',instructions:'',prompt:'test',tools:[],call:async()=>''})
+    },o=>runCodex(o,Fake))
+    setImmediate(async()=>{
+      const c=Fake.live
+      c.event('turn/started',{...identity,turn:{id:identity.turnId}})
+      c.event('item/agentMessage/delta',{...identity,itemId:'a',delta:'检查'})
+      c.event('item/started',{...identity,item:{type:'commandExecution',command:'private'}})
+      c.event('item/completed',{...identity,item:{type:'commandExecution',aggregatedOutput:'private',exitCode:0}})
+      c.event('item/completed',{...identity,item:{type:'reasoning',text:'private'}})
+      await pause
+      c.event('item/completed',{...identity,item:{id:'a',type:'agentMessage',text:'检查完成'}})
+      c.event('turn/completed',{...identity,turn:{id:identity.turnId,status:'completed'}})
+    })
+  })
+  server.listen(0,'127.0.0.1')
+  t.after(()=>{release();server.closeAllConnections();server.close()})
+  await once(server,'listening')
+  const addr=server.address()
+  assert.ok(addr&&typeof addr!=='string')
+  const response=await fetch('http://127.0.0.1:'+addr.port,{signal:AbortSignal.timeout(5000)})
+  const reader=response.body!.getReader()
+  let raw=''
+  const decoder=new TextDecoder()
+  while(true){
+    const {done,value}=await reader.read()
+    if(done)break
+    raw+=decoder.decode(value,{stream:true})
+    if(raw.includes('命令执行完成')){
+      assert.match(raw,/检查/)
+      release()
+    }
+  }
+  assert.doesNotMatch(raw,/private/)
+  const frames=raw.trim().split('\n').map(line=>JSON.parse(line))
+  assert.equal(frames.map(f=>f.delta).join(''),'检查完成')
+  assert.ok(frames.some(f=>f.actions===1))
+  assert.deepEqual(frames.at(-1),{done:true})
+})
+
+test('project stream exposes only public messages and filtered command records with stable slots',async()=>{
+  const {capture}=await import('../server/astraProcess.ts')
+  const frames:unknown[]=[]
+  const log=capture(dir,undefined,f=>frames.push(f))
+  const run=runCodex({key:'public-events',prompt:'synthetic',instructions:'',tools:[],call:async()=>'',
+    message:log.message,event:log.event},Fake)
+  await new Promise(resolve=>setImmediate(resolve))
+  const client=Fake.live
+  const item={id:'cmd',type:'commandExecution',command:'python check.py'}
+  client.event('item/agentMessage/delta',{...identity,itemId:'initial',delta:'检查'})
+  client.event('item/completed',{...identity,item:{type:'reasoning',id:'x',text:'private'}})
+  client.event('item/started',{...identity,item})
+  client.event('item/completed',{...identity,turnId:'other',item:{...item,aggregatedOutput:'private'}})
+  client.event('item/commandExecution/outputDelta',{...identity,itemId:'cmd',delta:'count=5\ntoken=private\n'})
+  client.event('item/completed',{...identity,item:{...item,exitCode:0,durationMs:42}})
+  client.event('item/completed',{...identity,item:{id:'initial',type:'agentMessage',text:'先检查点数'}})
+  client.completeTurn()
+  const result=await run
+  const trace=log.finish('done')
+  assert.equal(result.answer,'先检查点数\n\n检查完毕')
+  assert.deepEqual(trace.steps.map(s=>s.kind),['message','command','message'])
+  assert.doesNotMatch(JSON.stringify(frames),/private|reasoning/)
+  assert.match(JSON.stringify(frames),/count=5/)
 })

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, renameSync } from 'node:fs'
-import { withStudio, scanTool } from './browser.mjs'
+import { join } from 'node:path'
+import { closeSync, openSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { openCodex, withStudio } from './browser.mjs'
 
 test('multiple scans share a native view and never replace the original project input', {timeout:150000},async()=>{
   await withStudio(async({browser,origin,store,project,source,home})=>{
@@ -19,12 +20,22 @@ test('multiple scans share a native view and never replace the original project 
     const a=file('west.xyz',-5,11000),b=file('east.xyz',5,13000)
     const points=async n=>page.locator('[data-direct-cloud="'+n+'"]').first().waitFor({timeout:35000})
     await points(project.scan.samples)
+    async function historyScope(){
+      const [request]=await Promise.all([page.waitForRequest('**/api/codex/history',{timeout:8000}),openCodex(page)])
+      const scope=request.postDataJSON().scope
+      assert.ok(scope)
+      return scope
+    }
+    const firstScope=await historyScope()
+    const question=page.getByLabel('给 Codex 的指令')
+    await question.fill('只查看第一组的点云')
+    await page.getByLabel('协作方式').selectOption('commission')
     const left=page.locator('[data-agent-dock=browser]')
     const tree=left.locator('.astra-sources')
     const dialog=page.getByRole('dialog')
     const picker=dialog.locator('input[type=file]')
-    await scanTool(page,'sources')
-    await left.getByRole('button',{name:'新建项目',exact:true}).click()
+    const tab=name=>left.getByRole('tab',{name,exact:true}).click()
+    await left.getByRole('button',{name:'导入点云',exact:true}).click()
     await picker.setInputFiles([a,b])
     await dialog.getByRole('textbox',{name:'项目名称'}).fill('合成双区')
     await dialog.getByText('east.xyz',{exact:true}).click()
@@ -45,6 +56,9 @@ test('multiple scans share a native view and never replace the original project 
     await create.click()
     await points(24000)
     assert.equal(store.data.projects.length,2)
+    assert.notEqual(await historyScope(),firstScope)
+    assert.equal(await question.inputValue(),'')
+    await page.getByLabel('协作方式').selectOption('commission')
     const p=store.data.projects[1]
     assert.equal(p.name,'合成双区')
     assert.equal(p.file,b.name)
@@ -52,6 +66,7 @@ test('multiple scans share a native view and never replace the original project 
     const main=store.source(p)
     assert.deepEqual(readFileSync(main),b.buffer)
     assert.equal(new URL(page.url()).searchParams.get('project'),p.id)
+    await tab('楼层与点云')
     await tree.getByRole('button',{name:'单独显示 west.xyz'}).click()
     await points(11000)
     await tree.getByRole('button',{name:'单独显示 west.xyz'}).click()
@@ -60,6 +75,7 @@ test('multiple scans share a native view and never replace the original project 
     await points(13000)
     await tree.getByTitle('定位 west.xyz').click()
     await points(24000)
+    await tab('工程')
     await left.getByTitle('追加点云').click()
     assert.equal(await dialog.getByLabel('导入到').inputValue(),p.id)
     await picker.setInputFiles([{...a,name:'copy.xyz'},file('north.xyz',12,9000)])
@@ -74,15 +90,19 @@ test('multiple scans share a native view and never replace the original project 
     const options=page.locator('.astra-cloud-options .astra-sources')
     assert.equal(await options.count(),0)
     await page.getByRole('button',{name:'点云显示设置',exact:true}).click()
+    await tab('楼层与点云')
     await tree.getByText('north.xyz',{exact:true}).waitFor()
     assert.ok(await tree.evaluate(element=>element.scrollWidth<=element.clientWidth))
+    await tab('工程')
     await left.getByTitle('追加点云').click()
     await picker.setInputFiles([{name:'bad.xyz',mimeType:'application/octet-stream',buffer:Buffer.from('broken')}])
     await dialog.getByText('追加 1 份点云').click()
+    await tab('楼层与点云')
     await tree.getByTitle('重新索引').waitFor({timeout:35000})
     await points(33000)
     assert.ok(p.references.at(-1).error)
     assert.equal(p.error,undefined)
+    await tab('工程')
     await left.getByTitle('管理点云资料').click()
     const library=page.locator('.ls-library')
     await library.getByLabel('勾选 west.xyz').check()
@@ -134,9 +154,18 @@ test('multiple scans share a native view and never replace the original project 
     await reconnect.setInputFiles({...b,name:'west.xyz'})
     await library.getByRole('alert').filter({hasText:'文件内容'}).waitFor()
     assert.equal(west.available,false)
-    await reconnect.setInputFiles({...a,name:'same-data.xyz'})
-    await library.getByText('已核对文件内容',{exact:false}).waitFor()
-    await points(33000)
+    // Hold the previous viewport response open throughout the rebuild.
+    const preview=join(store.previewDir(p,west),'cloud.bin')
+    const reader=openSync(preview,'r')
+    try {
+      await reconnect.setInputFiles({...a,name:'same-data.xyz'})
+      await library.getByText('已核对文件内容',{exact:false}).waitFor()
+      await points(33000)
+      const next=join(store.previewDir(p,west),'cloud.bin')
+      assert.notEqual(next,preview)
+      assert.equal(statSync(next).size,11000*16)
+      assert.equal(readFileSync(reader).length,11000*16)
+    } finally { closeSync(reader) }
     assert.equal(west.label,'西侧补扫')
     assert.deepEqual(readFileSync(original+'.moved'),a.buffer)
     assert.equal(store.source(p),main)

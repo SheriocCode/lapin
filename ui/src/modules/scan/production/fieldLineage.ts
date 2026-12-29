@@ -23,9 +23,3 @@ export function pendingDrafts(p:Project){
   const parents=new Set(drafts.map(d=>d.revision?.id))
   return drafts.filter(d=>!d.review&&!parents.has(d.id))
 }
-
-export function projectSummary(p:Project){
-  const pending=pendingDrafts(p)
-  const issues=pending.reduce((n,d)=>n+issueCount(d),0)
-  return {pending:pending.length,issues,latest:p.direct?.find(d=>d.status==='ready')}
-}

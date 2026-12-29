@@ -1,5 +1,7 @@
 /** The start screen, Atrium's way: the actions on the left; unsaved work to bring back, the templates to start from (decision 261) and the recent projects on the right. */
 
+import { StudioLibrary } from './StudioLibrary';
+import { desktop, hasWorkspace, homeLibrary, managedDocument } from '../app/studioRecent';
 import { confirmAction } from './prompts';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CloudDownload, Feather, FileBox, FilePlus2, FolderOpen, Globe, History, LayoutTemplate, Server, Trash2, Users, X } from 'lucide-react';
@@ -55,7 +57,7 @@ function LocalStart({ cde }: { cde: boolean }) {
   const connected = useSession((s) => s.connected);
   const doc = useSession((s) => s.doc);
   const [work, setWork] = useState<RecoverableWork[]>([]);
-  const [recent, setRecent] = useState(recentProjects);
+  const [recent, setRecent] = useState(() => recentProjects().filter(p => !managedDocument(p)));
   useEffect(() => { if (connected) { void listRecovery().then(setWork); void refreshTemplates(); } }, [connected]);
   // The user's own project templates (decision 470), and the one File → New starts from.
   const saved = useTemplates((s) => s.list);
@@ -66,23 +68,30 @@ function LocalStart({ cde }: { cde: boolean }) {
     try { await startFromTemplate(id); await applyNewProjectStandard(); enter(); } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
   };
   // A project is open behind this screen: its button comes first, and Escape goes back to it too (app/keys.ts).
-  const open = Boolean(doc && (doc.path || doc.canUndo));
+  const entered = useUi((s) => s.enteredWorkspace);
+  const open = hasWorkspace(doc, entered);
   const back = () => useUi.setState({ screen: 'workspace' });
   const joining = useUi((s) => s.dialog === 'join');
   const cloning = useUi((s) => s.dialog === 'remoteClone');
   const optimizing = useUi((s) => s.dialog === 'optimizeIfc');
   // The interface style, offered once to a new profile (issue #112): never over another dialog, never in the guide's scenes.
   const styling = useUi((s) => s.dialog === 'interfaceStyle');
-  useEffect(() => { if (shouldAskInterfaceStyle() && !useUi.getState().dialog) useUi.setState({ dialog: 'interfaceStyle' }); }, []);
+  useEffect(() => { if (!homeLibrary && shouldAskInterfaceStyle() && !useUi.getState().dialog) useUi.setState({ dialog: 'interfaceStyle' }); }, []);
   return (
     <div className="start">
       <section className="start-left">
         <h1 className="start-brand"><BrandName big /></h1>
         <p className="muted">{tagline()}</p>
-        {open && <button type="button" className="btn primary big" data-start="back" onClick={back}><ArrowLeft size={18} /><span data-no-i18n>{doc?.path ? t('Back to {name}').replace('{name}', projectTitle(doc.path)) : t('Back to the new project')}</span></button>}
+        {open && <button type="button" className="btn primary big" data-start="back" onClick={back}><ArrowLeft size={18} /><span data-no-i18n>{desktop ? t('Back to {name}').replace('{name}', desktop.name) : doc?.path ? t('Back to {name}').replace('{name}', projectTitle(doc.path)) : t('Back to the new project')}</span></button>}
         <button type="button" className={`btn big${open ? '' : ' primary'}`} disabled={!connected} onClick={() => void newProject()}><FilePlus2 size={18} />New project</button>
         <MaterialStandardChoice />
         {agentsEnabled && <button type="button" className="btn big" data-start="scan" disabled={!connected} onClick={() => {
+          if (homeLibrary) {
+            const library = document.getElementById('studio-library');
+            library?.scrollIntoView({block:'nearest'});
+            library?.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+            return;
+          }
           if (open) back(); else enter();
           showScan();
         }}><ScanLine size={18} />Scan2BIM · 点云任务</button>}
@@ -127,6 +136,7 @@ function LocalStart({ cde }: { cde: boolean }) {
             ))}
           </div>
         </>}
+        {homeLibrary && <StudioLibrary hasWorkspace={open} onResume={back} initial={homeLibrary} choices={templates()} connected={connected}/>}
         {work.length > 0 && (
           <>
             <p className="eyebrow">Unsaved work</p>
@@ -154,7 +164,7 @@ function LocalStart({ cde }: { cde: boolean }) {
                 <span className="muted small">{path}</span>
               </span>
             </button>
-            <button type="button" className="icon" title="Remove from the list" aria-label="Remove from the list" data-testid="recent-remove" onClick={() => { forgetRecent(path); setRecent(recentProjects()); }}><X size={14} /></button>
+            <button type="button" className="icon" title="Remove from the list" aria-label="Remove from the list" data-testid="recent-remove" onClick={() => { forgetRecent(path); setRecent(recent.filter(p => p !== path)); }}><X size={14} /></button>
           </div>
         ))}
       </section>

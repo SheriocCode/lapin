@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {copyFileSync,mkdirSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import test from 'node:test'
-import {scanTool,withStudio} from './browser.mjs'
+import {openCodex,withStudio} from './browser.mjs'
 import {offsetRoom} from './offsetRoom.mjs'
 
 test('Codex tools measure a real selected wall before and after an approved edit, preserving the draft', {timeout:180000},async()=>{
@@ -62,7 +62,7 @@ test('Codex tools measure a real selected wall before and after an approved edit
     await page.locator('.astra-targets button').click()
     const local=page.locator('.ls-section-editor')
     await page.waitForFunction(()=>Number(document.querySelector('[data-testid="view3d"]')?.dataset.cloudPoints)>0)
-    await scanTool(page,'ask')
+    await openCodex(page)
     const panel=page.locator('.ls-codex')
     await panel.getByRole('button',{name:'本机剖面'}).click()
     await panel.getByRole('button',{name:'横切墙'}).click()

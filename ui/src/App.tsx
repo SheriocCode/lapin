@@ -7,7 +7,7 @@
 import { useDialogLayer } from './shell/Dialog';
 import { UndoHistoryMenu } from './shell/UndoHistoryMenu';
 import { create } from 'zustand';
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import { AppWindow, Bot, Pencil, Box, Columns2, Footprints, Ruler, FolderTree, Layers, ListTree, PanelLeftOpen, PanelRightOpen, Rows2, SlidersHorizontal, Volume2, X } from 'lucide-react';
 import { RibbonRail, FloatingToolbar, SuggestNearCursor } from './shell/RibbonRail';
 import { placeOf, useRibbonDock } from './app/ribbonDock';
@@ -89,7 +89,7 @@ import { ScheduleView } from './viewport/ScheduleView';
 import { GuestBar, JoinDialog, JoinGate, PresenceReporter, ShareDialog } from './shell/Sharing';
 import { isGuest } from './engine/share';
 import { AgentBar, AgentDock, ScanWorkspace } from './modules/scan/agentSlots';
-import { agentsEnabled, scanColumns } from './modules/scan/agentState';
+import { AgentContext, agentsEnabled, scanColumns } from './modules/scan/agentState';
 import { connect } from './engine/session';
 import { dropPackage, packageOf } from './platform/extensions/sideload';
 import { AskBox } from './shell/AskBox';
@@ -140,16 +140,17 @@ function BrowserPanel() {
 
 /** The right side: properties, Tool Properties (opens automatically when a tool is active), and on desktop the assistant. */
 function RightPanel() {
-  return <AgentDock side="right"><NativeRightPanel /></AgentDock>;
+  const workspace = useContext(AgentContext);
+  return <AgentDock side="right"><NativeRightPanel integrated={!!workspace} /></AgentDock>;
 }
 
-function NativeRightPanel() {
-  const tab = usePanels((p) => p.propsTab ?? 'properties');
+function NativeRightPanel({integrated}:{integrated:boolean}) {
+  const tab = usePanels((p) => integrated && p.propsTab === 'assistant' ? 'properties' : p.propsTab ?? 'properties');
   const toolId = useUi((s) => s.tool);
   const tool = findTool(toolId);
   const hasToolProps = !!(tool && (tool.typed || tool.options || tool.properties));
   useEffect(() => { syncToolPropsTab(hasToolProps); }, [hasToolProps]);
-  const hasAssistant = !!(AssistantPanel && assistantAvailable());
+  const hasAssistant = !integrated && !!(AssistantPanel && assistantAvailable());
   const pinned = usePinned((s) => s.id);
   if (!hasAssistant && !hasToolProps && tab !== 'tool' && !pinned) return <PropertiesPanel />;
   return (
@@ -455,6 +456,7 @@ function ErrorBox({ error }: { error: string }) {
 function PaneBody({ i }: { i: number }) {
   const view = useUi((s) => s.panes[i]?.view);
   const active = useUi((s) => s.pane === i);
+  const walking = useWalk((s) => s.start !== null) && view === '3d';
   const error = useSession((s) => s.error);
   const viewTheme = useViewTheme();
   // The drawing areas wear the viewport theme (Preferences → General); tables (schedules, Gantt, estimate) stay with the panels.
@@ -468,7 +470,7 @@ function PaneBody({ i }: { i: number }) {
           {view === 'plan' ? <PlanView /> : view === 'drawing' ? <DrawingView /> : view === 'sheet' ? <SheetView /> : view === 'schedule' ? <ScheduleView /> : view && view !== '3d' && ModuleView(view) ? <ModuleViewBody kind={view} /> : <Viewport3D />}
           {/* The Gantt and the estimate are tables with their own toolbar: no HUD, quick tools or selection card over them. */}
           {active && !isTableView(view) && <ViewportHud />}
-          {active && !isTableView(view) && <SelectionCard />}
+          {active && !walking && !isTableView(view) && <SelectionCard />}
           {active && !isTableView(view) && <TabHoldList />}
           {active && !isTableView(view) && overlays().map((Overlay, k) => <PartBoundary key={k} part={Overlay.displayName ?? Overlay.name ?? 'Overlay'} overlay><Overlay /></PartBoundary>)}
           {active && error && <ErrorBox error={error} />}
@@ -635,6 +637,7 @@ function PanelOverlay() {
     window.addEventListener('keydown', esc);
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc); };
   }, [overlay]);
+  const workspace = useContext(AgentContext);
   if (!overlay) return null;
   const browser = overlay.side === 'browser';
   const at = browser ? browserSide : propsSide;
@@ -642,7 +645,7 @@ function PanelOverlay() {
   return (
     <div ref={ref} className={`panel-overlay side ${at}`} style={at === 'left' ? { left: inset, width } : { right: inset, width }}>
       <PanelFold side={overlay.side} at={at} overlay />
-      {browser && ScopeBrowser ? <ScopeBrowser /> : browser ? <ProjectBrowser key={overlay.tab ?? "project"} show={overlay.tab === 'assistant' ? undefined : overlay.tab} /> : <PropertiesPanel />}
+      {browser && ScopeBrowser ? <ScopeBrowser /> : workspace && !overlay.tab ? (browser ? <BrowserPanel /> : <RightPanel />) : browser ? <ProjectBrowser key={overlay.tab ?? "project"} show={overlay.tab === 'assistant' ? undefined : overlay.tab} /> : <PropertiesPanel />}
     </div>
   );
 }

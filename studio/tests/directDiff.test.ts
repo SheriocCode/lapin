@@ -47,7 +47,7 @@ test('comparison refuses unbound, stale, altered and linked snapshots before ope
   await assert.rejects(compare,/已变化/)
 })
 
-test('draft comparisons require two distinct ready deliveries bound to the same project and scan',async t=>{
+test('draft comparisons require two distinct ready deliveries bound to the same project even if the scan selection differs',async t=>{
   const {store,p,draft,dir,after}=fixture(t)
   writeFileSync(after,'delivery')
   draft.hash=digestFile(after)
@@ -64,8 +64,6 @@ test('draft comparisons require two distinct ready deliveries bound to the same 
   other.sourceHash=undefined
   await assert.rejects(compare,/本项目/)
   other.sourceHash=draft.hash
-  await assert.rejects(compare,/点云不同/)
-  other.sourceHash=draft.sourceHash
   const second=join(dir,'..',other.id)
   mkdirSync(second)
   writeFileSync(join(second,'draft.lapin'),'changed')
@@ -100,17 +98,31 @@ test('native comparison finds a wall changed by an opening, without reading or c
   const exec=(command:string,args:object)=>({method:'doc.execute',params:{command,args}})
   const wall=(x:number)=>exec('architecture.addWall',{x1:x,y1:0,x2:x,y2:6,height:3,join:false})
   const section=(name:string)=>exec('view.create',{kind:'section',name,start:[0,0],end:[8,0],depth:4})
-  const [wallId,deleted,edited,oldView,renamed]=create(before,[wall(0),wall(8),wall(12),section('原剖面'),section('剖面 A')])
+  // The column crosses one wall. Its removal must expose real wall geometry.
+  const [wallId,deleted,edited,oldView,renamed,cutWall,column]=create(before,[
+    wall(0),wall(8),wall(12),section('原剖面'),section('剖面 A'),
+    wall(16),exec('structure.addColumn',{x:16,y:3,height:3})])
   const [added,newView]=create(after,[wall(4),section('新剖面'),exec('element.delete',{ids:[oldView]}),
     exec('element.rename',{id:renamed,name:'剖面 B'}),exec('architecture.addWallOpening',{wallId,along:2,width:1,height:2}),
-    exec('element.delete',{ids:[deleted]}),exec('architecture.updateWall',{id:edited,height:3.5})],before)
+    exec('element.delete',{ids:[deleted,column]}),exec('architecture.updateWall',{id:edited,height:3.5})],before)
   bind()
   const result=await compare()
   assert.ok(result.added.some(item=>item.id===added && item.type==='IfcWall'))
   assert.ok(result.changed.some(item=>item.id===wallId && item.geometryOnly))
   assert.ok(result.changed.some(item=>item.id===edited && !item.geometryOnly))
-  assert.deepEqual(result.removed.map(item=>item.id),[deleted])
+  assert.ok(result.changed.some(item=>item.id===cutWall && item.geometryOnly))
+  assert.deepEqual(result.removed.map(item=>item.id).sort(),[deleted,column].sort())
   assert.ok(result.relations.added>0)
+  for(const [kind,count] of Object.entries(result.relations)){
+    assert.equal(result.relationDetails.filter(row=>row.kind===kind).length,count)
+  }
+  const membership=result.relationDetails.find(row=>row.before?.type==='IfcRelContainedInSpatialStructure' &&
+    row.before.related.some(item=>item.id===column))!
+  assert.ok(membership)
+  assert.equal(membership.kind,'changed')
+  assert.ok(!membership.before!.related.some(item=>item.id===wallId))
+  assert.ok(membership.after!.related.some(item=>item.id===added))
+  assert.ok(membership.before!.related.some(item=>item.id===column&&item.type==='IfcColumn'))
   assert.ok(result.views.some(v=>v.id===renamed && v.change==='changed' && v.previousName==='剖面 A' && v.name==='剖面 B'))
   assert.ok(result.views.some(v=>v.id===newView && v.change==='added' && v.name==='新剖面'))
   assert.ok(result.views.some(v=>v.id===oldView && v.change==='removed' && v.name==='原剖面'))
@@ -123,6 +135,7 @@ test('native comparison finds a wall changed by an opening, without reading or c
     assert.ok(result.preview)
     const ids=result.preview.map(mesh=>mesh.id)
     assert.ok(ids.includes(deleted)&&ids.includes(edited)&&ids.includes(wallId))
+    assert.ok(ids.includes(cutWall)&&ids.includes(column))
     assert.ok(!ids.includes(added))
     const old=result.preview.find(mesh=>mesh.id===edited)!
     assert.ok(old.indices.length>0&&old.indices.every(i=>i>=0&&i*3<old.positions.length))

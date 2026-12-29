@@ -3,12 +3,17 @@ import type { ChildProcess } from 'node:child_process'
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import { cloudCache, home, root } from '../server/native.ts'
+import { cloudCache, home, root, bundled, dotnet, packaged } from '../server/native.ts'
 import { Problem } from '../server/policy.ts'
 import { digestFile } from '../server/store.ts'
 
 // Resolve the matching set as a unit. Never combine the modules from one engine with the other's host.
 export function deployment() {
+  if(packaged){
+    const host=join(root,'engine/host/Lapin.Host.dll'), product=join(root,'engine/product.json'), modules=join(root,'engine/modules')
+    if([host,product,...['architecture','structure','scan'].map(m=>join(modules,m,'module.json'))].every(f=>existsSync(f)))return {host,product,modules}
+    return
+  }
   const slot=process.env.LAPIN_DEV_SLOT || ''
   if(!/^\d{0,5}$/.test(slot))return
   for (const config of process.env.LAPIN_STUDIO_DEV==='1'?['StudioDev'+slot]:['Studio', 'Release']) {
@@ -20,8 +25,6 @@ export function deployment() {
       .every(f => existsSync(f))) return { host, product, modules }
   }
 }
-const sdk = join(root, '../tools/dotnet')
-const dotnet = join(sdk, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet')
 type Active = {url:string; process:ChildProcess}
 let session: Promise<Active> | undefined
 
@@ -51,7 +54,7 @@ function reservePort() {
   })
 }
 
-async function rpc<T>(url: string, method: 'doc.snapshot', params: Record<string,string> = {}) {
+async function rpc<T>(url: string, method: 'doc.nodes', params: Record<string,string> = {}) {
   const ws = new WebSocket(url)
   ws.binaryType = 'arraybuffer'
   let timer: NodeJS.Timeout | undefined
@@ -103,11 +106,11 @@ async function start():Promise<Active> {
   const userDir=process.env.LAPIN_USER_DIR || join(home,'user')
   mkdirSync(userDir, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...process.env, LAPIN_POINTCLOUD_CACHE: cloudCache,
-    DOTNET_CLI_TELEMETRY_OPTOUT: '1', ...(existsSync(dotnet) ? { DOTNET_ROOT: sdk } : {}) }
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1', ...(existsSync(dotnet) ? { DOTNET_ROOT: bundled } : {}) }
   for (const key of Object.keys(env)) if (/token|credential|api.?key|secret|password/i.test(key)) delete env[key]
   const port = await reservePort()
   const url = 'ws://127.0.0.1:' + port + '/ws'
-  const child = spawn(existsSync(dotnet) ? dotnet : 'dotnet', [
+  const child = spawn(packaged || existsSync(dotnet) ? dotnet : 'dotnet', [
     host, '--product', product, '--modules-dir', modules, '--user-dir', userDir,
     '--port', String(port), '--parent-pid', String(process.pid),
   ], { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -141,12 +144,12 @@ export async function engineAddress() {
 
 // Use only the document already open in this host. No path comes from the
 // review request and looking up the document must never launch a new editor.
-export async function savedProjectSnapshot(): Promise<{path:string; digest:string; file:string}> {
+export async function savedProjectSnapshot(workspace = home): Promise<{path:string; digest:string; file:string}> {
   const current = session
   if (!current) throw new Problem('请先在 Lapin 中打开已保存的工程。', 409)
   try {
     const { url } = await current
-    const { state } = await rpc<{state:{path:string|null; dirty:boolean}}>(url, 'doc.snapshot')
+    const { state } = await rpc<{state:{path:string|null; dirty:boolean}}>(url, 'doc.nodes')
     if (session !== current || !state) throw new Problem('当前工程已切换，请重试。', 409)
     if (state.dirty !== false) throw new Problem('当前工程有未保存的改动，请先保存再复测。', 409)
     const source = state.path
@@ -160,7 +163,7 @@ export async function savedProjectSnapshot(): Promise<{path:string; digest:strin
     for (const name of [source, path]) {
       if (basename(name).toLowerCase() === 'working.lapin')
         throw new Problem('当前为工作副本，请使用「保存并复测」。', 409)
-      const projects = join(realpathSync.native(home), 'projects')
+      const projects = join(realpathSync.native(workspace), 'projects')
       const [project, collection] = relative(projects, dirname(name)).split(sep)
       if (project !== '..' && /^(runs|versions)$/i.test(collection))
         throw new Problem('任务文件和正式版本请通过审查页创建工作副本。', 409)
@@ -182,7 +185,7 @@ export async function verifyOpenWorkingCopy(file:string):Promise<void> {
   if(!current)throw new Problem('请先在 Lapin 中打开待审工作副本。',409)
   try {
     const {url}=await current
-    const {state}=await rpc<{state:{path?:string;dirty:boolean}}>(url,'doc.snapshot')
+    const {state}=await rpc<{state:{path?:string;dirty:boolean}}>(url,'doc.nodes')
     if(session!==current||!state?.path||realpathSync.native(state.path)!==realpathSync.native(file))
       throw new Problem('当前工程已切换，请重新打开待审副本。',409)
     if(state.dirty!==false)throw new Problem('工作副本有未保存的编辑，请先保存。',409)
@@ -200,4 +203,12 @@ export async function closeEditors() {
   const active=await current
   if(session===current)session=undefined
   active.process.kill()
+}
+
+export async function activeEditorUrl(){
+  const owner=session
+  if(!owner)throw new Problem('请先打开工作模型。',409)
+  const {url}=await owner
+  if(session!==owner)throw new Problem('工程已经关闭。',409)
+  return url
 }

@@ -6,7 +6,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wri
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { directArgs, directContext, directCopy, DirectEvents, directPrompt, DirectService, revisionInput, snapshotRevision } from '../server/direct.ts'
-import { directConfig, sha256 } from '../server/directWorkspace.ts'
+import { sha256 } from '../server/directWorkspace.ts'
 import { digestFile, Store } from '../server/store.ts'
 import { createStudio } from '../server/main.ts'
 import type { DirectDraft } from '../../ui/src/modules/scan/production/types.ts'
@@ -59,13 +59,9 @@ test('aggregate survey instructions disclose no raw input names or paths',()=>{
   assert.doesNotMatch(text+args,/\.laz|private|input\/scans/)
 })
 
-test('direct mode defaults to closed, including when a request supplies its own settings',t=>{
-  const prev=process.env.LAPIN_TRUSTED_SCAN_SHA256
-  delete process.env.LAPIN_TRUSTED_SCAN_SHA256
-  t.after(()=>{if(prev!==undefined)process.env.LAPIN_TRUSTED_SCAN_SHA256=prev})
+test('reconstruction requires files in the project, never a caller-supplied path or digest',t=>{
   const {store,p}=fixture(t)
-  assert.equal(directConfig(),undefined)
-  assert.throws(()=>new DirectService().start(store,p,{confirm:true,digest:'a'.repeat(64),goal:'建模'}),/授权/)
+  assert.throws(()=>new DirectService().start(store,p,{confirm:true,digest:'a'.repeat(64),goal:'建模'}),/直接提交/)
   assert.equal(p.direct?.length,1)
 })
 
@@ -146,7 +142,7 @@ test('reject linked files even when the contents match the approved digest',t=>{
 test('revision captures the last manual save and keeps its baseline even after further edits',async t=>{
   const {store,p,draft,dir,file,request,digest,working}=saved(t)
   assert.deepEqual(directContext(store,p,draft.id),{hash:request.hash,changed:true})
-  const input=revisionInput(store,p,{...request,path:'do-not-use',selection:[...request.selection,'2Wall_1']},digest)
+  const input=revisionInput(store,p,{...request,path:'do-not-use',selection:[...request.selection,'2Wall_1']})
   assert.equal(input.file,working)
   assert.deepEqual(input.revision,request)
   const child={...draft,id:'test-2',goal:'核对通行关系',revision:input.revision}
@@ -192,10 +188,9 @@ test('context never creates working files and rejects linked or replaced source 
 })
 
 test('revision requires matching scan, project, selection, view and saved hash',t=>{
-  const {store,p,request,digest,working}=saved(t)
-  const parse=(input:unknown)=>revisionInput(store,p,input,digest)
-  assert.throws(()=>revisionInput(store,p,request,'0'.repeat(64)),/授权的点云/)
-  assert.throws(()=>revisionInput(store,{...p,direct:[]},request,digest),/重开/)
+  const {store,p,request,working}=saved(t)
+  const parse=(input:unknown)=>revisionInput(store,p,input)
+  assert.throws(()=>revisionInput(store,{...p,direct:[]},request),/重开/)
   for(const input of [null,{}, {...request,id:'../test-1'},{...request,hash:'stale'},
     {...request,view:'../outside'},{...request,viewId:'file://bad'},{...request,selection:'id'},
     {...request,selection:['a\ncommand']},{...request,selection:['sk-not-a-real-key']},
@@ -214,14 +209,14 @@ for(const corrupt of [false,true])test(corrupt?'a modified model input invalidat
   const {store,p,draft,request,digest,working}=saved(t)
   const steps:string[]=[]
   const service=new DirectService({
-    directConfig:()=>({digest,python:'',cli:'',dotnet:'',engine:{product:'',host:'',modules:''},env:{}}),
+    astraRuntime:()=>({digest,python:'',cli:'',dotnet:'',engine:{product:'',host:'',modules:''},env:{}}),
     async prepare(_,base,source) {
       assert.equal(dirname(base),tmpdir())
       assert.ok(basename(base).startsWith('lapin-'))
       t.after(()=>rmSync(base,{recursive:true,force:true,maxRetries:5}))
       const work=join(base,'work'), scan=join(base,'scan.laz')
       mkdirSync(work)
-      writeFileSync(scan,readFileSync(source))
+      writeFileSync(scan,readFileSync(source[0].file))
       steps.push('prepare')
       writeFileSync(working,'saved during modelling')
       return {scan,work,cliVersion:'test'}
@@ -246,19 +241,16 @@ for(const corrupt of [false,true])test(corrupt?'a modified model input invalidat
   })
   draft.review={decision:'rejected',note:'未授权发送的意见',hash:draft.hash!,time:1}
   const data={goal:'修订',confirm:true,revision:request,context:'保留已核对的入口'}
-  assert.throws(()=>service.start(store,p,{...data,inputSet:'missing'}),/没有这份清单/)
+  assert.throws(()=>service.start(store,p,{...data,inputSet:'missing'}),/修订沿用/)
   assert.throws(()=>service.start(store,p,{...data,selection:[]}),/直接提交/)
   for(const context of ['https://example.com','C:/project/file','a'.repeat(2001),true])
     assert.throws(()=>service.start(store,p,{...data,context}),/沿用约束/)
-  assert.throws(()=>service.start(store,p,{...data,confirm:false}),/授权/)
+  assert.throws(()=>service.start(store,p,{...data,confirm:false}),/确认/)
   assert.throws(()=>service.start(store,p,{...data,revision:{...request,hash:'old'}}),/变化/)
   assert.equal(p.direct!.length,1)
   const id=service.start(store,p,data)
   const child=p.direct![0]
   assert.equal(child.id,id)
-  assert.equal(child.scanInput?.id,p.id)
-  assert.equal(child.scanInput?.scope,'primary')
-  assert.equal(child.scanInput?.file,p.file)
   while(!child.ended)await once(store,'changed')
   assert.equal(service.active,undefined)
   assert.equal(child.status,corrupt?'failed':'ready',child.message)
@@ -307,7 +299,7 @@ test('reject concurrent tasks, mismatched cancellation and missing browser origi
       'Content-Type':'application/json','X-Lapin-Studio':'1',Origin:origin},
       body:JSON.stringify(endpoint==='authorize'?{project:p.id,inputSet:'untrusted',scope:'multi-draft',
         selection:[],goal:'untrusted',confirm:true}:{project:p.id,token:'missing'})})
-    assert.equal(disabled.status,endpoint==='authorize'?403:409)
+    assert.equal(disabled.status,404)
   }
   assert.equal(attachment.status,403)
   assert.match(await attachment.text(),/扫描坐标/)

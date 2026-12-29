@@ -2,12 +2,12 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { cp, copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { deployment } from '../editor/bridge.ts'
 import { environment, findCodex } from './codexClient.ts'
-import { root } from './native.ts'
-import { insist, Problem } from './policy.ts'
+import { bundled, packaged, root } from './native.ts'
+import { insist } from './policy.ts'
 
 const exec = promisify(execFile)
 export async function sha256(file:string, signal:AbortSignal) {
@@ -22,7 +22,7 @@ export function localEngine() {
   if(!engine)return
   const env=environment()
   const paths=(env.PATH ?? env.Path ?? '').split(delimiter).filter(x=>isAbsolute(x))
-  const dotnet=[join(root,'../tools/dotnet'),...paths]
+  const dotnet=(packaged?[bundled]:[bundled,...paths])
     .map(dir=>join(dir,process.platform==='win32'?'dotnet.exe':'dotnet')).find(f=>existsSync(f))
   if (!dotnet) return
   for (const k of Object.keys(env)) if (k.toUpperCase()==='PATH') delete env[k]
@@ -31,32 +31,23 @@ export function localEngine() {
 }
 type LocalEngine=NonNullable<ReturnType<typeof localEngine>>
 
-// A developer explicitly opts in for ONE trusted input. The web API cannot set
-// executable paths, the model, extra mounts, shell flags or the allowed digest.
-export function directConfig() {
-  const digest=process.env.LAPIN_TRUSTED_SCAN_SHA256?.toLowerCase()
-  if (!digest || !/^[a-f0-9]{64}$/.test(digest))return
-  const runtime=astraRuntime()
-  if(runtime)return {...runtime,digest}
-}
-
-// Discovery alone grants no access to project inputs.
+// Inputs are selected per turn, independently of runtime discovery.
 export function astraRuntime() {
   const python=process.env.LAPIN_ASTRA_PYTHON
-  if (!python || !isAbsolute(python) || !existsSync(python))return
   const cli=findCodex(), local=localEngine()
   if (!cli || !local) return
   const {engine,env,dotnet}=local
-  Object.assign(env,{PATH:dirname(python)+delimiter+env.PATH,PYTHONIOENCODING:'utf-8',PYTHONUTF8:'1'})
+  if(python&&isAbsolute(python)&&existsSync(python))env.PATH=dirname(python)+delimiter+env.PATH
+  Object.assign(env,{PYTHONIOENCODING:'utf-8',PYTHONUTF8:'1'})
   return {python,cli,engine,env,dotnet}
 }
-type Config=NonNullable<ReturnType<typeof directConfig>>
+type Config=NonNullable<ReturnType<typeof astraRuntime>>
 
 // Use only the original installation to read a returned project. Never run
 // scripts, assemblies or validation reports supplied by the modelling session.
-async function host(config:LocalEngine,dir:string,job:object,signal:AbortSignal) {
+async function host(config:LocalEngine,dir:string,job:object,signal:AbortSignal,prefix='') {
   const {host,product,modules}=config.engine
-  const file=join(dir,'query.json'), out=join(dir,'result.json')
+  const file=join(dir,prefix+'query.json'), out=join(dir,prefix+'result.json')
   await writeFile(file,JSON.stringify({plain:true,...job}),{flag:'wx'})
   await exec(config.dotnet,[host,'--product',product,'--modules-dir',modules,'--run',file,'--out',out],
     {cwd:dir,windowsHide:true,signal,timeout:120000,env:{...config.env,TEMP:dir,TMP:dir,TMPDIR:dir}})
@@ -66,31 +57,45 @@ async function host(config:LocalEngine,dir:string,job:object,signal:AbortSignal)
   return result.steps[0].result
 }
 
-export async function reopen(config:LocalEngine,dir:string,signal:AbortSignal) {
+export async function createEmptyModel(config:LocalEngine,file:string,signal:AbortSignal){
+  await host(config,dirname(file),{saveAs:file,steps:[{method:'doc.query',params:{name:'fields.model',args:{sample:1,examples:1}}}]},signal,'new-')
+}
+
+export async function reopen(config:LocalEngine,dir:string,signal:AbortSignal,allowEmpty=false) {
   const {elements}=await host(config,dir,{open:join(dir,'draft.lapin'),
     steps:[{method:'doc.query',params:{name:'fields.model',args:{sample:10,examples:1}}}]},signal)
-  insist(Number.isSafeInteger(elements)&&elements>0,'重开工程后未找到模型对象，未交付。')
+  insist(Number.isSafeInteger(elements)&&elements>=(allowEmpty?0:1),'重开工程后未找到模型对象，未交付。')
   return elements as number
 }
 
-export async function prepare(config:Config,base:string,source:string,signal:AbortSignal) {
-  const input=join(base,'input'),work=join(base,'work')
-  await Promise.all([input,work].map(dir=>mkdir(dir)))
-  const scan=join(input,'scan.laz')
-  insist(await sha256(source,signal)===config.digest,'该文件未在本机授权，未启动 Codex。',403)
-  await copyFile(source,scan)
-  insist(await sha256(scan,signal)===config.digest,'点云副本校验失败。')
-  const cliVersion=await prepareTools(config,base,signal)
-  return {scan,work,cliVersion}
+type InputFile={file:string;digest:string;name:string}
+export async function copySelection(base:string,files:InputFile[],signal:AbortSignal){
+  const input=join(base,'input')
+  await mkdir(input)
+  const manifest=[]
+  for(const [index,source] of files.entries()){
+    signal.throwIfAborted()
+    const ext=extname(source.file).toLowerCase()
+    const name='scan-'+(index+1)+(/^[.][a-z0-9]+$/.test(ext)?ext:'')
+    const scan=join(input,name)
+    await copyFile(source.file,scan)
+    insist(await sha256(scan,signal)===source.digest,'点云副本校验失败。')
+    manifest.push({file:name,label:source.name})
+  }
+  await writeFile(join(input,'manifest.json'),JSON.stringify({files:manifest}),{flag:'wx'})
 }
 
-export async function prepareTools(config:Omit<Config,'digest'>,base:string,signal:AbortSignal) {
+export async function prepare(config:Config,base:string,files:InputFile[],signal:AbortSignal) {
+  const work=join(base,'work')
+  await mkdir(work)
+  await copySelection(base,files,signal)
+  const cliVersion=await prepareTools(config,base,signal)
+  return {work,cliVersion}
+}
+
+export async function prepareTools(config:Config,base:string,signal:AbortSignal) {
   const tools=join(base,'tools')
   await mkdir(tools)
-  try {
-    await exec(config.python,['-c','import laspy,lazrs,numpy,scipy,cv2,shapely,skimage,matplotlib'],
-      {cwd:base,env:config.env,windowsHide:true,signal,timeout:60000})
-  } catch { throw new Problem('Python 点云环境检查失败，请核对解释器与依赖。') }
   const {stdout}=await exec(config.cli,['--version'],{cwd:base,env:config.env,windowsHide:true,signal,timeout:15000})
   const cliVersion=stdout.match(/codex-cli (\d+\.\d+\.\d+)/)?.[1]
   insist(cliVersion,'无法确认本机 Codex CLI 版本。')

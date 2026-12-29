@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { ChevronDown, ChevronRight, Cloud, Crosshair, Eye, EyeOff, Focus, RefreshCw } from 'lucide-react'
+import { Eye, EyeOff, Folder, FolderCog, Plus, RefreshCw } from 'lucide-react'
 import { notifyProblem, useUi } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
 import { useCamera } from '@lapin/viewport/camera'
@@ -10,8 +9,10 @@ import { groupedSources, sourcesOf, sourceState } from './scanSources'
 import { api } from './runtime'
 import type { Project, ScanSource } from './types'
 
-export function CloudTree({project}:{project:Project}) {
-  const [folded,fold]=useState(false)
+export function CloudTree({project,disabled,manage,append,visit,paths,reveal}:{
+  project:Project;disabled:boolean;paths?:Record<string,string>;reveal:(name:string)=>void
+  manage:()=>void;append:()=>void;visit:()=>void
+}) {
   const path=useSession(s=>s.doc?.path)
   const empty=useSession(emptySurveyView)
   const view=useUi(s=>s.view)
@@ -47,41 +48,33 @@ export function CloudTree({project}:{project:Project}) {
     const edge=(k:number)=>k<3?Math.min(...boxes.map(b=>b[k])):Math.max(...boxes.map(b=>b[k]))
     useCamera.getState().api?.fitBox?.({min:{x:edge(0),y:edge(1),z:edge(2)},max:{x:edge(3),y:edge(4),z:edge(5)}},true)
   }
-  return <section className="astra-sources" data-no-i18n aria-label="项目点云">
-    <div>
-      <button onClick={()=>fold(!folded)} aria-expanded={!folded} title={project.name}>
-        {folded?<ChevronRight/>:<ChevronDown/>}<Cloud/>点云 <small>{visible.length} / {all.length}</small>
-      </button>
-      {all.length>1&&<><button disabled={!connected||!readyCount} onClick={()=>show({project:id,hidden:[]},!allVisible)}
-        title={allVisible?'隐藏全部点云':'显示全部点云'} aria-label={allVisible?'隐藏全部点云':'显示全部点云'}>{visible.length?<Eye/>:<EyeOff/>}</button>
-      <button disabled={!connected||!readyCount} title="定位全部点云" aria-label="定位全部点云" onClick={()=>focus(all)}><Crosshair/></button></>}
+  const usable=all.filter(s=>s.available&&s.scan&&!s.error).map(s=>s.id)
+  return <section className="cloud-files">
+    <div className="tree-branch">
+      <button disabled={disabled} title="只查看点云" onClick={()=>connected&&!path?focus(all):visit()}>点云 <small>{all.length}</small></button>
+      <button disabled={disabled} title="管理点云资料" aria-label="管理点云资料" onClick={manage}><FolderCog/></button>
+      <button disabled={disabled} title="追加点云" aria-label="追加点云" onClick={append}><Plus/></button>
+      <button disabled={!connected||!readyCount} onClick={()=>show({project:id,hidden:[]},!allVisible)}
+          aria-label={allVisible?'隐藏全部点云':'显示全部点云'} title={allVisible?'隐藏全部点云':'显示全部点云'}>{visible.length?<Eye/>:<EyeOff/>}</button>
     </div>
-    {!folded&&<>
-      {groupedSources(all).flatMap(([group,items])=>{
-        const ready=items.filter(s=>s.available&&s.scan&&located(s))
-        const shown=ready.every(s=>visible.includes(s))
-        const groupRow=group?<div key={'group-'+group} className="astra-group"><button disabled={!connected||!ready.length}
-          aria-pressed={shown&&!!ready.length} title={'整组显隐 '+group} onClick={()=>{
-            const hidden=all.filter(s=>items.includes(s)?shown:!visible.includes(s)).map(s=>s.id)
-            show({project:id,hidden})
-          }}>{shown?<Eye/>:<EyeOff/>}<span>{group}</span><small>{items.length}</small></button></div>:null
-        return [groupRow,...items.map(s=>{
-        const ready=!!(connected&&s.available&&s.scan&&located(s))
-        const seen=visible.includes(s)
-        return <div key={s.id}>
-          <button disabled={!ready} aria-pressed={seen} aria-label={'显示 '+s.file} title={seen?'隐藏':'显示'} onClick={()=>toggle(s)}>{seen?<Eye/>:<EyeOff/>}</button>
-          <button className="astra-source-label" title={s.error||s.file+' · '+(s.bytes/1048576).toFixed(1)+' MiB'} disabled={!ready} onClick={()=>focus([s])}>
-            <span>{s.label||s.file}</span>
-            <small>{s.id===id?'主点云':'本机参照'} · {located(s)?sourceState(s):'本稿无可用定位'}</small>
-          </button>
-          {s.error&&s.available?<button title="重新索引" aria-label="重新索引" onClick={()=>void api('index',{project:id,source:s.id}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>:
-            all.length>1&&<button disabled={!ready} title={layers.solo===s.id?'退出单独显示':'单独显示'} aria-label={'单独显示 '+s.file}
-              aria-pressed={on&&layers.solo===s.id} onClick={()=>show({...layers,solo:layers.solo===s.id?undefined:s.id})}><Focus/></button>}
-          <button disabled={!ready} title={'定位 '+s.file} aria-label={'定位 '+s.file} onClick={()=>focus([s])}><Crosshair/></button>
-        </div>
-        })]
+    <div className="cloud-list">
+      {groupedSources(all).map(([group,items])=>{
+        const rows=items.map(s=>{
+          const seen=visible.includes(s)
+          const ready=usable.includes(s.id)
+          const title=!ready?sourceState(s):!located(s)?'切换至原始坐标查看':!connected?'请打开点云或工作模型的三维视图':seen?'隐藏':'显示'
+          return <div className="project-source" key={s.id}>
+            <button title={s.file+' · '+sourceState(s)} disabled={!ready||disabled}
+              onClick={()=>connected&&located(s)?focus([s]):visit()}><span>{s.file}</span></button>
+            {paths?.[s.id]&&s.available&&<button className="locate-source" title={'在文件夹中定位 '+paths[s.id]} onClick={()=>reveal(paths[s.id])}><Folder/></button>}
+            {s.error&&s.available?<button title="重新索引" onClick={()=>void api('index',{project:id,source:s.id}).catch(e=>notifyProblem(e.message))}><RefreshCw/></button>:
+              <button disabled={!connected||!ready||!located(s)} aria-pressed={seen} aria-label={'显示 '+s.file} title={title} onClick={()=>toggle(s)}>
+                {seen?<Eye/>:<EyeOff/>}
+              </button>}
+          </div>
+        })
+        return group?<details open key={group}><summary><Folder/> {group}</summary>{rows}</details>:rows
       })}
-      {!connected?<small>请切换到空白工程或此项目副本的三维视图。</small>:all.length>1&&<small>{placements?'只显示本稿有定位记录的资料，坐标变换待审查。':'按各站原坐标显示，未应用稿件变换。'}</small>}
-    </>}
+    </div>
   </section>
 }

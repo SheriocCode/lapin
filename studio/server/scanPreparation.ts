@@ -55,7 +55,7 @@ export async function withLocalInputs<T>(store:Store,p:Project,data:Record<strin
   let root:string|undefined
   try {
     signal.throwIfAborted()
-    root=realpathSync.native(store.dir)
+    root=realpathSync.native(store.runtimeDir)
     const choices=resolveSelection(store,p,data,scope)
     const space=await statfs(root,{bigint:true})
     const bytes=choices.reduce((n,c)=>n+BigInt(c.entry.bytes),0n)

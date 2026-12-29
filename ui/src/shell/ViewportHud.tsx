@@ -27,6 +27,7 @@ import { formatLevel, lengthText, useStandards } from '../engine/unitsStore';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import { scopeOf, setQuickToolsHidden, useBars } from '../app/bars';
 import { useXrayPeek } from '../app/xrayPeek';
+import { useWalk } from '../viewport/walk';
 import { idleHint, useGripHover } from './idleHint';
 import { Docked } from './OverlayDock';
 
@@ -104,7 +105,9 @@ function KeycapHint({ text }: { text: string }) {
 function IdleHintBar({ tool }: { tool: string | null }) {
   const selected = useUi((s) => s.selected.length);
   const grip = useGripHover((s) => s.hover);
-  const keys = idleHint({ tool, grip, selected });
+  const walking = useWalk(s => !!s.start);
+  const in3d = useUi(s => s.view === '3d');
+  const keys = walking && in3d ? null : idleHint({ tool, grip, selected });
   const box = useRef<HTMLDivElement>(null);
   if (!keys) return null;
   return (

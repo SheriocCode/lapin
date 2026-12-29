@@ -23,10 +23,21 @@ void showAppVersion();
 // Safe mode (report 172, app/safeMode.ts): decided once the desktop's settings are back, before anything reads them; then no
 // extension plug-ins, and the workspace's settings read as Lapin's defaults for this run.
 let safe = false;
-void restoreUserSettings()
-  .catch(() => undefined)
-  .then(async () => { resetIfAsked(); safe = await decideSafeMode(!new URLSearchParams(location.search).has('pane')).catch(() => false); reloadPrefs(); })
-  .then(() => { paintTheme(startTheme()); setStage('modules'); })
-  .then(() => (safe ? undefined : plugins()))
-  .catch((e: unknown) => { console.warn('Extensions: their interfaces were not loaded:', e); })
-  .finally(() => import('./boot'));
+async function launch() {
+  await restoreUserSettings().catch(() => undefined)
+  if (import.meta.env.VITE_LAPIN_AGENTS === '1' && '__TAURI_INTERNALS__' in window) {
+    const { prepareStudio } = await import('./app/ProjectWindow')
+    await prepareStudio()
+  }
+  resetIfAsked();
+  safe = await decideSafeMode(!new URLSearchParams(location.search).has('pane')).catch(() => false);
+  reloadPrefs();
+  paintTheme(startTheme());
+  setStage('modules');
+  if (!safe) await plugins().catch((e: unknown) => { console.warn('Extensions: their interfaces were not loaded:', e); });
+  await import('./boot');
+}
+void launch().catch((error: unknown) => {
+  const status = document.querySelector('.splash-status')
+  if (status) status.textContent = String(error)
+});

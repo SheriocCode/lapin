@@ -103,6 +103,8 @@ export type FieldMark={
   cut?:{min:[number,number,number];max:[number,number,number];rot:number;hidden:boolean}
 }
 export type DirectDraft = {
+  modelFile?:string
+  baseVersion?:number
   marks?: FieldMark[]
   survey?: SurveyEvidence
   /** Human notes for this delivery only. A checkpoint starts a fresh review. */
@@ -142,6 +144,7 @@ export type DirectDraft = {
   sourceHash?: string
 }
 export type ScanSource = {
+  previewId?: string
   label?: string
   group?: string
   revision?: number
@@ -151,6 +154,7 @@ export type ScanSource = {
 // The original input keeps its historic fields and preview URL. Additional
 // references are local display resources, never implicit modeling inputs.
 export type Project = ScanSource & {
+  dialogue?: AstraMessage[]
   name: string; versions: Version[]; direct?: DirectDraft[]
   references?: ScanSource[]
   detached?: ScanSource[]
@@ -225,7 +229,9 @@ export interface Run {
   discussion?: { question:string; agent?:string; provider?:'codex'|'opencode'; model?:string; selected?:string[]; answer:string; time:number; trace:string[]; changes:Record<string,Change>; session?:string }[]
 }
 export type Template = { id: string; name: string; graph: Graph }
+export interface EngineeringProject { id:string; name:string; models:string[]; images?:string[]; paths?:Record<string,string> }
 export interface StudioState {
+  engineering?: EngineeringProject
   inputLibrary?: boolean
   attachInputs?: boolean
   directEnabled?: boolean
@@ -233,3 +239,20 @@ export interface StudioState {
   providers: {id: Planner; name: string; model: string; local: boolean}[]
   revision: number
 }
+
+export type Evidence={name:string;stamp:string;format:'image'|'text'|'file';action:'created'|'modified'|'deleted'|'viewed'}
+export type AstraPlace=Pick<FieldMark,'point'|'selection'|'view'|'cut'|'source'>&{
+  kind:'selection'|'surface'|'cloud'|'camera';label:string;note?:string;image?:string;eye:FieldMark['point'];aspect:number
+}
+export type AstraFocus={id?:string;selection:string[];view:string;viewId?:string|null;places?:AstraPlace[]}
+export type AstraTarget={id:string;name:string;type:string}
+export type AstraStep={index:number;at:number}&(
+  |{kind:'message'|'notice';text:string}
+  |{kind:'instruction';text:string;targets?:AstraTarget[];places?:AstraPlace[];view?:string;viewId?:string|null}
+  |{kind:'file';file:Evidence}
+  |{kind:'command';command:string;output:string;exit?:number;duration?:number;status:'running'|'done'|'failed'|'interrupted'}
+  |{kind:'tool';label:string;target?:string;name?:string;edit:boolean;status:'running'|'done'|'failed'|'interrupted'}
+)
+export type AstraMessage={places?:AstraPlace[];question:string;answer:string;time:number;edits?:number;trace?:{
+  id:string;draft?:string;start:number;status:'done'|'stopped'|'failed';steps:AstraStep[]
+}}

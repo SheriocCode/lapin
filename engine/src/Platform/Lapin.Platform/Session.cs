@@ -40,6 +40,7 @@ public sealed partial class Session
     /// <summary>The extension modules the file opened was written with (by module id): those this edition lacks are reported and written back.</summary>
     readonly Dictionary<string, FileExtension> _fileExtensions = new(StringComparer.Ordinal);
     long _version;
+    public long DocumentVersion => _version;
 
     /// <summary>An element as built: its geometry, what it read, its render item as the tessellator made it (its edges before the seams go), and its box.</summary>
     sealed record Built(ElementGeometry? Geometry, HashSet<string> Reads, RenderItem? Item, (Vec3 Min, Vec3 Max)? Bounds)

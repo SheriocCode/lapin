@@ -1,3 +1,4 @@
+import { studioFetch } from '../../../engine/studio'
 import { create } from 'zustand';
 import { Box3, Vector3, type Scene } from 'three';
 import type { SessionState } from '@lapin/engine/session';
@@ -53,7 +54,7 @@ async function readSamples(project: string, source: string, samples: number, sig
   signal.throwIfAborted();
   if (![project, source].every(v => /^[a-f0-9]+$/.test(v))) throw new Error('点云项目编号无效。');
   const part = source === project ? '' : '/scans/' + source;
-  const res = await fetch('/api/projects/' + project + part + '/cloud.bin', {
+  const res = await studioFetch('/api/projects/' + project + part + '/cloud.bin', {
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   });
   if (!res.ok) throw new Error('点云预览读取失败，请检查项目索引。');

@@ -223,7 +223,7 @@ test('an original workflow version remains downloadable after a native revision'
   assert.equal(project.versions[1].directId,'child')
 })
 
-test('a changed scan and a cyclic ancestry cannot be promoted',async t=>{
+test('model commits prohibit cyclic ancestry and are independent of scan edits',async t=>{
   const {store,p,add,request,verify,scan}=setup(t)
   const a=add('a')
   const b=add('b','new','a')
@@ -231,8 +231,8 @@ test('a changed scan and a cyclic ancestry cannot be promoted',async t=>{
   await assert.rejects(reviewDirect(store,p,request('b'),verify),/循环/)
   b.draft.revision!.id=a.draft.id
   writeFileSync(scan,'different scan')
-  await assert.rejects(reviewDirect(store,p,request('b'),verify),/源文件/)
-  assert.equal(p.versions.length,0)
+  await reviewDirect(store,p,request('b'),verify)
+  assert.equal(p.versions.length,1)
 })
 
 async function multi(t:TestContext) {
@@ -339,7 +339,7 @@ test('station notes stay with this delivery, reject stale writes and never publi
   await assert.rejects(reviewStation(store,p,{...checked,revision:final.revision},verify),/稿件已变化/)
 })
 
-test('snapshot is independent of the editable library and only the original bytes can be merged',async t=>{
+test('the model and its file references survive subsequent scan edits',async t=>{
   const {store,p,ref,path,draft,set,request,verify,working,checks}=await multi(t)
   const frozen=JSON.stringify(draft.inputSnapshot)
   set.name='renamed'
@@ -349,31 +349,29 @@ test('snapshot is independent of the editable library and only the original byte
   assert.equal(JSON.stringify(draft.inputSnapshot),frozen)
   writeFileSync(path,'654321')
   store.data.fingerprints![ref.id]=fingerprint(store.data.files[ref.id])
-  await assert.rejects(reviewDirect(store,p,request(draft.id),verify),/不一致/)
+  await assert.rejects(verifyDraftInputs(store,p,draft,new AbortController().signal),/不一致/)
+  await reviewDirect(store,p,request(draft.id),verify)
   writeFileSync(working,'manual')
-  await assert.rejects(checkpointDirect(store,p,request(draft.id),checks),/不一致/)
-  assert.equal(p.direct!.length,1)
-  assert.equal(p.versions.length,0)
+  await checkpointDirect(store,p,request(draft.id),checks)
+  assert.equal(p.direct!.length,2)
+  assert.equal(p.versions.length,1)
   assert.equal(JSON.stringify(new Store(store.dir).project(p.id).direct![0].inputSnapshot),frozen)
 })
 
-test('detaching a reference during confirmation blocks promotion but preserves rejection and the draft',async t=>{
-  const {store,p,ref,draft,request,verify}=await multi(t)
-  const input=request(draft.id)
-  await assert.rejects(reviewDirect(store,p,input,async()=>{
+test('detaching a scan does not invalidate the working model',async t=>{
+  const {store,p,ref,draft,request}=await multi(t)
+  await reviewDirect(store,p,request(draft.id),async()=>{
     store.editScan(p,{action:'detach',source:ref.id,revision:0})
-  }),/变化|解除/)
-  assert.match(reviewState(store,p,draft.id).blocked!,/解除/)
-  assert.equal(p.versions.length,0)
-  await reviewDirect(store,p,{...input,decision:'reject'},verify)
-  assert.equal(draft.review?.decision,'rejected')
+  })
+  assert.equal(p.versions.length,1)
+  assert.equal(draft.review?.decision,'accepted')
   assert.equal(draft.inputSnapshot!.items.length,2)
 })
 
 test('a reference-only list cannot add an unselected primary to an attachment',async t=>{
   const {store,p,ref}=await multi(t)
   const refOnly=await saveInputs(store,p,{name:'ref',selection:[{id:ref.id,revision:0}]})
-  assert.throws(()=>draftInputs(store,p,refOnly.id),/主点云/)
+  assert.deepEqual(draftInputs(store,p,refOnly.id).inputSnapshot.items.map(i=>i.id),[ref.id])
   assert.throws(()=>draftInputs(store,p,'elsewhere'),/没有这份/)
 })
 
@@ -411,4 +409,38 @@ test('primary point remains on its own source after a manual checkpoint and rest
   assert.deepEqual(copy.sample,sample)
   assert.deepEqual(copy.point,mark.point)
   assert.equal(copy.source,p.id)
+})
+
+test('manual commits publish the full saved changes once, without a pending checkpoint',async t=>{
+  const {store,p,add,request,checks,verify}=setup(t)
+  const a=add('first')
+  await reviewDirect(store,p,request('first'),verify)
+  writeFileSync(a.working,'edit one')
+  const stale={...request('first'),commit:true}
+  writeFileSync(a.working,'edits one and two')
+  await assert.rejects(checkpointDirect(store,p,stale,checks),/工作副本已变化/)
+  const input={...request('first'),commit:true}
+  await assert.rejects(checkpointDirect(store,p,{...input,base:0},checks),/版本/)
+  assert.equal(p.direct!.length,1)
+  const id=await checkpointDirect(store,p,input,checks)
+  assert.equal(p.direct!.length,2)
+  assert.equal(p.direct![0].review?.version,2)
+  assert.equal(p.versions[1].directId,id)
+  assert.equal(readFileSync(store.publishedFile(p,2),'utf8'),'edits one and two')
+  assert.equal(readFileSync(store.publishedFile(p,1),'utf8'),'first')
+  await assert.rejects(checkpointDirect(store,p,input,checks),/版本/)
+  assert.equal(new Store(store.dir).project(p.id).versions.length,2)
+})
+
+test('a failed manual commit leaves the saved work and no extra version',async t=>{
+  const {store,p,add,request,checks,verify}=setup(t)
+  const a=add('original')
+  await reviewDirect(store,p,request('original'),verify)
+  writeFileSync(a.working,'manual')
+  t.mock.method(store,'persist',()=>{throw Error('disk full')})
+  await assert.rejects(checkpointDirect(store,p,{...request('original'),commit:true},checks))
+  assert.equal(p.direct!.length,1)
+  assert.equal(p.versions.length,1)
+  assert.equal(existsSync(store.versionFile(p,2)),false)
+  assert.equal(readFileSync(a.working,'utf8'),'manual')
 })

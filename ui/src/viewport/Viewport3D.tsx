@@ -1231,7 +1231,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         return renderer.domElement;
       },
       // Drawn once more right before it is read: the drawing buffer is not kept between frames.
-      snapshot: (maxWidth = 1280) => {
+      snapshot: (maxWidth = 1280, maxHeight = Infinity) => {
         try {
           // The reference planes are for the screen: a picture (a remark's viewpoint) goes without them.
           const refPlanes = s.getObjectByName('ref-planes');
@@ -1240,7 +1240,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
           applyScale(1);
           try { drawScene(cam, controls.target.distanceTo(cam.position)); } finally { if (refPlanes) refPlanes.visible = shown; }
           const src = renderer.domElement;
-          const scale = Math.min(1, maxWidth / Math.max(src.width, 1));
+          const scale = Math.min(1, maxWidth / Math.max(src.width, 1), maxHeight / Math.max(src.height, 1));
           if (scale >= 1) return src.toDataURL('image/png');
           const c = document.createElement('canvas');
           c.width = Math.max(1, Math.round(src.width * scale));
@@ -2441,6 +2441,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     renderer.domElement.addEventListener('pointerleave', onLeave);
     // A double click on a reference plane opens its view; on a group's member, the group for editing (docs/groups.md).
     const onDouble = (e: MouseEvent) => {
+      if (walk) { e.preventDefault(); return; }
       // Drafting in 3D: a double-click finishes the command's polyline or spline, as Enter does (decision 1195).
       if (e.button === 0 && useCad.getState().step) { void doubleClickStep(); return; }
       if (e.button !== 0 || useUi.getState().tool || faceTypes.current) return;
@@ -2755,7 +2756,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     // clipped by the planes the renderer cuts by (the storeys' cut, a section, the section box) and closed by their caps, so what is
     // cut away stops nobody.
     let walk: {
-      pos: THREE.Vector3; yaw: number; pitch: number; back: CameraPose; lens: { ortho: boolean; zoom: number; fov: number; near: number }; station: WalkStart['station']; keys: Set<string>; run: boolean; jump: boolean; loop: number; last: number; drag: { x: number; y: number } | null;
+      pos: THREE.Vector3; yaw: number; pitch: number; back: CameraPose; lens: { ortho: boolean; zoom: number; fov: number; near: number }; station: WalkStart['station']; keys: Set<string>; run: boolean; jump: boolean; loop: number; last: number; drag: { pointerId: number; x: number; y: number; moved: boolean } | null;
       body: Walker | null; stale: boolean; acc: number;
     } | null = null;
     /** The walker's body, its world (re)built when stale; null while the model has nothing to stand on yet. */
@@ -2851,6 +2852,13 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       walk.lens.ortho = false;
       exitWalk();
     };
+    center.flyHere = () => {
+      if (walk) return;
+      const { azimuth, pitch } = pose();
+      const { x, y, z } = cam.position;
+      center.cancel();
+      useWalk.setState({ start: { eye: { x, y, z }, yaw: azimuth, pitch, name: '', owner: center.id, flyFov: persp.fov }, fly: true });
+    };
     center.stand = point => standAt(center.id, point, pose().azimuth);
     center.walkHere = () => {
       if (!walk?.station) return;
@@ -2871,10 +2879,10 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         controls.enabled = false;
         // A wider view inside a room, and nothing near the eye cut off.
         persp.near = 0.05;
-        persp.fov = 65;
+        persp.fov = w.flyFov ?? 65;
         persp.updateProjectionMatrix();
         walk = { pos: new THREE.Vector3(w.eye.x, w.eye.y, w.eye.z), yaw: w.yaw, pitch: clampPitch(w.pitch), back, lens, station: w.station, keys: new Set(), run: false, jump: false, loop: 0, last: 0, drag: null, body: null, stale: true, acc: 0 };
-        bodyOf(walk);
+        if (!useWalk.getState().fly) bodyOf(walk);
         placeWalk();
       },
       // Rebuilt a moment after the last change (planes moved, caps come in after them), not on every one.
@@ -2899,18 +2907,42 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       },
     };
     const onWalkDown = (e: PointerEvent) => {
-      if (!walk || e.button !== 0) return;
-      walk.drag = { x: e.clientX, y: e.clientY };
+      if (!walk || walk.drag || e.button !== 0) return;
+      walk.drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
       renderer.domElement.setPointerCapture?.(e.pointerId);
     };
     const onWalkMove = (e: PointerEvent) => {
-      if (!walk?.drag) return;
-      walk.yaw -= (e.clientX - walk.drag.x) * 0.004;
-      walk.pitch = clampPitch(walk.pitch - (e.clientY - walk.drag.y) * 0.004);
-      walk.drag = { x: e.clientX, y: e.clientY };
+      if (!walk?.drag || walk.drag.pointerId !== e.pointerId) return;
+      const drag = walk.drag;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
+      drag.moved = true;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      walk.yaw -= dx * 0.004;
+      walk.pitch = clampPitch(walk.pitch - dy * 0.004);
       placeWalk();
     };
-    const onWalkUp = () => { if (walk) walk.drag = null; };
+    const onWalkUp = (e: PointerEvent) => {
+      if (!walk?.drag || walk.drag.pointerId !== e.pointerId) return;
+      const drag = walk.drag;
+      walk.drag = null;
+      if (walk.station || drag.moved || e.type !== 'pointerup' || e.button !== 0 ||
+          Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) return;
+      const { mode, menu } = center.useMode.getState();
+      if (menu || (mode !== 'auto' && mode !== 'fixed')) return;
+      // Select for inspection or an Astra reference. Never dispatch a tool gesture.
+      rayAt(e.clientX, e.clientY);
+      const hit = pickAt();
+      const id = nodeOfHit(hit);
+      const node = id && useSession.getState().nodes.get(id);
+      pickByMods(node && pickable(node) ? node.id : null, modsOf(e), currentNavStyle(), clickAddsNow());
+      const { start } = useWalk.getState();
+      const selection = useUi.getState().selected;
+      // Keep the actual surface point only for this exact pick, never for a later selection.
+      useWalk.setState({ selectionHit: start && hit && selection.length === 1 && selection[0] === id
+        ? { start, selection, point: { x: hit.point.x, y: hit.point.y, z: hit.point.z } } : undefined });
+    };
     const onWalkWheel = (e: WheelEvent) => {
       if (!walk) return;
       e.preventDefault();
@@ -2938,6 +2970,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     };
     // Before the shortcuts (capture on the window): while walking, the letters walk instead of starting tools.
     const onWalkKey = (e: KeyboardEvent) => {
+      if (walk && e.type === 'keyup') walk.keys.delete(e.code);
       if (!walk || e.ctrlKey || e.metaKey || (e.target as HTMLElement | null)?.closest?.('input, select, textarea, [role="dialog"]')) return;
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -2982,7 +3015,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       e.preventDefault();
       const still = rightAt && Math.hypot(e.clientX - rightAt.x, e.clientY - rightAt.y) < 5;
       rightAt = null;
-      if (!still) return;
+      if (walk || !still) return;
       // What is under the cursor is selected first when it is not already (as the plan's menu does for drafting).
       setMenuPick(null);
       if (!useUi.getState().tool) {

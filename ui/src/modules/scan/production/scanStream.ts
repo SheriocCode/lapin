@@ -1,3 +1,4 @@
+import { studioFetch } from '../../../engine/studio'
 import { Box3, Vector3, type Camera, type Scene } from 'three'
 import { PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
 import type { DisplayQuality, LodCamera } from '@lapin/viewport/lod'
@@ -50,7 +51,7 @@ export function unpack(id:string,names:string[],data:ArrayBuffer,index:Index,cou
 }
 
 async function request(url:string,signal:AbortSignal) {
-  const res=await fetch(url,{mode:'same-origin',cache:'no-store',redirect:'error',signal})
+  const res=await studioFetch(url,{mode:'same-origin',cache:'no-store',redirect:'error',signal})
   if(!res.ok) throw Error('无法读取本机分块索引')
   return res
 }

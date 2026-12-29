@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { Store, digestFile } from '../server/store.ts'
 import { indexKey, readIndex } from '../server/scanTiles.ts'
-import { saveInputs, commissionInput } from '../server/scanInputs.ts'
+import { saveInputs, draftInputs } from '../server/scanInputs.ts'
 import { mergeWorkspaces } from '../server/workspaceMerge.ts'
 import type { Scan, Run } from '../../ui/src/modules/scan/production/types.ts'
 
@@ -25,7 +25,8 @@ async function fixture(t:TestContext) {
     for(const s of [p,...p.references!]){
       s.scan={points:1,samples:1} as Scan
       s.revision=w===lists?4:1
-      const dir=w.scanDir(p,s)
+      if (s!==p) s.previewId='abcde12345abcde12345'
+      const dir=w.previewDir(p,s)
       mkdirSync(dir,{recursive:true})
       writeFileSync(join(dir,'cloud.bin'),Buffer.alloc(16))
       const key=indexKey(w.source(s)), cache=join(w.dir,'cache',key)
@@ -57,6 +58,7 @@ test('offline import remaps verified inputs, preserves tasks and files, and is r
   const original=readFileSync(daily.path)
   assert.deepEqual(await merge(),{changed:true,projects:1,runs:1,drafts:1,versions:1,lists:1})
   const w=new Store(daily.dir), q=w.project(p.id)
+  for(const s of [q,...q.references!])assert.equal(readFileSync(join(w.previewDir(q,s),'cloud.bin')).length,16)
   assert.equal(w.run('historic').status,'failed')
   assert.equal(digestFile(w.publishedFile(q,1)),p.versions[0].digest)
   const folder=join(w.projectDir(q),'direct','draft')
@@ -65,7 +67,7 @@ test('offline import remaps verified inputs, preserves tasks and files, and is r
   const saved=w.data.inputSets![q.id][0]
   assert.deepEqual(saved.items.map(i=>i.id),[p.id,p.references![0].id])
   assert.ok(saved.items.every(i=>i.revision===1))
-  assert.throws(()=>commissionInput(w,q,{inputSet:set.id},saved.items[0].digest),/仅允许/)
+  assert.equal(draftInputs(w,q,set.id).inputSnapshot.items.length,saved.items.length)
   assert.notEqual(w.source(q),from.source(p))
   assert.equal(readIndex(indexKey(w.source(q)),q.bytes,1,join(w.dir,'cache')).entries.size,1)
   const before=readFileSync(w.path)

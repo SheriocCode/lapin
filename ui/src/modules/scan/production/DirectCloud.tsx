@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, LoaderCircle, Scan } from 'lucide-react';
 import { notifyProblem, useUi } from '@lapin/app/store';
 import { useSession } from '@lapin/engine/session';
-import { useWalk } from '@lapin/viewport/walk';
+
 import { poseKey, useCamera } from '@lapin/viewport/camera';
 import { placePopover } from '@lapin/shell/framePickerState';
 import type { Overlay3DProps } from '@lapin/platform/module';
@@ -64,7 +64,6 @@ export function DirectCloud3D({ camera, canvas, scene, invalidate }: Overlay3DPr
     };
   }, [preview, scene, camera, canvas, invalidate]);
   const field=useContext(AgentContext)?.field;
-  const walking = useWalk(s => !!s.start);
   const pick=(x:number,y:number)=>{
     const {style,preview:current}=useCloudOverlay.getState()
     const root=scene?.current?.getObjectByName('astra-scan-preview')
@@ -73,7 +72,7 @@ export function DirectCloud3D({ camera, canvas, scene, invalidate }: Overlay3DPr
     return pickSample(root,camera.current,canvas.current.getBoundingClientRect(),x,y,
       useClip3d.getState().planes,api?.probe,style.through,Math.max(4,style.size/2))
   }
-  return <SamplePicker.Provider value={preview?pick:undefined}>{!walking && field}</SamplePicker.Provider>;
+  return <SamplePicker.Provider value={preview?pick:undefined}>{field}</SamplePicker.Provider>;
 }
 
 DirectCloud3D.duringWalk = true;

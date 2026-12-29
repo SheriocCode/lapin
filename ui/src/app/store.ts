@@ -75,6 +75,8 @@ const tabOf = (pane: Pane, storeyId: string | null): ViewTab => ({ ...pane, stor
 
 export interface UiState extends Pane {
   screen: 'start' | 'workspace' | 'join';
+  // A pristine template has no path, edits or undo stack but can still be resumed.
+  enteredWorkspace: boolean;
   tab: string | null;
   /** The active tool's id ("architecture.wall"); null: select. */
   tool: string | null;
@@ -158,7 +160,7 @@ export interface UiState extends Pane {
 
 const first = emptyPane('plan');
 export const useUi = create<UiState>(() => ({
-  screen: 'start', tab: null, tool: null, ...first, panes: [first], pane: 0, viewTabs: [], split: 'row', windowRole: 'main', planDrawing: true, refPlanes: true, cutters: true, openingVoids: false, storeyId: null, selection: null, selected: [], wallTypeId: null, doorTypeId: null, windowTypeId: null, stairTypeId: null, rampTypeId: null, memberTypeId: null, joistTypeId: null, ceilingTypeId: null, skirtingTypeId: null, roomFinishTypeId: null, insetAt: null, curtainTypeId: null, curtainSystemTypeId: null, openingSize: { width: 0.9, height: 2.1, sill: 0, shape: 'rect', rise: null }, roofId: null, roofDialogTab: null, slabTypeId: null, roofStyle: null, balconyId: null, balconyStyle: null, dialog: null, materialFocus: null, returnTo: null, notice: null, noticeStays: false, theme: startTheme(), visualStyle: 'edges', fog: false, keyPlan: true,
+  enteredWorkspace: false, screen: 'start', tab: null, tool: null, ...first, panes: [first], pane: 0, viewTabs: [], split: 'row', windowRole: 'main', planDrawing: true, refPlanes: true, cutters: true, openingVoids: false, storeyId: null, selection: null, selected: [], wallTypeId: null, doorTypeId: null, windowTypeId: null, stairTypeId: null, rampTypeId: null, memberTypeId: null, joistTypeId: null, ceilingTypeId: null, skirtingTypeId: null, roomFinishTypeId: null, insetAt: null, curtainTypeId: null, curtainSystemTypeId: null, openingSize: { width: 0.9, height: 2.1, sill: 0, shape: 'rect', rise: null }, roofId: null, roofDialogTab: null, slabTypeId: null, roofStyle: null, balconyId: null, balconyStyle: null, dialog: null, materialFocus: null, returnTo: null, notice: null, noticeStays: false, theme: startTheme(), visualStyle: 'edges', fog: false, keyPlan: true,
 }));
 
 /**

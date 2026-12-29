@@ -1,0 +1,807 @@
+// Opt-in Windows test. Drive the embedded WebView2 in an isolated profile.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createHash, randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import test from 'node:test'
+import { chromium } from 'playwright-core'
+import { makeRoom, reservePort } from './browser.mjs'
+import { command } from './nativeCommand.ts'
+import { observeFiles } from '../server/astraEvidence.ts'
+import { ProjectDirectory } from '../server/projectDirectory.ts'
+
+// Seed two independent, locally generated deliveries. Never invoke a provider.
+function seedReviews(root){
+  mkdirSync(join(root,'Sources','Images'),{recursive:true})
+  writeFileSync(join(root,'Sources','Images','现场.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'))
+  const db=new ProjectDirectory(root)
+  try{
+    const data=db.load()
+    const model=join(root,'Models','建筑.lapin')
+    const hash=createHash('sha256').update(readFileSync(model)).digest('hex')
+    for(const p of data.projects){
+      const id=randomUUID(),dest=join(db.dir,'projects',p.id,'direct',id)
+      mkdirSync(dest,{recursive:true})
+      copyFileSync(model,join(dest,'draft.lapin'))
+      p.direct=[{id,hash,sourceHash:data.hashes[p.id],status:'ready',imported:true,elements:1,
+        commands:0,goal:'本机审查',started:Date.now(),ended:Date.now()}]
+      copyFileSync(model,join(dest,'working.lapin'))
+      const child=randomUUID(),revision=join(db.dir,'projects',p.id,'direct',child)
+      mkdirSync(revision)
+      copyFileSync(model,join(revision,'base.lapin'))
+      copyFileSync(model,join(revision,'draft.lapin'))
+      mkdirSync(join(root,'Workspace','分析'))
+      writeFileSync(join(root,'Deliverables','交付.csv'),'id,area')
+      writeFileSync(join(root,'Workspace','分析','usage.json'),'{}')
+      p.direct.unshift({...p.direct[0],id:child,imported:false,goal:'核对北楼入口',
+        revision:{id,hash,selection:[],view:'3d'},started:Date.now()+1,ended:Date.now()+2})
+    }
+    data.revision++
+    db.commit(data)
+  }finally{db.close()}
+}
+
+async function returnHome(page,url,name){
+  await page.locator('button.brand').first().click({timeout:6000})
+  const library=page.locator('#studio-library')
+  await library.waitFor({timeout:5000})
+  assert.ok(await page.locator('[data-template="house"]').isVisible())
+  assert.ok(await page.locator('.recent-head').isVisible())
+  assert.ok(await page.locator('[data-start=back]').isVisible())
+  await page.locator('[data-start=scan]').click()
+  assert.ok(await page.getByLabel('搜索工程').evaluate(el=>el===document.activeElement))
+  if(name){
+    const current=library.locator('[aria-current=true]')
+    assert.equal(await current.locator('strong').innerText(),name)
+    await page.screenshot({path:'.artifacts/studio-return.png'})
+    await current.click()
+  }else await page.locator('[data-start=back]').click()
+  await library.waitFor({state:'detached',timeout:5000})
+  assert.equal(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url')),url)
+  console.log('Start screen round trip',name||'standalone')
+}
+
+const archive=process.env.LAPIN_TEST_ARCHIVE
+const desktop=process.env.LAPIN_TEST_DESKTOP
+test('Tauri creates and reopens a project, sharing one engine and releasing its lock',
+  {skip:(!desktop&&!archive) || process.platform!=='win32',timeout:210000},async()=>{
+  const prefix=resolve(archive?realpathSync.native(tmpdir()):'.artifacts','desktop-test-')
+  const root=mkdtempSync(prefix)
+  const projects=join(root,'projects')
+  const env={...process.env,LAPIN_PROJECT_USER_DATA:join(root,'profile'),WEBVIEW2_USER_DATA_FOLDER:join(root,'webview')}
+  let exe=desktop
+  if(archive){
+    const clean=join(root,'独立 运行')
+    mkdirSync(clean)
+    execFileSync('tar.exe',['-xf',resolve(archive),'-C',clean],{windowsHide:true})
+    const app=join(clean,'Lapin Studio')
+    exe=join(app,'Lapin Studio.exe')
+    for(const line of readFileSync(join(app,'SHA256SUMS.txt'),'utf8').trim().split('\n')){
+      const hash=line.slice(0,64),file=line.slice(66)
+      assert.equal(createHash('sha256').update(readFileSync(join(app,file))).digest('hex'),hash,file)
+    }
+    for(const key of Object.keys(env))if(/^(path$|node_|dotnet_|lapin_|cargo_|pnpm_)/i.test(key))delete env[key]
+    env.PATH=join(env.SystemRoot,'System32')
+    env.LAPIN_PROJECT_USER_DATA=join(root,'profile')
+    env.LOCALAPPDATA=join(root,'appdata')
+    const settings=join(env.LOCALAPPDATA,'Lapin','Studio')
+    mkdirSync(settings,{recursive:true})
+    writeFileSync(join(settings,'projects.txt'),'\ufeff'+projects+'\r\n')
+  }else env.LAPIN_PROJECTS_ROOT=projects
+  let wall
+  const review=!!process.env.LAPIN_TEST_WORKSPACE
+  for(const round of (review?[0,1,2,3,4,5,6,7]:[0,1])){
+    const first=round===0
+    const fromTemplate=round===3
+    const name=fromTemplate?'模板工程':'桌面测试工程'
+    const port=await reservePort()
+    // Reproduce the receiving side of a second window with its own debugging port.
+    const args=round===7?['--studio-request='+JSON.stringify({name:'首次建模',create:true})]:round>=5?['--studio-request='+JSON.stringify({name:'另开工程',create:round===5,template:'twoStorey'})]:[]
+    const child=spawn(exe,args,{cwd:root,windowsHide:true,env:{...env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port='+port}})
+    const exit=once(child,'exit')
+    let browser,page
+    try {
+      for(let i=0;i<100 && child.exitCode===null;i++){
+        if(await fetch('http://127.0.0.1:'+port+'/json/version').then(r=>r.ok).catch(()=>false))break
+        await delay(250)
+      }
+      assert.equal(child.exitCode,null)
+      browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000})
+      const context=browser.contexts()[0]
+      page=context.pages()[0] || await context.waitForEvent('page',{timeout:12000})
+      const pageErrors=[]
+      page.on('pageerror',e=>{
+        pageErrors.push(e.message.slice(0,200))
+        console.error((e.stack??e.message).replace(/127\.0\.0\.1:[^/]+/g,'localhost').slice(0,850))
+      })
+      page.on('console',e=>{if(e.type()==='error') console.error(e.text().replace(/127\.0\.0\.1:[^ ]+/g,'localhost').slice(0,230))})
+      if(round===7){
+        const panel=page.locator('.engineering-models')
+        await panel.getByText('首次建模',{exact:true}).waitFor({timeout:20000})
+        await panel.getByRole('button',{name:'导入点云'}).click()
+        const dialog=page.getByRole('dialog')
+        await dialog.locator('input[type=file]').setInputFiles(join(root,'room.xyz'))
+        await dialog.getByText('导入 1 份点云').click()
+        await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
+        const right=page.locator('[data-agent-dock=right]')
+        await right.getByRole('tab',{name:'Astra'}).click()
+        await right.getByRole('button',{name:'引用点云'}).click()
+        await right.getByLabel('引用 room.xyz',{exact:true}).check()
+        await right.getByRole('button',{name:'完成',exact:true}).click()
+        await right.getByLabel('发消息给 Astra').fill('建两面墙')
+        await right.getByText('重建模型',{exact:true}).click()
+        // Use the actual initialization and document transition. Stub all provider calls.
+        await page.evaluate(()=>{
+          const original=window.fetch
+          window.fetch=(url,options)=>{
+            if(!String(url).endsWith('/api/direct/turn')){
+              if(/\/direct\/(start|chat)$/.test(String(url)))throw Error('Unexpected agent request')
+              return original(url,options)
+            }
+            window.pendingTurn=JSON.parse(options.body)
+            return Promise.resolve(new Response('{"delta":"检查资料"}\n{"done":true}\n',{headers:{'Content-Type':'application/x-ndjson'}}))
+          }
+        })
+        await right.getByText('确认发送').click()
+        await page.waitForFunction(()=>!!window.pendingTurn,null,{timeout:30000})
+        const turn=await page.evaluate(()=>window.pendingTurn)
+        assert.ok(turn.id&&Number.isInteger(turn.version))
+        assert.deepEqual(turn.files,[turn.project])
+        assert.equal(turn.text,'建两面墙')
+        assert.ok(existsSync(join(projects,'首次建模','Models','首次建模.lapin')))
+        await right.getByText('发送',{exact:true}).waitFor({timeout:6000})
+        assert.deepEqual(pageErrors,[])
+        await page.evaluate(()=>{void window.__TAURI_INTERNALS__.invoke('plugin:window|close',{label:'main'})})
+        assert.equal((await Promise.race([exit,delay(15000,[null],{ref:false})]))[0],0)
+        console.log('First reconstruction uses live editor')
+        continue
+      }
+      if(round>=5){
+        const project=page.locator('.engineering-models').getByText('另开工程',{exact:true})
+        await project.waitFor({timeout:20000})
+        const url=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url'))
+        if(round===5){
+          for(let i=0;i<35;i++){
+            if(JSON.stringify((await command(url,'doc.snapshot',{})).nodes).includes('First floor'))break
+            await delay(200)
+          }
+          assert.ok(JSON.stringify((await command(url,'doc.snapshot',{})).nodes).includes('First floor'))
+        }
+        await page.reload()
+        await project.waitFor({timeout:15000})
+        assert.equal(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url')),url)
+        await page.evaluate(()=>{void window.__TAURI_INTERNALS__.invoke('plugin:window|close',{label:'main'})})
+        assert.equal((await Promise.race([exit,delay(15000,[null],{ref:false})]))[0],0)
+        new ProjectDirectory(join(projects,'另开工程')).close()
+        console.log('Second window',round===5?'create':'reopen')
+        continue
+      }
+      await page.locator('.lp-project-start').waitFor({timeout:15000})
+      assert.equal(await page.locator('.lp-directory').innerText(),projects)
+      if(review){
+        await page.locator('.start-right [data-template="house"]').waitFor({timeout:5000})
+        await page.locator('[data-start=scan]:enabled').waitFor({timeout:15000})
+        await page.locator('#splash').waitFor({state:'detached'})
+        assert.equal(await page.locator('.safe-mode-band').count(),0)
+        for(const selector of ['[data-testid=new-project-standard] select','[data-start=templates]','[data-start=open-server]',
+          '[data-start=optimize-ifc]','[data-testid=launch-sandbox]','.start-lang select','.recent-head','.start-foot']){
+          assert.ok(await page.locator(selector).isVisible(),selector)
+        }
+        if(first){
+          await page.locator('[data-start=scan]').click()
+          assert.ok(await page.getByLabel('搜索工程').evaluate(el=>el===document.activeElement))
+          await page.locator('[data-start=templates]').click()
+          await page.getByRole('dialog').first().waitFor({timeout:5000})
+          await page.getByRole('dialog').first().locator('button.icon').first().click()
+          await page.getByRole('dialog').first().waitFor({state:'hidden',timeout:5000})
+        }else if(round===2){
+          await page.locator('#splash').waitFor({state:'detached'})
+          assert.equal(await page.locator('.recent').filter({hasText:'working.lapin'}).count(),0)
+          await page.screenshot({path:'.artifacts/studio-home.png'})
+        }
+        if(round===4){
+          const url=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url'))
+          await page.locator('[data-template="twoStorey"]').click()
+          await page.locator('[data-panel-id=browser] .panel.browser').first().waitFor({timeout:15000})
+          assert.ok(JSON.stringify((await command(url,'doc.snapshot',{})).nodes).includes('First floor'))
+          assert.equal(await page.locator('.engineering-models').count(),0)
+          await returnHome(page,url)
+          assert.ok(JSON.stringify((await command(url,'doc.snapshot',{})).nodes).includes('First floor'))
+          await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('plugin:window|close',{label:'main'}))
+          assert.equal((await Promise.race([exit,delay(15000,[null],{ref:false})]))[0],0)
+          continue
+        }
+      }
+      if(first||fromTemplate){
+        if(fromTemplate)await page.getByLabel('新工程模板').selectOption('twoStorey')
+        await page.getByLabel('新工程名称').fill(name)
+        await page.getByText('新建工程',{exact:true}).click()
+      }else {
+        await page.getByLabel('新工程名称').fill(name)
+        await page.getByText('新建工程',{exact:true}).click()
+        await page.getByRole('alert').filter({hasText:'已存在'}).waitFor({timeout:8000})
+        if(review){
+          await page.getByLabel('搜索工程').fill('桌面')
+          if(round===1)await page.getByLabel('置顶 '+name).click()
+          await page.getByLabel('取消置顶 '+name).waitFor({timeout:5000})
+          await page.getByText(round===1?/建筑\.lapin ·/:/工作模型 ·/).waitFor({timeout:5000})
+        }
+        await page.getByText(name,{exact:true}).click()
+      }
+      const panel=page.locator('.engineering-models')
+      const left=page.locator('[data-agent-dock=browser]')
+      const versions=left.getByRole('tab',{name:'版本控制'})
+      await panel.getByText(name,{exact:true}).waitFor({timeout:30000})
+      const url=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url'))
+      assert.ok(await page.evaluate(async()=>{
+        const {base}=await window.__TAURI_INTERNALS__.invoke('studio_library')
+        const r=await fetch(base+'/api/engine',{headers:{'X-Lapin-Studio':'1'}})
+        return r.ok && (await r.json()).url===await window.__TAURI_INTERNALS__.invoke('engine_url')
+      }))
+      if(fromTemplate){
+        let names=''
+        for(let i=0;i<35;i++){
+          names=JSON.stringify((await command(url,'doc.snapshot',{})).nodes)
+          if(names.includes('First floor')&&names.includes('Foundations'))break
+          await delay(200)
+        }
+        assert.ok(names.includes('First floor')&&names.includes('Foundations'),'template creates its own levels')
+      }else if(first){
+        assert.equal(await page.evaluate(async()=>{
+          const {base}=await window.__TAURI_INTERNALS__.invoke('studio_library')
+          return (await fetch(base+'/api/desktop/can-close',{method:'POST',headers:{'X-Lapin-Studio':'1','Content-Type':'application/json'},body:'{}'})).ok
+        }),true)
+        const source=join(root,'room.xyz')
+        makeRoom(source)
+        await panel.getByRole('button',{name:'导入点云'}).click()
+        const dialog=page.getByRole('dialog')
+        assert.equal(await dialog.getByLabel('导入到').count(),0)
+        await dialog.locator('input[type=file]').setInputFiles(source)
+        await dialog.getByText('导入 1 份点云').click()
+        await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
+        if(review){
+          assert.equal(await panel.getByLabel('旧工程资料').count(),0)
+          await panel.getByLabel('追加点云').click()
+          assert.equal(await dialog.getByLabel('导入到').count(),0)
+          await dialog.locator('input[type=file]').setInputFiles(source)
+          await dialog.getByText('追加 1 份点云').waitFor()
+          await dialog.getByRole('button',{name:'关闭'}).click()
+          await dialog.waitFor({state:'hidden',timeout:3000})
+          await returnHome(page,url,name)
+          await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:10000})
+          const bounds=await panel.evaluate(p=>{
+            const side=p.closest('[data-panel-id="browser"]')
+            const col=side.parentElement
+            const saved=col.style.cssText
+            try{
+              return [240,390].map(width=>{
+                col.style.setProperty('width',width+'px','important')
+                const diff=side.clientWidth-p.getBoundingClientRect().width
+                return [side.clientWidth,diff,side.clientWidth-side.querySelector('[data-agent-dock=browser]').getBoundingClientRect().width]
+              })
+            }finally{col.style.cssText=saved}
+          })
+          console.log('Browser widths and unused space',bounds)
+          assert.ok(bounds.every(([,top,bottom])=>Math.abs(top)<2&&Math.abs(bottom)<2))
+          await page.locator('#splash').waitFor({state:'detached'})
+          assert.equal(await page.locator('.safe-mode-band').count(),0)
+          await page.screenshot({path:'.artifacts/studio-scan.png'})
+          const host=page.locator('[data-agent-dock=browser]')
+          const navTabs=host.locator(':scope > .side-tabs [role=tab]')
+          assert.deepEqual(await navTabs.allTextContents(),['工程','版本控制','浏览器'])
+          const eye=panel.getByLabel('显示 room.xyz',{exact:true})
+          await eye.click()
+          assert.equal(await eye.getAttribute('aria-pressed'),'false')
+          assert.equal(await panel.getByRole('checkbox').count(),0)
+          await eye.click()
+          assert.equal(await eye.getAttribute('aria-pressed'),'true')
+          await navTabs.nth(2).click()
+          const native=host.locator('nav.panel.browser')
+          for(const i of [1,2,3,0]){
+            await native.locator('.browser-tabs [role=tab]').nth(i).click()
+            const gaps=await native.evaluate(nav=>{
+              const area=nav.closest('[data-agent-dock=browser]')
+              const col=area.closest('.side').parentElement
+              const saved=col.style.cssText
+              try{
+                return [240,390].map(w=>{
+                  col.style.setProperty('width',w+'px','important')
+                  return Math.round(area.getBoundingClientRect().bottom-nav.getBoundingClientRect().bottom)
+                })
+              }finally{col.style.cssText=saved}
+            })
+            console.log('Browser tab',i,'bottom gaps',gaps)
+            assert.ok(gaps.every(g=>Math.abs(g)<2))
+            if(i===3)await page.screenshot({path:'.artifacts/studio-groups.png'})
+          }
+          await host.locator('.side-tabs [role=tab]').first().click()
+        }
+        await page.reload()
+        await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
+        await command(url,'doc.execute',{command:'architecture.addWall',args:{x1:0,y1:0,x2:4,y2:0,height:3}})
+        wall=(await command(url,'doc.snapshot',{})).nodes.find(n=>/wall$/i.test(n.type))?.id
+        assert.ok(wall)
+        if(review)await command(url,'doc.execute',{command:'element.rename',args:{id:wall,name:'围护 180'}})
+        if(review)await command(url,'doc.execute',{command:'architecture.addDoor',args:{wallId:wall,x:2,y:0}})
+        await panel.getByRole('button',{name:'另存当前模型到工程'}).click()
+        await panel.getByLabel('模型名称').fill('建筑')
+        await panel.getByText('保存',{exact:true}).click()
+        await panel.getByText('建筑.lapin').waitFor({timeout:20000})
+        assert.ok(existsSync(join(projects,name,'Models','建筑.lapin')))
+      } else {
+        if(!review)await panel.getByText('建筑.lapin').click()
+        for(let i=0;i<60;i++) {
+          if((await command(url,'doc.snapshot',{})).nodes.some(n=>n.id===wall))break
+          await delay(200)
+        }
+        const doc=await command(url,'doc.snapshot',{})
+        assert.equal(doc.state.dirty,false)
+        assert.ok(doc.nodes.some(n=>n.id===wall))
+        if(review&&round===1){
+          assert.ok(doc.state.path.endsWith('建筑.lapin'))
+          const right=page.locator('[data-agent-dock=right]')
+          const tabs=right.locator(':scope > .side-tabs [role=tab]')
+          assert.deepEqual(await tabs.allTextContents(),['属性','Astra'])
+          assert.equal(await panel.locator('.rev-row').count(),0)
+          await panel.getByRole('button',{name:/工作模型/}).click()
+          await page.locator('.astra-bar').getByText('工作模型').waitFor({timeout:10000})
+          await panel.locator('.model-file[aria-current=true]').filter({hasText:'工作模型'}).waitFor()
+          await right.getByRole('tab',{name:'属性'}).click()
+          assert.equal(await right.locator('[data-testid=assistant-panel]').count(),0)
+          await right.getByRole('tab',{name:'Astra'}).click()
+          assert.equal(await right.getByLabel('协作方式').count(),0)
+          assert.equal(await right.getByLabel('给 Codex 的指令').count(),0)
+          const changes=page.locator('.project-changes')
+          assert.equal(await right.getByText('任务详情').count(),0)
+          await right.getByText('核对北楼入口').waitFor({timeout:5000})
+          const compose=right.getByLabel('发消息给 Astra')
+          const mapTools=page.locator('[data-overlay="astra-places"]')
+          const cloudToggle=page.getByRole('button',{name:'叠加点云',exact:true})
+          const hadCloud=await cloudToggle.getAttribute('aria-pressed')==='true'
+          if(!hadCloud)await cloudToggle.click()
+          await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
+          await delay(500)
+          await mapTools.getByText('附视口图',{exact:true}).click({timeout:5000})
+          const image=right.getByAltText('视口附图 1')
+          await image.waitFor({timeout:5000})
+          const attached=await image.getAttribute('src')
+          assert.match(attached,/^data:image\/png;base64,/)
+          writeFileSync('.artifacts/viewport-cloud.png',Buffer.from(attached.split(',')[1],'base64'))
+          await page.screenshot({path:'.artifacts/astra-view-image.png'})
+          const firstNote=mapTools.getByLabel('标记备注 1')
+          await firstNote.fill('从这里核对入口',{timeout:4000})
+          await firstNote.press('Enter')
+          if(!hadCloud)await cloudToggle.click()
+          assert.equal(await compose.inputValue(),'')
+          await right.getByRole('button',{name:'发送',exact:true}).waitFor({timeout:4000})
+          assert.ok(await right.getByRole('button',{name:'发送',exact:true}).isEnabled())
+          await compose.fill('查看入口')
+          await compose.press('Enter')
+          await right.getByText('确认发送').waitFor({timeout:5000})
+          // Intercept the entire direct API locally. Never spend account quota in desktop tests.
+          await page.evaluate(()=>{
+            const original=window.fetch
+            window.restoreFetch=()=>{window.fetch=original}
+            window.fetch=(url,options)=>{
+              if(!String(url).includes('/api/direct/'))return original(url,options)
+              if(String(url).endsWith('/api/direct/steer')){
+                window.correction=JSON.parse(options.body)
+                window.sendFrame({step:{index:window.correction.places?6:5,places:window.correction.places,kind:'instruction',text:window.correction.text,
+                  targets:window.correction.selection.map(id=>({id,name:'围护 180',type:'Wall'})),at:Date.now()}})
+                return Promise.resolve(Response.json({ok:true}))
+              }
+              if(!String(url).endsWith('/api/direct/turn'))throw Error('Unexpected API during chat')
+              window.pendingTurn=JSON.parse(options.body)
+              const body=new ReadableStream({start(controller){
+                window.sendFrame=frame=>{
+                  const bytes=new TextEncoder().encode(JSON.stringify(frame)+'\n')
+                  controller.enqueue(bytes.slice(0,12))
+                  controller.enqueue(bytes.slice(12))
+                }
+                window.sendFrame({traceId:'fixture',ready:true})
+                window.sendFrame({step:{index:0,kind:'message',text:'正在核对',at:Date.now()}})
+                window.sendFrame({activity:'正在读取模型构件',actions:0})
+                options.signal.addEventListener('abort',()=>{
+                  window.turnStopped=true
+                  controller.error(options.signal.reason)
+                })
+              }})
+              return Promise.resolve(new Response(body,{headers:{'Content-Type':'application/x-ndjson'}}))
+            }
+          })
+          await right.getByText('确认发送').click()
+          await right.getByText('停止',{exact:true}).waitFor({timeout:5000})
+          await right.getByText('正在读取模型构件').waitFor({timeout:5000})
+          await right.getByText('正在核对',{exact:true}).waitFor({timeout:5000})
+          const turn=await page.evaluate(()=>window.pendingTurn)
+          assert.equal(turn.text,'查看入口')
+          assert.equal(turn.places[0].kind,'camera')
+          assert.ok(turn.places[0].image===attached,'camera image is frozen when attached')
+          assert.equal(turn.places[0].note,'从这里核对入口')
+          assert.equal(turn.places[0].eye.length,3)
+          assert.equal(turn.version,(await command(url,'doc.nodes',{})).version)
+          await right.getByRole('tab',{name:'属性'}).click()
+          await page.evaluate(()=>{
+            window.sendFrame({step:{index:0,kind:'message',text:'正在核对入口圆柱。',at:Date.now()}})
+            window.sendFrame({activity:'正在运行命令',actions:1})
+          })
+          await right.getByRole('tab',{name:'Astra'}).click()
+          await right.getByText('正在核对入口圆柱。',{exact:true}).waitFor({timeout:5000})
+          await right.getByText('正在运行命令',{exact:true}).waitFor({timeout:5000})
+          const generated=[]
+          const observe=observeFiles(join(projects,name),f=>generated.push(f))
+          const work=join(projects,name,'Workspace')
+          writeFileSync(join(work,'section.py'),[
+            'import struct,zlib,pathlib',
+            "points=pathlib.Path('../Sources/PointClouds/room.xyz').read_text().splitlines()",
+            "print('Points:',len(points))",
+            "def chunk(t,b): return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b))",
+            "pixels=[bytearray([0]+[28,36,47]*200) for i in range(240)]",
+            "for line in points:",
+            " x,y,z=map(float,line.split())",
+            " i=1+3*(20+round(40*x))",
+            " pixels[20+round(y*40)][i:i+3]=bytes([57,210,183] if 0.5<z<2.5 else [65,95,112])",
+            "data=bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',struct.pack('>IIBBBBB',200,240,8,2,0,0,0))",
+            "pathlib.Path('plan.png').write_bytes(data+chunk(b'IDAT',zlib.compress(b''.join(pixels)))+chunk(b'IEND',b''))"
+          ].join('\n'))
+          const output=execFileSync(process.env.PYTHON||'python',['section.py'],{cwd:work,windowsHide:true,encoding:'utf8'})
+          observe.scan()
+          assert.equal(generated.length,2)
+          await page.evaluate(({generated,output})=>{
+            window.sendFrame({step:{index:1,at:Date.now(),kind:'command',command:'python section.py',output,exit:0,status:'done'}})
+            for(const [i,file] of generated.reverse().entries())window.sendFrame({step:{index:2+i,at:Date.now(),kind:'file',file}})
+          },{generated,output})
+          await right.getByText('1 条命令',{exact:true}).click({timeout:5000})
+          await right.getByText('Points: 144000').waitFor({timeout:3000})
+          await right.getByText('生成 1 个文件',{exact:true}).click()
+          await right.getByLabel('查看 section.py',{exact:true}).click()
+          await page.locator('dialog pre').filter({hasText:'import struct'}).waitFor({timeout:5000})
+          await page.getByRole('dialog').getByLabel('关闭').click()
+          await page.waitForFunction(()=>document.querySelector('.ap-thumb img')?.naturalWidth===200,null,{timeout:5000})
+          await right.getByLabel('查看 plan.png',{exact:true}).click()
+          await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalHeight===240,null,{timeout:5000})
+          await page.getByRole('dialog').getByLabel('关闭').click()
+          // Select a real model element after the original message has been sent.
+          await page.evaluate(id=>window.sendFrame({step:{index:4,kind:'tool',edit:true,status:'done',label:'检查墙体',target:id,at:Date.now()}}),wall)
+          await right.getByText('1 次模型编辑',{exact:true}).click({timeout:5000})
+          await right.locator('.ap-tool button').click({timeout:5000})
+          await right.locator('.astra-focus b').filter({hasText:'围护 180'}).waitFor({timeout:5000})
+          await mapTools.getByText('标记所选',{exact:true}).click({timeout:5000})
+          await right.locator('.astra-compose .ap-places').getByText('围护 180',{exact:true}).waitFor({timeout:5000})
+          await page.getByLabel('Astra 标记 1',{exact:true}).waitFor({timeout:5000})
+          await right.getByLabel('移除引用 1').click({timeout:5000})
+          await right.getByRole('textbox',{name:'追加要求'}).fill('这里应该是没有围护的')
+          await right.getByRole('button',{name:'追加要求'}).click()
+          await right.getByRole('log').getByText('这里应该是没有围护的',{exact:true}).waitFor({timeout:5000})
+          await page.waitForFunction(()=>document.querySelector('textarea[aria-label="追加要求"]')?.value==='',null,{timeout:5000})
+          const correction=await page.evaluate(()=>window.correction)
+          assert.equal(correction.ticket,'fixture')
+          assert.ok(turn.id)
+          assert.equal(correction.id,turn.id)
+          assert.equal(correction.view,'3d')
+          assert.deepEqual(correction.selection,[wall])
+          assert.notDeepEqual(turn.selection,correction.selection)
+          await right.getByLabel('取消选择',{exact:true}).click({timeout:5000})
+          await right.locator('.ap-selection').getByText('围护 180').waitFor({timeout:5000})
+          await page.getByTestId('fly-here').click({timeout:6000})
+          await page.locator('.mode-chip.walk .toggle[aria-pressed=true]').waitFor({timeout:6000})
+          const actions=page.locator('[data-overlay="astra-places"]')
+          await actions.getByText('引用视角',{exact:true}).click({timeout:5000})
+          await actions.getByText('标记位置',{exact:true}).click({timeout:5000})
+          await page.keyboard.press('Escape')
+          await actions.getByText('标记位置',{exact:true}).waitFor({timeout:4000})
+          await page.locator('.mode-chip.walk .toggle[aria-pressed=true]').waitFor({timeout:3000})
+          await page.keyboard.down('w')
+          await page.waitForTimeout(300)
+          await page.keyboard.up('w')
+          await actions.getByText('引用视角',{exact:true}).click({timeout:5000})
+          await right.getByLabel('移除引用 2').click({timeout:5000})
+          await actions.getByText('标记位置',{exact:true}).click({timeout:5000})
+          const pick=actions.locator('.field-pick')
+          const box=await pick.boundingBox()
+          assert.ok(box)
+          for(const [x,y] of [[.5,.5],[.32,.5],[.68,.5],[.5,.68],[.38,.6]]){
+            await page.mouse.click(box.x+x*box.width,box.y+y*box.height)
+            await page.waitForTimeout(150)
+            if(!await pick.count())break
+          }
+          await right.getByLabel('移除引用 2').waitFor({timeout:3000})
+          await actions.getByLabel('标记备注 2').fill('复核门洞尺寸',{timeout:3000})
+          await actions.getByLabel('标记备注 2').press('Enter')
+          await page.screenshot({path:'.artifacts/astra-scene.png'})
+          // Turning out and back is still a drag. A click selects without opening the wall profile.
+          const wx=box.x+.34*box.width, wy=box.y+.45*box.height
+          await page.mouse.move(wx,wy)
+          await page.mouse.down()
+          await page.mouse.move(wx+28,wy,{steps:4})
+          await page.mouse.move(wx,wy,{steps:4})
+          await page.mouse.up()
+          const markSelected=actions.getByText('标记所选',{exact:true})
+          assert.equal(await markSelected.count(),0)
+          await page.mouse.click(wx,wy)
+          await markSelected.waitFor({timeout:3000})
+          await page.mouse.dblclick(wx,wy)
+          await page.keyboard.press('Delete')
+          await page.locator('.mode-chip.walk .toggle[aria-pressed=true]').waitFor({timeout:3000})
+          await right.locator('.astra-focus b').filter({hasText:'围护 180'}).waitFor({timeout:3000})
+          await markSelected.click({timeout:3000})
+          await right.getByLabel('移除引用 3').waitFor({timeout:3000})
+          assert.equal(await page.getByTestId('selection-mini-bar').count(),0)
+          assert.equal(await page.getByTestId('idle-hint').count(),0)
+          const wallNote=actions.getByLabel('标记备注 3')
+          await wallNote.fill('检查墙面',{timeout:4000})
+          await wallNote.press('Enter')
+          await right.getByLabel('编辑备注 3').click({timeout:4000})
+          assert.equal(await wallNote.inputValue({timeout:3000}),'检查墙面')
+          await wallNote.fill('请对照点云检查这面墙')
+          await page.screenshot({path:'.artifacts/astra-place-notes.png'})
+          await actions.getByLabel('完成备注').click({timeout:4000})
+          await page.mouse.click(box.x+.12*box.width,box.y+.55*box.height)
+          await markSelected.waitFor({state:'detached',timeout:3000})
+          assert.equal(await right.getByRole('textbox',{name:'追加要求'}).inputValue(),'')
+          await right.getByRole('button',{name:'追加要求'}).click({timeout:4000})
+          await right.getByRole('log').getByText('请对照点云检查这面墙',{exact:true}).waitFor({timeout:5000})
+          const places=await page.evaluate(()=>window.correction.places)
+          assert.equal(places[0].kind,'camera')
+          assert.notDeepEqual(places[0].eye,places[1].eye)
+          assert.equal(places[2].kind,'selection')
+          assert.equal(places[1].note,'复核门洞尺寸')
+          assert.equal(places[2].note,'请对照点云检查这面墙')
+          assert.deepEqual(places[2].selection,[wall])
+          assert.ok(Math.abs(places[2].point[0]-2)>.1,'wall marker should stay on the picked surface, away from the central door')
+          assert.equal(places[1].kind,'surface')
+          assert.ok(places[1].selection.length)
+          assert.equal(places[1].point.length,3)
+          const refButtons=right.locator('.astra-log .ap-places button')
+          assert.ok(await refButtons.evaluateAll(els=>els.length===4&&els.every(el=>el.offsetWidth>20)))
+          await refButtons.first().click({timeout:5000})
+          await page.keyboard.press('Escape')
+          await page.getByTestId('fly-here').waitFor({timeout:5000})
+          await right.locator('.astra-log').evaluate(el=>el.scrollTop=el.scrollHeight)
+          await page.screenshot({path:'.artifacts/astra-stream.png'})
+          await right.locator('.astra-chat').screenshot({path:'.artifacts/astra-selection.png'})
+          writeFileSync(join(work,'plan.png'),'changed')
+          await right.getByLabel('查看 plan.png',{exact:true}).click()
+          await right.getByText(/文件已更新/).waitFor({timeout:5000})
+          await right.getByText('停止',{exact:true}).click({timeout:5000})
+          await right.getByText('以上为部分输出').waitFor({timeout:5000})
+          assert.equal(await page.evaluate(()=>{window.restoreFetch();return window.turnStopped}),true)
+          assert.equal(await compose.inputValue(),'查看入口')
+          await panel.getByText('图片 · 1').click()
+          await panel.getByText('现场.png').click()
+          await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===1,null,{timeout:6000})
+          await page.getByRole('dialog').getByLabel('关闭').click()
+          const outputs=panel.locator('details').filter({has:page.locator('summary').filter({hasText:/Codex 工作区\s*[1-9]/})})
+          await outputs.waitFor({timeout:5000})
+          if(!await outputs.evaluate(el=>el.open))await outputs.locator('summary').first().click()
+          await panel.getByText('交付.csv').waitFor({timeout:5000})
+          await panel.getByText('建筑.lapin',{exact:true}).hover()
+          await panel.getByLabel('交付 建筑.lapin',{exact:true}).click({timeout:5000})
+          await panel.locator('details').filter({has:page.locator('summary').filter({hasText:/交付文件/})}).getByText('建筑.lapin',{exact:true}).waitFor({timeout:5000})
+          await panel.getByText('usage.json').waitFor({timeout:5000})
+          const extra=Array.from({length:1},(_,i)=>{
+            const path=join(root,'pointcloud-floor-'+(i+2)+'-staircase.xyz')
+            writeFileSync(path,Array.from({length:4096},(_,k)=>[k%64,Math.floor(k/64),i+(k%3)/10].join(' ')).join('\n')+'\n')
+            return path
+          })
+          await panel.getByLabel('追加点云').click()
+          const files=page.getByRole('dialog')
+          await files.locator('input[type=file]').setInputFiles(extra)
+          await files.getByText('追加 1 份点云').click()
+          await files.waitFor({state:'hidden',timeout:60000})
+          assert.equal((await command(url,'doc.snapshot',{})).state.path.endsWith(join('Models',name+'.lapin')),true)
+          assert.equal(await panel.getByText(/模型快照/).count(),0)
+          assert.equal(await panel.getByRole('checkbox').count(),0)
+          await right.getByRole('button',{name:'引用点云'}).click()
+          const last=right.getByLabel('引用 pointcloud-floor-2-staircase.xyz')
+          await last.check({timeout:45000})
+          assert.equal(await right.getByLabel('引用 room.xyz',{exact:true}).isChecked(),false)
+          await right.locator('.astra-refs').getByText('pointcloud-floor-2-staircase.xyz',{exact:true}).waitFor()
+          assert.equal(await panel.getByLabel('显示 pointcloud-floor-2-staircase.xyz').getAttribute('aria-pressed'),'false')
+          await page.screenshot({path:'.artifacts/selected-file.png'})
+          await last.uncheck()
+          await last.check()
+          await right.getByLabel('清除引用').click()
+          const all=right.getByLabel('引用全部可用点云')
+          await all.check()
+          assert.equal(await last.isChecked(),true)
+          assert.equal(await right.getByText('重建模型',{exact:true}).count(),0)
+          await right.getByText('发送',{exact:true}).click()
+          await right.getByText(/共享工作区运行脚本并编辑当前模型/).waitFor({timeout:5000})
+          await right.getByText('取消',{exact:true}).click()
+          await right.getByLabel('清除引用').click()
+          assert.equal(await compose.inputValue(),'查看入口')
+          assert.equal(await last.isChecked(),false)
+          await right.getByRole('button',{name:'完成',exact:true}).click()
+          await page.screenshot({path:'.artifacts/project-files.png'})
+          assert.equal(await panel.getByLabel('显示 pointcloud-floor-2-staircase.xyz').getAttribute('aria-pressed'),'false')
+          if(!await outputs.evaluate(el=>el.open))await outputs.locator('summary').first().click()
+          await panel.getByText('usage.json').waitFor({timeout:5000})
+          await versions.click()
+          await changes.getByText('初次提交 · 1 个对象').waitFor({timeout:20000})
+          await page.screenshot({path:'.artifacts/commit-workspace.png'})
+          await changes.getByRole('button',{name:'提交更改'}).click({timeout:12000})
+          const confirm=page.getByRole('dialog')
+          assert.ok(await confirm.getByText('确认提交 v1').isDisabled())
+          await confirm.getByLabel('提交说明').fill('确认入口墙体')
+          await confirm.getByText('确认提交 v1').click()
+          await changes.getByText('提交记录 · 1').waitFor({timeout:20000})
+          await changes.locator('li').filter({hasText:'确认入口墙体'}).getByText(/Astra/).waitFor()
+        }else if(review){
+          await page.locator('.astra-bar').getByText('工作模型',{exact:true}).waitFor({timeout:10000})
+          assert.ok(doc.state.path.endsWith(join('Models',name+'.lapin')))
+          await panel.locator('.model-file[aria-current=true]').filter({hasText:'工作模型'}).waitFor()
+          await returnHome(page,url,name)
+          assert.equal((await command(url,'doc.snapshot',{})).state.path,doc.state.path)
+          await page.reload()
+          await page.locator('.astra-bar').getByText('工作模型',{exact:true}).waitFor({timeout:15000})
+          await page.waitForFunction(()=>!localStorage.getItem('lapin.starting'),null,{timeout:20000})
+          // A filled opening owns its offset. It is the door that has visible geometry.
+          const door=doc.nodes.find(n=>n.type==='IfcDoor')
+          assert.ok(door)
+          await command(url,'doc.execute',{command:'architecture.moveOpening',args:{id:door.id,along:2.3}})
+          // Change the real working copy, then re-read it through the desktop lifecycle.
+          await command(url,'doc.execute',{command:'architecture.addWall',args:{x1:0,y1:3,x2:4,y2:3,height:3}})
+          await command(url,'doc.execute',{command:'architecture.addWall',args:{x1:0,y1:6,x2:4,y2:6,height:3}})
+          await command(url,'project.save',{path:doc.state.path})
+          await page.reload()
+          const right=page.locator('[data-agent-dock=right]')
+          await right.getByRole('tab',{name:'Astra'}).click()
+          const changes=page.locator('.project-changes')
+          await page.locator('.astra-bar').getByText('工作模型',{exact:true}).waitFor()
+          await page.waitForFunction(()=>!localStorage.getItem('lapin.starting'),null,{timeout:20000})
+          await page.locator('#splash').waitFor({state:'detached'})
+          await versions.focus()
+          await versions.press('Enter')
+          const two=changes.getByRole('button',{name:'新增 2',exact:true})
+          await two.waitFor({timeout:20000})
+          const compareCurrent=changes.getByRole('button',{name:'对照更改',exact:true})
+          assert.equal(await page.locator('.astra-bar').getByText('对照更改').count(),0)
+          const measurement='中心距墙起点 2000 → 2300 mm（+300 mm）'
+          const opening=changes.locator('.change-row').filter({hasText:measurement})
+          await opening.waitFor({timeout:10000})
+          assert.doesNotMatch(await opening.innerText(),/Opening|along/)
+          const aligned=await opening.evaluate(row=>{
+            const left=selector=>row.querySelector(selector).getBoundingClientRect().left
+            const centre=selector=>{const r=row.querySelector(selector).getBoundingClientRect();return r.top+r.height/2}
+            return Math.abs(left('.change-title')-left('.change-label small'))<1 &&
+              Math.abs(centre('.astra-part svg')-centre('.restore-one'))<1 && row.scrollWidth<=row.clientWidth+1
+          })
+          assert.ok(aligned)
+          await opening.locator('.astra-part').click()
+          await opening.locator('[aria-current=true]').waitFor({timeout:5000})
+          await right.getByText(door.name,{exact:true}).first().waitFor({timeout:5000})
+          await delay(600) // Wait for the selection framing animation before capturing it.
+          await page.screenshot({path:'.artifacts/working-opening.png'})
+          const groups=changes.getByRole('group',{name:'构件变化'})
+          const filters=await groups.innerText()
+          const relations=changes.locator('.relation-changes').filter({hasText:'关系变化'})
+          const relationToggle=relations.locator(':scope > summary')
+          await relationToggle.click({timeout:5000})
+          await relations.locator('article').first().waitFor({timeout:5000})
+          assert.match(await relations.innerText(),/空间归属/)
+          await relations.locator('article summary').first().click()
+          assert.match(await relations.innerText(),/IfcRel/)
+          assert.ok(await relations.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+          await page.screenshot({path:'.artifacts/working-relations.png'})
+          await relationToggle.click()
+          await compareCurrent.click()
+          await changes.getByText(measurement,{exact:true}).waitFor({timeout:10000})
+          await page.locator('[data-astra-compare=delta]').first().waitFor({timeout:10000})
+          assert.equal(await groups.innerText(),filters)
+          const related=changes.locator('details').filter({hasText:'关联几何变化'})
+          await related.locator('summary').click({timeout:5000})
+          const highlight=related.getByLabel('高亮关联变化')
+          assert.ok(await highlight.isChecked())
+          await highlight.uncheck()
+          assert.equal(await groups.innerText(),filters)
+          await highlight.check()
+          await page.locator('[data-astra-compare=delta]').first().waitFor({timeout:5000})
+          assert.equal(await compareCurrent.getAttribute('aria-pressed'),'true')
+          await page.screenshot({path:'.artifacts/working-opening-overlay.png'})
+          await page.getByRole('button',{name:'改前',exact:true}).click()
+          await page.locator('[data-astra-compare=before]').first().waitFor()
+          await page.screenshot({path:'.artifacts/working-opening-before.png'})
+          assert.deepEqual(pageErrors,[],'The original opening must render in overlay and before mode')
+          await page.getByRole('button',{name:'退出对比'}).click()
+          await opening.locator('.restore-one').click()
+          await opening.waitFor({state:'detached'})
+          await two.click()
+          assert.equal(await changes.getByText(/暂存|本次编辑|保存并查看更改/).count(),0)
+          const restore=changes.getByRole('button',{name:/^还原构件 /}).first()
+          await restore.click()
+          await changes.getByText('未保存',{exact:true}).waitFor({timeout:10000})
+          await changes.getByRole('button',{name:'新增 1',exact:true}).waitFor({timeout:10000})
+          await page.keyboard.press('Control+z')
+          await two.waitFor({timeout:10000})
+          await restore.click()
+          await changes.getByText('未保存',{exact:true}).waitFor({timeout:10000})
+          await changes.getByText('相对 v1 的更改',{exact:false}).first().waitFor({timeout:25000})
+          await changes.getByRole('button',{name:'新增 1',exact:true}).waitFor({timeout:5000})
+          const working=(await command(url,'doc.snapshot',{})).state.path
+          assert.equal(working,doc.state.path)
+          assert.equal(await page.locator('.safe-mode-band').count(),0)
+          await page.screenshot({path:'.artifacts/working-wall.png'})
+          await compareCurrent.click()
+          assert.equal(await page.getByLabel('比较基准').count(),0)
+          await changes.getByRole('button',{name:'新增 1',exact:true}).waitFor({timeout:15000})
+          await page.getByRole('button',{name:'退出对比'}).click()
+          assert.equal((await command(url,'doc.snapshot',{})).state.path,working)
+          await changes.getByRole('button',{name:'提交更改'}).click({timeout:12000})
+          await page.getByText('保存并提交完整模型为',{exact:false}).waitFor({timeout:5000})
+          await page.getByLabel('提交说明').fill('新增一面墙')
+          await page.getByText('确认提交 v2').click()
+          await changes.getByText('提交记录 · 2').waitFor({timeout:20000})
+          await changes.getByText('没有未提交的改动').waitFor({timeout:20000})
+          const committed=(await command(url,'doc.snapshot',{})).state.path
+          assert.equal(committed,working)
+          const history=await changes.locator('.version-history li').allTextContents()
+          assert.match(history[0],/v2.*用户.*新增一面墙/)
+          assert.equal(await changes.getByText('新增一面墙',{exact:true}).count(),1)
+          await changes.getByLabel('下载 v1',{exact:true}).waitFor()
+          assert.match(history[1],/v1.*Astra.*确认入口墙体/)
+          await page.screenshot({path:'.artifacts/versions.png'})
+          const compare=changes.getByRole('button',{name:'对比',exact:true})
+          await compare.click()
+          await changes.getByRole('button',{name:'新增 1',exact:true}).waitFor({timeout:20000})
+          await relationToggle.click({timeout:5000})
+          await relations.getByText(/空间归属/).first().waitFor({timeout:5000})
+          await relationToggle.click()
+          assert.ok(await changes.evaluate(el=>{
+            const old=el.style.cssText
+            el.style.flex='0 0 160px'
+            el.style.height='160px'
+            el.scrollTop=el.scrollHeight
+            const ok=el.scrollTop>0&&getComputedStyle(el).overflowY==='auto'&&
+              el.querySelector('.version-history li:last-child').getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1
+            el.style.cssText=old
+            el.scrollTop=0
+            return ok
+          }),'The last commit must scroll into view during comparison')
+          await page.getByRole('button',{name:'改前',exact:true}).click()
+          await page.locator('[data-astra-compare=before]').waitFor()
+          await page.getByRole('button',{name:'退出对比'}).click()
+          await changes.getByLabel('改前版本').selectOption({label:'v2'})
+          assert.equal(await compare.isDisabled(),true)
+          await changes.getByLabel('改后版本').selectOption({label:'v1'})
+          await compare.click()
+          await changes.getByRole('button',{name:'移除 1',exact:true}).waitFor({timeout:20000})
+          await page.getByRole('button',{name:'改后',exact:true}).click()
+          await page.locator('[data-astra-compare=after]').waitFor()
+          await page.getByRole('button',{name:'退出对比'}).click()
+          assert.deepEqual(pageErrors,[],'Switching model versions must not break rendering')
+          assert.equal((await command(url,'doc.snapshot',{})).state.path,committed)
+          await left.getByRole('tab',{name:'工程',exact:true}).click()
+          await panel.locator('button.model-file').filter({has:page.locator('b').filter({hasText:'建筑.lapin'})}).click()
+          await panel.locator('[aria-current="true"]').getByText('建筑.lapin').waitFor({timeout:10000})
+          await page.waitForFunction(()=>!new URLSearchParams(location.search).has('run'),null,{timeout:5000})
+          await page.reload()
+          await panel.locator('[aria-current="true"]').getByText('建筑.lapin').waitFor({timeout:15000})
+          assert.equal(await page.locator('.astra-bar').count(),0)
+          assert.ok((await command(url,'doc.snapshot',{})).state.path.endsWith('建筑.lapin'))
+        }
+      }
+      await page.evaluate(()=>{void window.__TAURI_INTERNALS__.invoke('plugin:window|close',{label:'main'})})
+      const [code]=await Promise.race([exit,delay(15000,[null],{ref:false})])
+      assert.equal(code,0)
+      if(review)assert.ok(existsSync(join(env.LAPIN_PROJECT_USER_DATA,'Lapin','Studio','settings.json')))
+      new ProjectDirectory(join(projects,name)).close()
+      if(review&&first)seedReviews(join(projects,name))
+    } catch(error) {
+      if(page && !page.isClosed()) {
+        console.error('Desktop status',await page.locator('body').innerText({timeout:3000}).then(t=>t.slice(0,350)).catch(()=>'-'))
+        await page.screenshot({path:'.artifacts/p3-failure.png',timeout:3000}).catch(()=>{})
+      }
+      throw error
+    } finally {
+      await browser?.close().catch(()=>{})
+      if(child.exitCode===null){child.kill();await exit}
+    }
+  }
+  if(root.startsWith(prefix))rmSync(root,{recursive:true,force:true,maxRetries:5})
+})

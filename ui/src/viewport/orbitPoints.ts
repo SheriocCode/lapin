@@ -49,6 +49,7 @@ export function createOrbitCenter() {
     id: Symbol('3d pane'),
     stand: (_point: Vector3) => {},
     walkHere: () => {},
+    flyHere: () => {},
     focus: (_point: Vector3) => {},
     orbitHere: () => {},
     marker: null as HTMLSpanElement | null,

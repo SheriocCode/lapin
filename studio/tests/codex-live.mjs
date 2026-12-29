@@ -1,11 +1,11 @@
 // Explicit opt-in. Sends only a generated test wall and a fixed test instruction through the local Codex login.
 import assert from 'node:assert/strict'
 import { withWallProject } from './codex-wall.mjs'
-import { scanTool } from './browser.mjs'
+import { openCodex } from './browser.mjs'
 
 if(process.env.LAPIN_CODEX_LIVE!=='1')throw Error('Set LAPIN_CODEX_LIVE=1 to run the synthetic Codex test.')
 await withWallProject(async({page,rpc,wall})=>{
-  await scanTool(page,'codex')
+  await openCodex(page)
   const panel=page.locator('.ls-codex')
   const input=panel.getByLabel('给 Codex 的指令')
   await input.fill('合成测试。读取选择，把这面墙按世界坐标 Y 轴负方向平移 100 mm，请调用工具试移，简要说明影响。')

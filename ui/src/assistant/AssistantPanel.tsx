@@ -228,13 +228,15 @@ function ActionTable({ action, all }: { action: ProposedAction; all: { checked: 
   );
 }
 
-export function AssistantPanel() {
+export function AssistantPanel({draft}:{draft?:{text:string;change:(text:string)=>void}}={}) {
   const { entries, busy, changes, actions } = useAssistant();
   useLang((s) => s.lang); // the placeholder (a textarea's, which the translator leaves) follows the language
   const model = useAssistantSettings((s) => s.model);
   const [status, recheck] = useStatus();
   const [settings, setSettings] = useState(false);
-  const [text, setText] = useState('');
+  const [input, setInput] = useState('');
+  const text = draft?.text ?? input;
+  const setText = draft?.change ?? setInput;
   // The modules' tools there are now (a point cloud linked: the scan's), for the intro's examples; asked again as the model changes.
   useSession((s) => s.nodes);
   const sets = entries.length === 0 ? assistantToolSets() : [];

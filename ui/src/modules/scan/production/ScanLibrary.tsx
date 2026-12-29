@@ -1,3 +1,4 @@
+import { studioFetch } from '../../../engine/studio'
 import { useRef, useState } from 'react'
 import { ArchiveRestore, Cloud, Folder, Plus, RefreshCw } from 'lucide-react'
 import type { Project, ScanSource } from './types'
@@ -61,7 +62,7 @@ export function ScanLibrary({p,back,append,refresh,lock}:{p:Project;back:()=>voi
             <input type="checkbox" checked={checked.includes(s.id)} aria-label={'勾选 '+s.file} disabled={busy}
               onChange={e=>check(e.target.checked?[...checked,s.id]:checked.filter(id=>id!==s.id))}/>
             <button aria-current={current.id===s.id} title={s.file} disabled={busy} onClick={()=>select(s.id)}>
-            <Cloud size={14}/><span className="ls-ell">{s.label||s.file}<small>{s===p?'主点云 · ':''}{sourceState(s)}</small></span>
+            <Cloud size={14}/><span className="ls-ell">{s.label||s.file}<small>{sourceState(s)}</small></span>
             </button></div>)}
         </section>)}
         {!!p.detached?.length&&<section><b>已解除关联</b>
@@ -76,7 +77,7 @@ export function ScanLibrary({p,back,append,refresh,lock}:{p:Project;back:()=>voi
         rebuild={()=>void act(()=>api('index',{project:p.id,source:current.id,rebuild:true}),'已提交索引任务。')}
         relink={file=>void act(async()=>{
           const query=new URLSearchParams({project:p.id,relink:current.id,revision:String(current.revision??0),name:file.name})
-          const res=await fetch('/api/scans?'+query,{method:'POST',headers:{'X-Lapin-Studio':'1'},body:file})
+          const res=await studioFetch('/api/scans?'+query,{method:'POST',headers:{'X-Lapin-Studio':'1'},body:file})
           if (!res.ok) throw Error((await res.json()).error||'无法重连点云。')
         },'已核对文件内容，正在重建索引。')}/>
     </div>
@@ -96,7 +97,7 @@ function SourceDetails({p,s,busy,save,detach,relink,rebuild}:{p:Project;s:ScanSo
   const xyz=(start:number)=>scan?.bounds.slice(start,start+3).map(v=>v.toFixed(3)).join(' / ')
   return <div className="ls-library-detail">
     <b>{s.file}</b>
-    <small>{s===p?'主点云 · 建模输入':'本机参照'}　{(s.bytes/1048576).toFixed(1)} MiB　{sourceState(s)}</small>
+    <small>{(s.bytes/1048576).toFixed(1)} MiB　{sourceState(s)}</small>
     <label>显示名称<input className="ls-field" value={label} maxLength={80} placeholder={s.file} disabled={busy} onChange={e=>setLabel(e.target.value)}/></label>
     <label>分组<input className="ls-field" list="source-groups" placeholder="楼层、区域或采集批次" value={group} maxLength={48} disabled={busy} onChange={e=>setGroup(e.target.value)}/></label>
     <datalist id="source-groups">{groupedSources(sourcesOf(p)).map(([g])=>g&&<option key={g}>{g}</option>)}</datalist>

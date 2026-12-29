@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, FileCheck2, GitBranch, LoaderCircle, RotateCcw } from 'lucide-react'
+import { draftNumber } from './taskHistory'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, FileCheck2, LoaderCircle, RotateCcw } from 'lucide-react'
 import { notify } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
-import { verifyDirectCopy } from '../workCopy'
-import { useCheckpoint } from './FieldReview'
+import { saveProject } from '@lapin/engine/files'
+import { checkDirectPath, verifyDirectCopy } from '../workCopy'
 import { Modal } from './common'
 import { api, dateTime } from './runtime'
 import type { DirectDraft, Project } from './types'
@@ -53,27 +54,27 @@ export function Recovery({p,draft,refresh,show}:Props&{show:(id:string)=>void}){
 }
 
 type ReviewState={base:number;blocked?:string;ancestorId?:string}
-type Mode='accept'|'reject'|'checkpoint'
+type Mode='accept'|'reject'
 type ActionProps=Props&{
+  sourceChanges:ReactNode
   hash?:string; canCompare:boolean
   open:(id:string)=>void
-  continueFrom:(id:string)=>void
+  continueFrom?:(id:string)=>void
 }
-const titles={accept:'确认合入正式版本',reject:'退回本稿',checkpoint:'将人工编辑另存为待审稿'}
 const state=(project:string,id:string,signal?:AbortSignal)=>api<ReviewState>('direct/review-state',{project,id},signal)
 
-export function ReviewActions({p,draft,hash,canCompare,refresh,open,continueFrom}:ActionProps){
+export function ReviewActions({p,draft,hash,canCompare,refresh,open,continueFrom,sourceChanges}:ActionProps){
   const dirty=useSession(s=>s.doc?.dirty)
+  const version=useSession(s=>s.version)
   const [check,setCheck]=useState<ReviewState>()
-  const [stage,setStage]=useState<{mode:Mode;hash:string;base:number}>()
+  const [stage,setStage]=useState<{mode:Mode;hash?:string;base:number;version:number;save:boolean}>()
   const [note,setNote]=useState('')
   const [error,setError]=useState('')
   const [pending,setPending]=useState(false)
   const active=useRef(false)
-  const edited=!!hash&&hash!==draft.hash
+  const edited=!!dirty||!!hash&&hash!==draft.hash
   const head=p.versions.at(-1)?.number??0
   const review=draft.review
-  const sources=draft.inputSnapshot&&JSON.stringify([p,...p.references??[]].map(s=>[s.id,s.revision,s.available,!!s.scan,s.error]))
   useEffect(()=>{
     const ctrl=new AbortController()
     setCheck(undefined)
@@ -81,92 +82,87 @@ export function ReviewActions({p,draft,hash,canCompare,refresh,open,continueFrom
       .then(s=>{if(!ctrl.signal.aborted)setCheck(s)})
       .catch(e=>{if(!ctrl.signal.aborted)setError(reason(e))})
     return ()=>ctrl.abort()
-  },[p.id,draft.id,hash,head,dirty,edited,review?.time,sources])
+  },[p.id,draft.id,hash,head,dirty,edited,review?.time])
   const marks=draft.marks?.map(m=>m.revision).join('/')
   const unresolved=draft.marks?.filter(m=>!m.resolved)??[]
   const observations=draft.stationReview?.map(row=>row.revision).join('/')
-  useEffect(()=>{setStage(undefined)},[dirty,hash,head,review?.time,sources,observations,marks])
-  async function submit(){
-    if(!stage||active.current||!note.trim())return
+  useEffect(()=>{if(!active.current)setStage(undefined)},[version,dirty,hash,head,review?.time,observations,marks])
+  async function submit(request=stage,message=note){
+    if(!request||active.current||!message.trim())return
     active.current=true;setPending(true);setError('')
     try{
+      const {mode,base}=request
+      if(request.save){
+        await checkDirectPath(p.id,draft.id)
+        if(useSession.getState().version!==request.version)throw Error('工作模型已变化，请重新确认。')
+        if(!await saveProject())throw Error('保存未完成，未提交。')
+      }
       await verifyDirectCopy(p.id,draft.id)
-      const {mode,hash,base}=stage
-      const data={project:p.id,id:draft.id,hash,confirm:true,note:note.trim()}
-      if(mode==='checkpoint'){
-        const {id}=await api<{id:string}>('direct/checkpoint',data)
+      const hash=request.save?(await api<{hash:string}>('direct/context',{project:p.id,id:draft.id})).hash:request.hash
+      const data={project:p.id,id:draft.id,hash,confirm:true,note:message.trim()}
+      if(hash!==draft.hash){
+        const {id}=await api<{id:string}>('direct/commit',{...data,base,marks,observations})
         await refresh()
         open(id)
+        notify('已提交 v'+(base+1))
       }else{
         const decision=await api<NonNullable<DirectDraft['review']>>('direct/review',{...data,base,decision:mode,observations,marks})
         await refresh()
-        notify(mode==='accept'?'已追加正式版本 v'+decision.version:'已保留退回意见，可继续修订。')
+        notify(mode==='accept'?'已提交 v'+decision.version:'已保留退回意见，可继续修订。')
       }
       setStage(undefined);setNote('')
     }catch(e){
       setError(reason(e))
       await refresh()
+      if(request.save)setStage(undefined)
       if(!edited)void state(p.id,draft.id).then(setCheck).catch(()=>setCheck(undefined))
     }finally{active.current=false;setPending(false)}
   }
   function ask(mode:Mode){
-    if(!hash)return
+    if(!dirty&&!hash)return
     setError('');setNote('')
-    setStage({mode,hash,base:check?.base??head})
+    setStage({mode,hash,base:head,version,save:!!dirty})
   }
-  const requested=useCheckpoint(s=>s.draft)
-  useEffect(()=>{
-    if(!requested||requested!==draft.id||!hash)return
-    useCheckpoint.setState({draft:undefined})
-    if(edited&&!dirty&&!pending)ask('checkpoint')
-  },[requested,draft.id,hash,dirty,edited,pending])
   const ancestor=p.direct?.find(d=>d.id===check?.ancestorId)
-  const accepted=review?.decision==='accepted'
+  const origin=ancestor&&ancestor.id!==draft.id?ancestor:undefined
+  const label=stage?.mode==='accept'?'提交说明':'退回原因'
   const issues=draft.stationReview?.filter(r=>r.state==='issue')??[]
   return <section className="direct-review">
-    {review&&<>
-      <div className="ls-line"><Check size={14}/><b>{accepted?'已合入 v'+review.version:'已退回'}</b>
-        <small className="ls-push">{dateTime(review.time)}</small></div>
-      <p>{review.note}</p>
-      {accepted&&<a className="astra-link" download href={'/api/projects/'+p.id+'/v'+review.version+'.lapin'}>下载正式版本 v{review.version}</a>}
-    </>}
-    {!dirty&&hash&&(edited?<button className="ls-btn full" disabled={pending} onClick={()=>ask('checkpoint')}>
-      <GitBranch/>将人工编辑另存为待审稿</button>:!review&&<>
-      {check?.blocked&&<p className="ls-warning">{check.blocked}</p>}
-      {ancestor&&ancestor.id!==draft.id&&<button className="ls-btn full" onClick={()=>continueFrom(ancestor.id)}>
-        在最新来源上继续原要求<ArrowRight/></button>}
+    {!review&&!edited&&check?.blocked&&<p className="ls-warning">
+      {origin&&<b>来源稿件 · {draftNumber(p,origin.id)}　</b>}{check.blocked}
+    </p>}
+    {sourceChanges}
+    {review?.decision==='rejected'&&!edited&&<p>{review.note}</p>}
+    {(dirty||hash)&&(edited||!review)&&<>
+      {origin&&check?.blocked&&<button className="ls-btn full" onClick={()=>continueFrom?continueFrom(origin.id):open(origin.id)}>
+        {continueFrom?'在最新来源上继续原要求':'打开来源稿件'}<ArrowRight/></button>}
       <div className="ls-line">
-        <button className="ls-btn" disabled={pending||!check} onClick={()=>ask('reject')}>退回</button>
-        <button className="ls-btn ls-push" disabled={pending||!check||!!check.blocked||!canCompare||head!==check.base}
-          onClick={()=>ask('accept')}><FileCheck2/>审查合入</button>
+        {!edited&&<button className="ls-btn" disabled={pending||!check} onClick={()=>ask('reject')}>退回</button>}
+        <button className="ls-btn ls-push" disabled={pending||!canCompare||(!edited&&(!check||!!check.blocked||head!==check.base))}
+          onClick={()=>ask('accept')}><FileCheck2/>提交更改</button>
       </div>
-    </>)}
+    </>}
     {error&&!stage&&<p role="alert">{error}</p>}
-    {stage&&<div className="ls-dialog-host"><Modal title={titles[stage.mode]} close={()=>{if(!pending)setStage(undefined)}}>
+    {stage&&<div className="ls-dialog-host"><Modal title={stage.mode==='accept'?'确认提交':'退回更改'} close={()=>{if(!pending)setStage(undefined)}}>
       <div className="direct-decision ls-stack ls-scroll">
-        <b>{p.name} · {stage.hash.slice(0,12)}</b>
-        <p>{draft.goal}</p>
-        {draft.inputSnapshot&&<p>关联清单 · {draft.inputSnapshot.name} · {draft.inputSnapshot.items.length} 份资料</p>}
-        {stage.mode==='checkpoint'&&unresolved.length>0&&<p>新稿将带入 {unresolved.length} 条待处理的现场意见。</p>}
-        {stage.mode!=='checkpoint'&&unresolved.length>0&&<div className="ls-warning">
+        <b>{p.name} · 完整模型</b>
+        {unresolved.length>0&&<div className="ls-warning">
           <b>还有 {unresolved.length} 条现场意见待处理</b>
           {unresolved.map(m=><p key={m.id}>{m.note}</p>)}</div>}
-        {stage.mode!=='checkpoint'&&issues.length>0&&<div className="ls-warning">
+        {issues.length>0&&<div className="ls-warning">
           <b>本稿还有 {issues.length} 处问题记录</b>
           {issues.map(r=><p key={r.source}>第 {(draft.inputSnapshot?.items.findIndex(i=>i.id===r.source)??-1)+1} 站 · {r.note}</p>)}
         </div>}
-        {stage.mode==='accept'?<p>将当前已核验的完整工程追加为正式版本 <b>v{stage.base+1}</b>。请确认已在视口检查改动和未决问题。保留原文件和历史版本，不会拼接其他分支。</p>:
-          stage.mode==='reject'?<p>保留工作副本与记录，停止本稿的合入。可从本稿继续提出修订。</p>:
-          <p>冻结当前已保存副本，与本稿交付时的工程比较。重开通过后进入独立待审稿，不调用模型。</p>}
-        <label>{stage.mode==='checkpoint'?'人工改动说明':'审查意见'}
-          <textarea aria-label={stage.mode==='checkpoint'?'人工改动说明':'审查意见'} rows={3} maxLength={1000} value={note}
-            placeholder={stage.mode==='accept'?'说明已核查的内容和接受依据…':'哪些地方需要保留或继续修改？'}
+        {stage.mode==='accept'?<p>{stage.save?'保存并提交':'提交'}完整模型为 <b>v{stage.base+1}</b>，保留此前的提交记录。</p>:<p>保留工作副本与记录，退回后仍可继续修改。</p>}
+        <label>{label}
+          <textarea aria-label={label} rows={3} maxLength={1000} value={note}
+            placeholder={stage.mode==='accept'?'简要说明改了什么…':'哪些地方需要保留或继续修改？'}
             onChange={e=>setNote(e.target.value)}/></label>
         <small>说明留在本机项目中。后续委托可选择带入。</small>
         {error&&<p role="alert">{error}</p>}
         <div className="ls-line"><button className="ls-btn ls-push" disabled={pending} onClick={()=>setStage(undefined)}>取消</button>
           <button className="ls-btn primary" disabled={pending||!note.trim()} onClick={()=>void submit()}>
-            {pending?'正在核验…':stage.mode==='accept'?'确认合入 v'+(stage.base+1):stage.mode==='reject'?'确认退回':'创建待审稿'}</button>
+            {pending?'正在核验…':stage.mode==='accept'?'确认提交 v'+(stage.base+1):'确认退回'}</button>
         </div>
       </div>
     </Modal></div>}

@@ -4,14 +4,15 @@ import { Check, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, MapPin, Sc
 import { useUi, notify } from '@lapin/app/store'
 import { useCamera, useCameraWhile } from '@lapin/viewport/camera'
 import { useSession } from '@lapin/engine/session'
+import { useWalk } from '@lapin/viewport/walk'
 import { useSectionBox } from '@lapin/viewport/sectionBox'
-import { showAstra, showCodex, useCodexDock } from '../agentState'
+import { showAstra } from '../agentState'
 import { canSectionSelection, toggleSelectionSection, sectionActive } from '../agentSelection'
 import { SamplePicker } from './samplePick'
 import { useCloudOverlay, visibleSources } from './cloudOverlay'
 import { draftPlacements, sampleFrame } from './surveyPlacement'
 import { markText, sampleAvailable, displayStation, placedStations, revisit, snapshot, useStation, vec, xyz, type Address } from './fieldView'
-import { compareWith, usePair } from './revisionView'
+import { usePair } from './revisionView'
 import { overlapsFloor, useFloor } from './reviewFloors'
 import { FloorChip } from './FloorNavigator'
 import { draftNumber } from './taskHistory'
@@ -19,9 +20,8 @@ import { pendingFromParent } from './fieldLineage'
 import { api } from './runtime'
 import type { FieldMark, SampleFrame } from './types'
 
-type Props=Address&{refresh:()=>Promise<void>}
+type Props=Address&{propose?:(text:string)=>void;refresh:()=>Promise<void>}
 type Editor={anchor:ReturnType<typeof snapshot>&{sample?:SampleFrame};text:string}
-export const useCheckpoint=create<{draft?:string}>(()=>({}))
 const useMark=create<{id?:string}>(()=>({}))
 const showMark=(id?:string)=>useMark.setState({id})
 
@@ -30,13 +30,6 @@ export function visitMark(a:Address,m:FieldMark){
   showMark(m.id)
   showAstra()
   return true
-}
-
-export function askAbout(note:string,scan=false){
-  const path=useSession.getState().doc?.path
-  if(!path)return
-  useCodexDock.setState({question:{path,text:(scan?'请分析这个点云位置的现场意见，并给出核对方法。':'请结合当前选区分析这条现场意见，并给出核对方法。')+'\n'+note}})
-  showCodex()
 }
 
 export function MarkList({a,propose,refresh,editable}:{a:Address;propose?:(m:FieldMark)=>void;refresh:Props['refresh'];editable:boolean}){
@@ -68,7 +61,7 @@ export function MarkList({a,propose,refresh,editable}:{a:Address;propose?:(m:Fie
   </section>
 }
 
-function Pin({point,n,active,open}:{point:FieldMark['point'];n:number;active:boolean;open:()=>void}){
+export function Pin({point,n,active,open,label='现场意见'}:{label?:string;point:FieldMark['point'];n:number;active:boolean;open:()=>void}){
   const layer=useRef<HTMLSpanElement>(null)
   useCameraWhile(true)
   const [ready,mounted]=useState(false)
@@ -76,7 +69,7 @@ function Pin({point,n,active,open}:{point:FieldMark['point'];n:number;active:boo
   const screen=ready&&useCamera.getState().api?.screenOf?.(vec(point))
   const rect=layer.current?.getBoundingClientRect()
   return <span ref={layer} className="field-pin-layer">
-    {screen&&rect&&<button className="field-pin" aria-label={'现场意见 '+n} aria-pressed={active}
+    {screen&&rect&&<button className="field-pin" aria-label={label+' '+n} aria-pressed={active}
       style={{left:screen.x-rect.left,top:screen.y-rect.top}} onClick={open}><span>{n||'+'}</span></button>}
   </span>
 }
@@ -85,13 +78,9 @@ export function FieldReview(props:Props){
   const view=useUi(s=>s.view)
   const tab=useUi(s=>s.tab)
   const pair=usePair(s=>s.pair)
-  if(view!=='3d'||tab!=='scanAgent')return null
-  if(!pair)return <ReviewTools {...props}/>
-  const marks=props.draft.marks??[]
-  const index=marks.findIndex(m=>m.id===pair.mark)
-  return index<0?null:<div className="field-overlay" data-overlay="field-review">
-    <Pin point={marks[index].point} n={index+1} active open={()=>revisit(props,marks[index])}/>
-  </div>
+  const walking=useWalk(s=>!!s.start)
+  if(walking||view!=='3d'||tab!=='scanAgent')return null
+  return pair?null:<ReviewTools {...props}/>
 }
 function ReviewTools(a:Props){
   const {p,draft,refresh}=a
@@ -122,7 +111,6 @@ function ReviewTools(a:Props){
   const marks=draft.marks??[]
   const active=marks.find(m=>m.id===activeId&&(!m.sample||shown(m))&&(!floor||m.point[2]>=floor.box.min[2]&&m.point[2]<=floor.box.max[2])&&
     (!m.source||m.source===source||!stations.some(s=>s.item.id===m.source&&s.bounds)))
-  const origin=active?.origin&&p.direct?.find(d=>d.id===active.origin?.draft&&d.status==='ready'&&d.sourceHash===draft.sourceHash)
   const missing=active?.selection.filter(id=>!nodes.has(id)).length
   const unresolved=marks.filter(m=>!m.resolved)
   const next=unresolved[(unresolved.findIndex(m=>m===active)+1)%unresolved.length]
@@ -210,18 +198,12 @@ function ReviewTools(a:Props){
           <div><small>{editor.anchor.sample?'采样点':editor.anchor.selection.length+' 个构件'} · 含视角{editor.anchor.cut?'和剖切':''}</small>
             <button disabled={!canEdit||lost||busy||!editor.text.trim()} onClick={()=>void save('mark',{...editor.anchor,note:editor.text})}>保存意见</button></div></>:
           active&&<><p>{active.note}</p>
-            {active.origin&&<div>
-              {origin?<button className="field-main" disabled={dirty||changed} title={dirty||changed?'请先将编辑另存为待审稿':'在原位置比较两稿'} onClick={()=>{
-                if(revisit(a,active))void compareWith(p,draft,origin.id,draft.id,active.id)
-              }}>对照{draftNumber(p,origin.id)} → {draftNumber(p,draft.id)}</button>:<small>来源稿不可用</small>}
-              <small>{active.resolved?'已处理':'待复查'}</small>
-            </div>}
             {!!missing&&<small role="status">{missing} 个原构件未找到，保留原标记位置</small>}
             {!active.sample&&active.source&&source!==active.source&&<small>原站点不可用，未叠加点云</small>}
             {next&&next!==active&&<button onClick={()=>{if(revisit(a,next))showMark(next.id)}}>下一条待处理意见 <ChevronRight size={13}/></button>}
             <div>
             <button onClick={()=>{if(revisit(a,active))showAstra()}}>回到现场</button>
-            <button title="将意见填入问答，确认后发送" onClick={()=>{if(revisit(a,active))askAbout(markText(active),!!active.sample)}}>问 AI</button>
+            {a.propose&&<button onClick={()=>{if(revisit(a,active))a.propose?.(markText(active))}}>交给 Astra</button>}
             {canEdit&&<button disabled={busy} onClick={()=>void save('mark',{mark:active.id,revision:active.revision,resolved:!active.resolved})}>
               <CheckCircle2 size={14}/>{active.resolved?'重新打开':'标为已处理'}</button>}</div></>}
       </div>:<div className="field-tools">
@@ -236,10 +218,6 @@ function ReviewTools(a:Props){
               {station.record?.state==='issue'?<CircleAlert size={14}/>:<Check size={14}/>}{station.record?.state==='checked'?'撤销核对':'核对完成'}</button>}
           </>}
           {!!selected.length&&canSectionSelection()&&<button onClick={toggleSelectionSection}><Scissors size={14}/>{sectionActive()?'退出剖切':'剖切'}</button>}
-          {changed&&!dirty&&!draft.review&&<button className="field-main" onClick={()=>{
-            showAstra()
-            useCheckpoint.setState({draft:draft.id})
-          }}><MessageSquarePlus size={15}/>另存为待审稿</button>}
           {canEdit&&<button className="field-main" disabled={busy||!apiReady||!localView||selected.length>100} onClick={begin}
             title={localView?'在当前选择或模型表面留下修改意见':'请打开默认三维视图'}><MessageSquarePlus size={15}/>{selected.length?'标记所选':'标记意见'}</button>}
           {canEdit&&canPick&&<button disabled={busy||!apiReady||!localView} onClick={()=>{close();place('cloud')}} title="在漏建位置选择扫描点"><Scan size={15}/>标记点云</button>}

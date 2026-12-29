@@ -57,9 +57,9 @@ export async function saveInputs(store:Store,p:Project,data:Record<string,unknow
 export function draftInputs(store:Store,p:Project,setId:unknown) {
   const set=store.data.inputSets?.[p.id]?.find(item=>item.id===setId)
   insist(set?.scope==='local','当前工程没有这份本机清单。',409)
-  const primary=set.items.find(item=>item.id===p.id)
-  insist(primary,'请选用包含主点云的清单，不能自动添加清单外资料。',409)
-  return {inputSnapshot:structuredClone(set),sourceHash:primary.digest}
+  insist(set.items.length,'请先选择点云。',409)
+  const sourceHash=(set.items.find(item=>item.id===p.id)??set.items[0]).digest
+  return {inputSnapshot:structuredClone(set),sourceHash}
 }
 
 type Origin=Pick<DirectDraft,'sourceHash'|'inputSnapshot'>
@@ -74,7 +74,7 @@ export function sourceGuard(store:Store,p:Project,d:Origin,atIntake=false) {
       insist(store.source(p)===file,'点云与交付时不一致。',409)
     }}
   }
-  insist(set.scope==='local'&&set.items.some(i=>i.id===p.id&&i.digest===d.sourceHash)&&
+  insist(set.scope==='local'&&set.items.some(i=>i.digest===d.sourceHash)&&
     new Set(set.items.map(i=>i.id)).size===set.items.length,'稿件的资料快照不完整。',409)
   const files=set.items.map(item=>{
     const s=sourcesOfProject(p).find(x=>x.id===item.id)
@@ -116,18 +116,4 @@ export async function verifyDraftInputs(store:Store,p:Project,d:Origin,signal:Ab
   }
   check()
   return check
-}
-export function commissionInput(store:Store,p:Project,data:Record<string,unknown>,digest:string) {
-  insist(Object.keys(data).every(k=>['project','goal','context','revision','confirm','inputSet'].includes(k)),
-    '请使用已保存的委托清单，不能直接提交其他资料。')
-  const known=store.expectedHash(p,p)
-  insist(!known||known===digest,'这份主点云未获本机授权。',403)
-  const set=store.data.inputSets?.[p.id]?.find(s=>s.id===data.inputSet)
-  if(data.inputSet!==undefined){
-    insist(set,'当前工程没有这份清单。',404)
-    const [item]=set.items
-    insist(set.items.length===1&&item.id===p.id&&item.role==='primary','当前仅允许使用主点云，不能提交这份清单。',403)
-    insist(item.revision===(p.revision??0)&&item.digest===digest,'清单与当前资料或本机授权不一致，请重新核对。',409)
-  }
-  return {...identity(p),scope:'primary' as const,setId:set?.id,setName:set?.name}
 }

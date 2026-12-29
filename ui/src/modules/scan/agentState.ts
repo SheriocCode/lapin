@@ -2,25 +2,43 @@
  * panel placement, floating panels, keyboard shortcuts and split panes. */
 import { createContext, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { emptyPane, useUi } from '../../app/store';
-import { columns, usePanels, type PanelsState } from '../../app/panels';
+import { desktop, homeLibrary } from '../../app/studioRecent';
+import { emptyPane, notifyProblem, useUi } from '../../app/store';
+import { columns, usePanels, type PanelsState, type WorkspaceTool } from '../../app/panels';
 
 export const agentsEnabled = import.meta.env.VITE_LAPIN_AGENTS === '1' && import.meta.env.VITE_ENGINE !== 'worker';
-export type AgentCommand = 'task' | 'new' | 'sources' | 'existing' | 'commission' | 'versions';
-export const useCodexDock=create<{open:boolean;question?:{path:string;text:string}}>(()=>({open:false}));
-export function showCodex(){
-  usePanels.setState({propsOpen:true,overlay:null});
-  useAstraDock.setState({right:true,history:false});
-  useCodexDock.setState({open:true});
+export type BrowserView = 'tree' | 'changes' | 'native';
+interface Navigation {
+  browser: BrowserView;
+  survey: boolean;
+  reveal: number;
 }
-export const useAgentCommand = create<{command?:AgentCommand; n:number}>(()=>({ n:0 }));
-export function showScan() {
+export const useNavigation=create<Navigation>(()=>({browser:'tree',survey:false,reveal:0}));
+export function showChanges(){
+  useNavigation.setState({browser:'changes'});
+  usePanels.setState({browserOpen:true,overlay:null});
+}
+export function showTree(){
+  useNavigation.setState(s=>({browser:'tree',reveal:s.reveal+1}));
+  usePanels.setState({browserOpen:true,overlay:null});
+}
+export function showTool(workspaceTool:WorkspaceTool){
+  usePanels.setState({workspaceTool,propsOpen:true,overlay:null});
+}
+export function showAstra(){ showTool('astra'); }
+function needsProject() {
+  if (!homeLibrary || desktop) return false;
+  void import('@tauri-apps/api/core').then(({invoke})=>invoke('studio_home')).catch(e=>notifyProblem(String(e)));
+  return true;
+}
+export const useAttachment = create<{requested:boolean}>(()=>({requested:false}));
+export function showScan() { enterScanWorkspace(true); }
+export function enterScanWorkspace(survey:boolean) {
   const state = useUi.getState();
   if (state.screen !== 'workspace') return;
-  useAstraDock.setState({tasks:true,right:true,history:false,clouds:true});
-  useCodexDock.setState({open:false});
+  useNavigation.setState({survey,browser:'tree'});
   useUi.setState({...(state.view==='3d'?{}:emptyPane('3d')),tab:'scanAgent'});
-  usePanels.setState({propsOpen:true,browserOpen:true,overlay:null});
+  usePanels.setState({workspaceTool:'astra',propsOpen:true,browserOpen:true,overlay:null});
 }
 // Preserve the user's stored dock widths. On small screens keep enough
 // room for the model and the native view tabs, including UI scaling.
@@ -31,27 +49,16 @@ export function scanColumns(s:PanelsState,scale:number) {
     browserWidth:Math.min(s.browserWidth,Math.max(180,Math.round(.206*narrow))),
     propsWidth:Math.min(s.propsWidth,Math.max(218,Math.round(.259*narrow)))},scale)
 }
-export function commandScan(command:AgentCommand) {
-  useCodexDock.setState({open:false});
-  useAgentCommand.setState(s=>({command,n:s.n+1}));
+export function requestAttachment(){
+  if(!needsProject())useAttachment.setState({requested:true});
 }
 
-export const useAstraDock = create<{ right: boolean; history: boolean; clouds?:boolean; tasks?: boolean }>(() => ({ right: true, history: false }));
-export function showAstra() {
-  usePanels.setState({propsOpen:true,overlay:null});
-  useCodexDock.setState({open:false});
-  useAstraDock.setState({right:true,tasks:false,history:false});
-}
-export function showHistory() {
-  usePanels.setState({propsOpen:true,overlay:null});
-  useCodexDock.setState({open:false});
-  useAstraDock.setState({right:true,history:true});
-}
 export interface ScanSlots {
+  tree:ReactNode;
+  changes:ReactNode;
+  bar?:ReactNode;
   inspectFloor?:(id:string)=>void;
-  direct?: { bar: ReactNode; history: ReactNode; panel: ReactNode };
-  explorer?:(native:ReactNode)=>ReactNode;
   field?:ReactNode;
-  codex?:ReactNode;
+  astra:ReactNode;
 }
 export const AgentContext=createContext<ScanSlots|null>(null);

@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { sampleFrame } from '../../ui/src/modules/scan/production/surveyPlacement.ts'
 import { carryPending } from './fieldLineage.ts'
-import { lstatSync, realpathSync } from 'node:fs'
+import { constants,copyFileSync,lstatSync, realpathSync, unlinkSync } from 'node:fs'
 import { mkdir, realpath, rmdir, unlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { DirectDraft, FieldMark, Project } from '../../ui/src/modules/scan/production/types.ts'
-import { verifyOpenWorkingCopy } from '../editor/bridge.ts'
+import { getWorkingFile, verifyOpenWorkingCopy } from '../editor/bridge.ts'
 import { savedCopy, snapshotRevision } from './direct.ts'
 import { isDeepStrictEqual } from 'node:util'
-import { sourceGuard, verifyDraftInputs } from './scanInputs.ts'
+import { verifyDraftInputs } from './scanInputs.ts'
 import { localEngine, reopen } from './directWorkspace.ts'
 import { insist, Problem, string } from './policy.ts'
 import { digestFile, type Store } from './store.ts'
@@ -42,7 +42,7 @@ export function reviewState(store:Store,p:Project,id:unknown):ReviewState {
     insist(!candidate.review,'此稿已有审查结论。',409)
     insist(current.hash===candidate.hash,'副本有后续编辑，请先将已保存修改创建为新稿。',409)
     insist(candidate.sourceHash&&candidate.elements&&candidate.elements>0,'缺少原生核验记录。',409)
-    sourceGuard(store,p,candidate)
+
     if(latest){
       store.publishedFile(p,latest.number)
       insist(candidate.hash!==latest.digest,'本稿与最新正式版相同。',409)
@@ -51,7 +51,7 @@ export function reviewState(store:Store,p:Project,id:unknown):ReviewState {
     while(current.d.revision){
       const child:DirectDraft=current.d
       const revision=current.d.revision
-      checkFile(join(dirname(current.file),'base.lapin'),revision.hash)
+      checkFile(join(current.dir,'base.lapin'),revision.hash)
       insist(!seen.has(revision.id),'修订来源形成循环，已停止合入。',409)
       seen.add(revision.id)
       ancestorId=revision.id
@@ -65,6 +65,7 @@ export function reviewState(store:Store,p:Project,id:unknown):ReviewState {
       insist(current.hash===(child.checkpoint?child.hash:revision.hash),'来源副本有后续编辑，请从该副本继续修订。',409)
       if(latest&&current.d.hash===latest.digest)return {base}
     }
+    if(current.d.baseVersion===base)return {base}
     if(latest)return {base,ancestorId:latest.directId,blocked:'本稿未基于最新正式版，请从最新版继续修订。'}
     return {base}
   } catch(error) {
@@ -126,6 +127,11 @@ function readMark(p:Project,d:DirectDraft,data:Record<string,unknown>):FieldMark
   }
   insist(source===undefined||typeof source==='string'&&(sample||d.survey?.stations.some(s=>s.source===source)),'站点与本稿不符。')
   insist(Array.isArray(selection)&&selection.length<=100&&selection.every(id=>typeof id==='string'&&id.length>0&&id.length<=128),'请选择至多 100 个构件。')
+  return {id:randomUUID(),revision:randomUUID(),time:Date.now(),source,...(sample?{sample}:{}),note:note.trim(),selection:[...selection],
+    resolved:false,...readScene(data)}
+}
+
+export function readScene(data:Record<string,unknown>){
   const v=data.view as FieldMark['view']
   insist(v&&[v.azimuth,v.pitch,v.distance,v.fov,v.zoom].every(n=>Number.isFinite(n)&&Math.abs(n)<1e10)&&
     v.distance>0&&v.fov>0&&v.fov<Math.PI&&v.zoom>0&&typeof v.ortho==='boolean'&&typeof v.twoPoint==='boolean','无效的三维视角。')
@@ -136,8 +142,7 @@ function readMark(p:Project,d:DirectDraft,data:Record<string,unknown>):FieldMark
     insist(min.every((n,i)=>n<max[i])&&Number.isFinite(box.rot)&&typeof box.hidden==='boolean','无效的剖切范围。')
     cut={min,max,rot:box.rot,hidden:box.hidden}
   }
-  return {id:randomUUID(),revision:randomUUID(),time:Date.now(),source,...(sample?{sample}:{}),note:note.trim(),selection:[...selection],
-    resolved:false,point:position(data.point),...(cut?{cut}:{}),view:{azimuth:v.azimuth,pitch:v.pitch,distance:v.distance,
+  return {point:position(data.point),...(cut?{cut}:{}),view:{azimuth:v.azimuth,pitch:v.pitch,distance:v.distance,
       fov:v.fov,zoom:v.zoom,ortho:v.ortho,twoPoint:v.twoPoint,target:position(v.target)}}
 }
 
@@ -187,9 +192,7 @@ export async function reviewDirect(store:Store,p:Project,data:Record<string,unkn
     insist(observations===data.observations,'逐站记录已更新，请重新审查。',409)
     const {file,d,note,hash}=input(store,p,data)
     insist(hash===d.hash,'当前工作副本与交付稿不同，请先创建新稿。',409)
-    const recheck=accept?await verifyDraftInputs(store,p,d,AbortSignal.timeout(120000)):undefined
     await verify(file)
-    recheck?.()
     // No await after this point. Both review paths share a single version head.
     const current=savedCopy(store,p,d.id)
     insist(current.d===d&&current.hash===hash&&!d.review,'审查状态或工作副本已变化。',409)
@@ -198,7 +201,7 @@ export async function reviewDirect(store:Store,p:Project,data:Record<string,unkn
     if(accept){
       const {base,blocked}=reviewState(store,p,d.id)
       if(blocked)throw new Problem(blocked,409)
-      const number=store.stageVersion(p,base,join(dirname(file),'draft.lapin'),hash)
+      const number=store.stageVersion(p,base,join(current.dir,'draft.lapin'),hash)
       review.version=number
       p.versions.push({number,runId:'direct:'+d.id,directId:d.id,digest:hash,time:review.time,count:d.elements!})
     }
@@ -222,21 +225,23 @@ const runtime={verify:verifyOpenWorkingCopy,checkNative}
 export async function checkpointDirect(store:Store,p:Project,data:Record<string,unknown>,checks=runtime) {
   return exclusive(store,async()=>{
     const {file,d,hash,note}=input(store,p,data)
+    const publish=data.commit===true
+    const base=p.versions.at(-1)?.number??0
+    const marks=d.marks?.map(m=>m.revision).join('/')
+    if(publish)insist(base===data.base&&marks===data.marks,'版本或意见已变化，请重新核对。',409)
     insist(d.hash&&hash!==d.hash,'本稿没有已保存的新修改。',409)
     await checks.verify(file)
     const id=randomUUID(),started=Date.now()
-    const root=dirname(dirname(file)),dir=join(root,id)
+    const root=join(store.projectDir(p),'direct'),dir=join(root,id)
     const expected=join(realpathSync.native(store.dir),'projects',p.id,'direct',id)
     const signal=AbortSignal.timeout(180000)
     await mkdir(dir)
     try {
       insist(realpathSync.native(dir)===expected,'工作目录无效。',409)
-      await snapshotRevision(join(dirname(file),'draft.lapin'),join(dir,'base.lapin'),d.hash,signal)
+      await snapshotRevision(join(root,d.id,'draft.lapin'),join(dir,'base.lapin'),d.hash,signal)
       await snapshotRevision(file,join(dir,'draft.lapin'),hash,signal)
       const elements=await checks.checkNative(dir,signal)
-      const recheck=await verifyDraftInputs(store,p,d,signal)
       await checks.verify(file)
-      recheck()
       signal.throwIfAborted()
       const saved=savedCopy(store,p,d.id)
       insist(saved.d===d&&saved.hash===hash&&realpathSync.native(dir)===expected,'保存期间工程已变化，请重新确认。',409)
@@ -250,11 +255,45 @@ export async function checkpointDirect(store:Store,p:Project,data:Record<string,
       }
       carryPending(p,result)
       p.direct!.unshift(result)
-      try {store.persist()} catch(error){p.direct!.shift();throw error}
+      // Only the confirmed commit publishes a new snapshot. The editor stays on its
+      // original file until validation and persistence both succeed.
+      let published:string|undefined
+      const binding=d.modelFile
+      let archive:string|undefined
+      try {
+        if(publish){
+          insist((p.versions.at(-1)?.number??0)===base&&d.marks?.map(m=>m.revision).join('/')===marks,'版本或意见已变化，请重新核对。',409)
+          if(binding&&store.storage.project){
+            // A commit freezes the previous edit state, keeping the visible document in place.
+            const previous=join(saved.dir,'working.lapin')
+            copyFileSync(file,previous,constants.COPYFILE_EXCL)
+            archive=previous
+            checkFile(previous,hash)
+            result.modelFile=binding
+            delete d.modelFile
+          }else getWorkingFile(dir,true)
+          const {blocked}=reviewState(store,p,id)
+          if(blocked)throw new Problem(blocked,409)
+          const output=store.versionFile(p,base+1)
+          const exists=lstatSync(output,{throwIfNoEntry:false})
+          const version=store.stageVersion(p,base,join(dir,'draft.lapin'),hash)
+          if(!exists)published=output
+          result.review={decision:'accepted',hash,time:Date.now(),note,version}
+          p.versions.push({number:version,runId:'direct:'+id,directId:id,digest:hash,time:result.review.time,count:elements})
+        }
+        store.persist()
+      } catch(error){
+        if(p.versions.at(-1)?.directId===id)p.versions.pop()
+        p.direct!.shift()
+        if(binding)d.modelFile=binding
+        if(archive)unlinkSync(archive)
+        if(published)unlinkSync(published)
+        throw error
+      }
       return id
     } catch(error) {
       if(await realpath(dir).catch(()=>undefined)===expected){
-        for(const name of ['base.lapin','draft.lapin','query.json','result.json'])await unlink(join(dir,name)).catch(()=>{})
+        for(const name of ['base.lapin','draft.lapin','working.lapin','query.json','result.json'])await unlink(join(dir,name)).catch(()=>{})
         await rmdir(dir).catch(()=>{})
       }
       if(error instanceof Problem)throw error

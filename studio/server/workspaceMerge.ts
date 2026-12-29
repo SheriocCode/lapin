@@ -77,10 +77,11 @@ async function importScan(from:Store,to:Store,p:Project,s:ScanSource,hash:string
   to.data.files[s.id]=out
   ;(to.data.fingerprints??={})[s.id]=fingerprint(out)
   ;(to.data.hashes??={})[s.id]=hash
-  const preview=join(from.scanDir(p,s),'cloud.bin')
+  const preview=join(from.previewDir(p,s),'cloud.bin')
   insist(regular(preview).size===s.scan!.samples*16,'预览数据不完整。')
   const dir=directory(to.dir,'projects',p.id,...(s===p?[]:['scans',s.id]))
-  await stage(preview,join(dir,'cloud.bin'))
+  const target=s.previewId ? directory(dir,'preview-'+s.previewId) : dir
+  await stage(preview,join(target,'cloud.bin'))
 
   // The native index key includes the absolute path and modification time.
   // Only re-key an index for a byte-for-byte identical copy of the scan.

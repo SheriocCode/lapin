@@ -1,0 +1,28 @@
+.lp-project-start { min-width:0; padding:10px 0; }
+.lp-project-start form { display:grid; grid-template-columns:minmax(100px,1fr) minmax(110px,auto) auto; align-items:center; gap:8px; margin-top:10px; }
+.lp-project-start form .lp-create { width:auto; min-height:28px; padding:4px 10px; margin:0; justify-content:center; text-transform:none; }
+@media (max-width:940px) { .lp-project-start form { grid-template-columns:minmax(0,1fr) auto; } .lp-project-start form input { grid-column:1 / -1; } }
+.lp-project-start form input { min-width:0; width:100%; }
+.lp-project-start form select { min-width:0; max-width:100%; }
+.lp-project-start [role=alert] { color:var(--accent); overflow-wrap:anywhere; }
+.lp-project-start dialog { background:var(--panel); color:var(--ink); border:1px solid var(--rule); border-radius:6px; }
+.lp-directory { font-size:12px; margin-top:6px; }
+.lp-directory,.lp-library header,.lp-library label,.lp-project-rows article,.lp-project-rows article>button { display:flex; align-items:center; gap:10px; }
+.lp-directory { color:var(--ink-muted); overflow-wrap:anywhere; }
+.lp-directory svg,.lp-library svg { flex:none; }
+.lp-library { margin:6px 0; }
+.lp-library h2 { flex:1; font-size:15px; margin:0; }
+.lp-library small { font-size:13px; color:var(--ink-muted); font-weight:400; }
+.lp-library label { color:var(--ink-muted); }
+.lp-library input { width:clamp(120px,16vw,260px); }
+.lp-project-rows { margin-top:12px; border-block:1px solid var(--rule); max-height:34vh; overflow:auto; }
+.lp-project-rows article { padding:5px 8px; gap:4px; }
+.lp-project-rows article+article { border-top:1px solid var(--rule); }
+.lp-project-rows article:hover,.lp-project-rows article:focus-within { background:var(--accent-wash); }
+.lp-project-rows article>button:last-child { flex:1; min-width:0; padding:6px 4px; color:inherit; background:none; border:none; text-align:start; cursor:pointer; font:inherit; }
+.lp-project-rows strong { flex:1; }
+.lp-project-rows strong,.lp-project-rows small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lp-project-rows small { max-width:55%; }
+.lp-project-rows .icon[aria-pressed=true],.lp-project-rows article>button:last-child svg:first-child { color:var(--accent); }
+
+.lp-project-rows button[aria-current=true] :is(strong,small,svg) { color:var(--accent); }

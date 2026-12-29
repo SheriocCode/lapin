@@ -24,6 +24,7 @@
 //! closed: size, position, maximised (tauri-plugin-window-state; forum topic 257).
 
 mod native_menu;
+mod studio;
 
 use std::io::{BufRead, BufReader};
 use std::ffi::OsString;
@@ -244,6 +245,15 @@ struct SettingsFile(Mutex<()>);
 /// journals and project templates in. The webview's own storage is not enough on Linux (WebKitGTK writes it late and
 /// loses what was not yet written when the app quits: issue #20); this file is put back into it at every start.
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    // A custom Studio profile owns its preferences as well as the editor data.
+    // In particular, isolated WebView tests must never touch the user's preferences.
+    if studio::ENABLED {
+        if let Some(dir) = std::env::var_os("LAPIN_PROJECT_USER_DATA") {
+            let profile = PathBuf::from(dir);
+            if !profile.is_absolute() { return Err("Studio profile must be an absolute directory".into()); }
+            return Ok(profile.join("Lapin/Studio/settings.json"));
+        }
+    }
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("settings.json"))
 }
 
@@ -1309,9 +1319,15 @@ pub fn run() {
         glib::set_application_name(&name);
     }
     let engine = Arc::new(Engine::default());
-    let app = tauri::Builder::default()
+    let projects = Arc::new(studio::ProjectSession::default());
+    // Studio carries its own engine and must never install the upstream desktop channel.
+    let builder = tauri::Builder::default();
+    let builder = if studio::ENABLED { builder } else {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    };
+    let app = builder
+        .manage(projects.clone())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -1327,7 +1343,7 @@ pub fn run() {
         .manage(Arc::new(OllamaCalls::default()))
         .manage(Arc::new(SettingsFile::default()))
         .manage(Arc::new(SecretsFile::default()))
-        .invoke_handler(tauri::generate_handler![engine_url, safe_mode, mcp_script_path, node_version, open_separately, startup_file, open_path, stop_engine, ollama_request, ollama_cancel, system_info, user_settings_read, user_settings_write, secret_read, secret_write, secret_delete, remote_secret_get, remote_secret_set, native_menu::set_native_menu])
+        .invoke_handler(tauri::generate_handler![studio::studio_library, studio::studio_home, studio::studio_open, engine_url, safe_mode, mcp_script_path, node_version, open_separately, startup_file, open_path, stop_engine, ollama_request, ollama_cancel, system_info, user_settings_read, user_settings_write, secret_read, secret_write, secret_delete, remote_secret_get, remote_secret_set, native_menu::set_native_menu])
         .setup({
             let engine = engine.clone();
             move |app| {
@@ -1344,7 +1360,7 @@ pub fn run() {
                         let _ = keep_on_screen(&main);
                     }
                 }
-                start_engine(app.handle(), engine);
+                if !studio::ENABLED { start_engine(app.handle(), engine); }
                 Ok(())
             }
         })
@@ -1360,7 +1376,7 @@ pub fn run() {
     let _ = std::panic::take_hook();
 
     app.run(move |app, event| match event {
-        RunEvent::Exit => engine.stop(),
+        RunEvent::Exit => { projects.stop(); engine.stop(); },
         // The main window gone: its detached view windows go with it.
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == "main" => {
             for (_, w) in app.webview_windows() {

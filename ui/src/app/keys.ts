@@ -15,6 +15,7 @@
  */
 
 import { useEffect } from 'react';
+import { hasWorkspace } from './studioRecent';
 import { useSession } from '../engine/session';
 import { select, useUi } from './store';
 import { findTool, hotbarIds, useToolTick } from '../platform/modules';
@@ -300,7 +301,7 @@ function snapshot(): KeySnapshot {
     toolLetters: (ui.tool ? chainLetters(findTool(ui.tool))?.keys : undefined) || undefined,
     chainBack: useChainBack.getState().available,
     nudge: nudgeReady(nudgeState()),
-    project: (() => { const d = useSession.getState().doc; return !!d && (!!d.path || d.canUndo); })(),
+    project: hasWorkspace(useSession.getState().doc, useUi.getState().enteredWorkspace),
     suggest: (() => { const g = useSuggest.getState(); return { rows: g.list.length, chosen: g.chosen >= 0, walking: g.walk !== null, history: useCmdHistory.getState().list.filter((x) => x.text).length }; })(),
     imperial: unit() === 'ft-in' || unit() === 'in',
     textSelected: ui.selected.length === 1 && isEditableText(useSession.getState().nodes.get(ui.selected[0])),

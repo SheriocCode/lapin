@@ -5565,8 +5565,8 @@ export const ZH: Record<string, string> = {
   'Levels': '标高', 'Floor plans': '楼层平面图', 'Sections': '剖面', '3D views': '三维视图', 'Schedules': '明细表', 'New level above': '在上方新建标高',
   // A section seen in 3D, walking into a room (right-click menus)
   'Open': '打开', 'Show in 3D': '在三维中显示', 'Stop showing the section in 3D': '停止在三维中显示剖面', 'Walk in 3D': '三维漫游', 'Walking': '漫游中',
-  'Drag to look · W A S D to walk · Space jumps · Shift runs': '拖动环视 · W A S D 行走 · 空格键跳跃 · Shift 奔跑',
-  'Drag to look · W A S D to fly · E/Q up and down · Shift faster': '拖动环视 · W A S D 飞行 · E/Q 上升下降 · Shift 加速',
+  'Drag to look · W A S D to walk · Space jumps · Shift runs': '单击选择 · 拖动环视 · WASD 行走 · 空格键跳跃 · Shift 奔跑',
+  'Drag to look · W A S D to fly · E/Q up and down · Shift faster': '单击选择 · 拖动环视 · WASD 飞行 · E/Q 升降 · Shift 加速',
   'Flying': '飞行中', 'Fly': '飞行', 'Fly through walls and floors, without gravity (F)': '无重力飞行，可穿过墙和楼板（F）',
   'Exit walk': '退出漫游', 'Back to the camera there was (Esc)': '返回之前的相机（Esc）',
   'Hatches': '填充图案', 'Close the cut with the section\'s drawing (its cut fills and hatches, as sheets print it) instead of the materials': '用剖面图形（其剖切填充和填充图案，与图纸打印效果一致）封闭剖切面，而不使用材料',

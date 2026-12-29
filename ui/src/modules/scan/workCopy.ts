@@ -1,4 +1,5 @@
-import { showPropsTab } from '../../app/panels';
+import { bindDocument, documentBinding, documentPath } from './production/modelIdentity';
+import { studioFetch } from '../../engine/studio';
 import { emptyPane, notify, select, useUi } from '../../app/store';
 import { enter, openProject, saveDone } from '../../engine/files';
 import { activeStorey, engineInBrowser, useSession } from '../../engine/session';
@@ -19,12 +20,16 @@ const currentPath = () => normalized(useSession.getState().doc?.path ?? '');
 
 /** Resolve the open model, independently of the last project visited in the task browser. */
 export function currentDirectCopy(path = currentPath()): { project: string; id: string } | undefined {
+  const bound = documentBinding(normalized(path));
+  if (bound) return bound;
   const match = normalized(path).match(/^(?:[A-Za-z]:)?\/.*\/projects\/([a-f0-9]+)\/direct\/([a-zA-Z0-9_-]{1,100})\/working\.lapin$/);
   return match ? { project: match[1], id: match[2] } : undefined;
 }
 
 /** A project ID identifies a scan. Copies of that project in other workspaces must remain independent. */
 export function sameDirectProject(a: string, b: string): boolean {
+  if (documentBinding(normalized(a)) && documentBinding(normalized(b)))
+    return currentDirectCopy(a)?.project === currentDirectCopy(b)?.project;
   const root = (path: string) => currentDirectCopy(path) && normalized(path).replace(/[^/]+\/working\.lapin$/, '');
   const from = root(a);
   return !!from && from === root(b);
@@ -48,14 +53,18 @@ async function workingPath(runId: string, project: string): Promise<string> {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(runId)) throw new Error('无效的任务编号。');
   if (!useSession.getState().connected || engineInBrowser || isGuest())
     throw new Error('请连接本机 Lapin 引擎后再编辑工作副本。');
-  const response = await fetch('/api/direct/working', {
+  const response = await studioFetch('/api/direct/working', {
     method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Lapin-Studio': '1' },
     body: JSON.stringify({ id: runId, project }),
   });
-  const result: { path?: string; error?: string } = await response.json();
+  const result: { path?: string; modelFile?:string; error?: string } = await response.json();
   if (!response.ok || result.error) throw new Error(result.error || '无法准备工作副本。');
   const path = typeof result.path === 'string' ? normalized(result.path) : '';
+  if (result.modelFile && path && path === documentPath(result.modelFile)) {
+    bindDocument(result.modelFile,{project,id:runId});
+    return result.path!;
+  }
   if (typeof result.path !== 'string' || !/^[a-f0-9]+$/.test(project) ||
       !path.endsWith('/projects/' + project + '/direct/' + runId + '/working.lapin'))
     throw new Error('工作副本路径与任务不匹配。');
@@ -112,6 +121,14 @@ function resumeReview(snapshot: ReturnType<typeof reviewView>): boolean {
   return true;
 }
 
+/** Locate in the mounted model without navigating to a draft or closing a comparison. */
+export function locateInWorkingModel(project: string, draft: string, id: string): void {
+  const current = currentDirectCopy();
+  if (current?.project !== project || current.id !== draft) return;
+  if (!useSession.getState().nodes.has(id)) { notify('当前模型中找不到该构件。'); return; }
+  showModel(currentPath(), id);
+}
+
 function showModel(path: string, modelId?: string, fit = false): void {
   cancelAnimationFrame(frame);
   if (useUi.getState().screen === 'start') enter();
@@ -146,7 +163,6 @@ function showModel(path: string, modelId?: string, fit = false): void {
     return;
   }
   select(modelId);
-  showPropsTab('properties');
   // Wait for the native 3D tab to mount and publish the selection's geometry.
   // Use the same zoom history as Shift+Z, and stop if the user moves on.
   const until = performance.now() + 5000;

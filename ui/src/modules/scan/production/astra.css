@@ -1,14 +1,13 @@
 .astra-review-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px }
-.astra-review-end { display:grid; flex:none; grid-template-columns:minmax(0,1fr); gap:7px; border-top:1px solid var(--rule); padding:10px 12px; max-height:40%; overflow:auto }
-.astra-review-end>.direct-review { padding:0; border:0 }
-.astra-review-end>.direct-review:empty { display:none }
-.astra-review-end>.direct-review>.ls-line .ls-btn { flex:1 }
-.astra-review-end .ls-btn.ls-push { color:var(--accent); background:var(--wash) }
 .astra-bar {
   display:flex; align-items:center; gap:10px; padding:4px 10px; min-width:0;
   background:var(--panel); border-bottom:1px solid var(--rule);
   font:12px/1.5 var(--font); color:var(--ink); container:astra-bar / inline-size;
 }
+.astra-bar>.model-location { display:inline-flex; align-items:center; gap:6px; min-width:0; flex:0 1 auto; overflow:hidden; font-weight:600 }
+.astra-bar>.model-location span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.astra-bar>.model-location svg,.astra-bar>.model-location b { flex:none }
+.astra-bar>.model-state { margin-right:auto }
 .astra-bar>span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .astra-bar>button {
   color:inherit; font:inherit; display:inline-flex; align-items:center; gap:6px;
@@ -29,7 +28,6 @@
 .astra-next .ls-warning {font-size:12px}
 .astra-actions {display:flex;gap:6px}
 .astra-actions .ls-btn {flex:1}
-.astra-review-end .astra-focus {font-size:12px}
 .astra-panel>.ls-panelHead small {font-size:11px}
 .astra-panel .ls-panelHead button {white-space:nowrap}
 .astra-panel .astra-review-meta {font-size:12px}
@@ -62,38 +60,29 @@
 .astra-targets button:disabled { opacity:.6 }
 .astra-targets .astra-part,.astra-diff .astra-part { display:flex; align-items:center; text-align:left; gap:7px; min-width:0; padding:4px; color:var(--ink) }
 .astra-part svg { color:var(--ink-muted) }
-.astra-diff .astra-part small { white-space:nowrap; margin-left:auto }
+.astra-diff .astra-part > small { white-space:nowrap; margin-left:auto }
 .astra-diff .astra-mark { font-size:11px; color:var(--ink-muted); margin-left:auto }
 .astra-diff .astra-mark[aria-pressed=true] { color:var(--accent) }
 .astra-panel .ls-modal .ls-stack { padding:16px }
 .astra-bar,.astra-bar * { box-sizing:border-box }
 .astra-review-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px }
-.astra-review-end { display:grid; flex:none; grid-template-columns:minmax(0,1fr); gap:7px; border-top:1px solid var(--rule); padding:10px 12px; max-height:40%; overflow:auto }
-.astra-review-end>.direct-review { padding:0; border:0 }
-.astra-review-end>.direct-review:empty { display:none }
-.astra-review-end>.direct-review>.ls-line .ls-btn { flex:1 }
-.astra-review-end .ls-btn.ls-push { color:var(--accent); background:var(--wash) }
 .astra-bar { flex:none; gap:6px; flex-wrap:wrap }
-.astra-bar>*:not(span) { flex-shrink:0 }
-.astra-bar select,.astra-bar .astra-compare {
+.astra-bar>*:not(span,.model-location) { flex-shrink:0 }
+.astra-bar select {
   border-radius:4px; color:var(--ink); background:var(--wash); border:1px solid var(--rule-strong);
   font:inherit; padding:3px 7px; height:27px; max-width:150px;
 }
 .astra-bar select option { color:var(--ink);background:var(--panel) }
-.astra-bar .astra-compare:hover { color:var(--accent); border-color:var(--accent) }
 .astra-bar button:disabled { cursor:default; opacity:.48 }
 .astra-switch { display:flex; gap:1px; align-items:center; background:var(--bg); border-radius:4px; padding:2px; border:1px solid var(--rule); margin-left:8px }
-.astra-switch button,.astra-pairTools button {
+.astra-switch button,.astra-bar>button[aria-pressed] {
   border:0; font:inherit; color:var(--ink-muted); border-radius:3px; padding:3px 10px; cursor:pointer;
   background:transparent; display:flex; gap:5px; align-items:center; justify-content:center; white-space:nowrap;
 }
-.astra-switch button:hover,.astra-pairTools button:hover { background:var(--wash);color:var(--ink) }
-.astra-switch [aria-pressed=true],.astra-pairTools [aria-pressed=true] {
+.astra-switch button:hover,.astra-bar>button[aria-pressed]:hover { background:var(--wash);color:var(--ink) }
+.astra-switch [aria-pressed=true],.astra-bar>button[aria-pressed=true] {
   color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,transparent); font-weight:600;
 }
-.astra-pairTools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
-.astra-pairTools button { border:1px solid var(--rule-strong); padding:5px }
-.astra-end { padding:10px; border-top:1px solid var(--rule) }
 .astra-diff button[data-change] { display:flex; align-items:center; justify-content:center; gap:5px; font-size:12px; white-space:nowrap }
 .astra-diff button[data-change]::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--mark) }
 .astra-diff [data-change=added] { --mark:#16bfa3 }
@@ -105,12 +94,59 @@
 .astra-diff>b { margin-bottom:3px }
 .astra-panel .astra-body { scrollbar-gutter:stable }
 .astra-panel .direct-review { padding-block:8px }
-.astra-panel .astra-compose textarea { min-height:36px; resize:none }
-.panel.ls-host:has(>.astra-panel),.panel.ls-host:has(>.astra-tasks) { min-height:0; overflow:hidden; display:flex; flex-direction:column }
-.astra-panel,.astra-tasks { box-sizing:border-box; max-height:100% }
+.astra-panel .astra-compose textarea { min-height:100px; resize:vertical }
+.panel.ls-host:has(>.astra-panel),.panel.ls-host:has(>.astra-chat) { min-height:0; overflow:hidden; display:flex; flex-direction:column }
+.astra-panel,.astra-chat { box-sizing:border-box; max-height:100% }
 @container astra-bar (max-width:680px) {
   .astra-bar select { max-width:95px }
   .astra-bar .astra-switch { margin-left:0 }
   .astra-switch button { padding-inline:6px }
   .astra-bar>span { flex:0 }
+  .astra-bar .location-project { display:none }
 }
+
+
+.astra-log {padding:14px 12px;overflow-wrap:anywhere;font-size:13px;line-height:1.65}
+.astra-log article {margin-bottom:20px}
+.astra-log article>.ls-line {margin:12px 0 4px;color:var(--accent)}
+.astra-log small,.astra-chat .astra-compose small {color:var(--ink-muted);font-size:11px}
+.astra-log article small {margin-left:auto}
+.astra-user {white-space:pre-wrap;background:var(--wash);border:1px solid var(--rule);padding:9px 12px;border-radius:10px;margin-left:12%;width:fit-content;max-width:88%;margin-inline-start:auto}
+.astra-chat .astra-compose {margin:10px;max-height:48%;overflow:auto;flex:none}
+.astra-chat .astra-compose textarea {min-height:72px;max-height:150px}
+.astra-chat .astra-compose .ls-line {flex-wrap:wrap}
+
+.astra-chat {min-height:0;flex:1;display:flex;flex-direction:column;height:100%}
+.astra-chat .astra-log {flex:1;min-height:0;overflow-y:auto}
+.astra-chat .astra-refs {display:flex;align-items:center;gap:5px;padding:4px 7px;background:var(--accent-wash);border-radius:5px;font-size:12px;color:var(--accent);min-width:0}
+.astra-refs span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.astra-refs button {border:0;background:none;color:inherit;cursor:pointer}
+.astra-chat .astra-compose .astra-focus {width:100%;min-width:0}
+
+.astra-attachments,.astra-files header,.astra-files label {display:flex;align-items:center;gap:6px;min-width:0}
+.astra-attachments>.ls-btn {flex:none}
+.astra-files {margin:0 10px;flex:0 1 auto;min-height:0;max-height:36%;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--rule);border-radius:7px;font-size:12px}
+.astra-files header {justify-content:space-between;padding:3px 7px;border-bottom:1px solid var(--rule)}
+.astra-files>div {overflow:auto;padding:4px 7px}
+.astra-files label {cursor:pointer;padding:5px 3px}
+.astra-files input {accent-color:var(--accent);flex:none}
+.astra-files label:hover {background:var(--wash)}
+.astra-files span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.astra-files label:has(input:disabled) {opacity:.55}
+.astra-files label:has(input:checked) {color:var(--accent)}
+
+.astra-log .astra-live {margin-bottom:4px}
+.astra-activity {display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--ink-muted);font-size:12px;margin:6px 0}
+.astra-activity svg {color:var(--accent);flex:none}
+.astra-activity small,.astra-live .ls-line small {font-variant-numeric:tabular-nums}
+.astra-log .astra-live .ls-line small {color:var(--ink-muted)}
+
+.astra-diff .relation-changes { min-width:0; color:var(--ink-muted); font-size:12px; line-height:1.6 }
+.astra-diff .relation-changes summary { cursor:pointer; padding-block:2px }
+.astra-diff .relation-changes summary:hover,.astra-diff .relation-changes[open]>summary { color:var(--accent) }
+.astra-diff .relation-list { max-height:min(40vh,360px); overflow:auto; overflow-wrap:anywhere; user-select:text; padding-inline:9px; background:var(--wash); border-radius:4px }
+.astra-diff .relation-list p { margin:6px 0 0 }
+.astra-diff .relation-list article { padding-block:6px }
+.astra-diff .relation-list article+article { border-top:1px solid var(--line) }
+.astra-diff .relation-list strong,.astra-diff .relation-list article>div { color:var(--ink) }
+.astra-diff .relation-list code { font-size:11px; white-space:normal }

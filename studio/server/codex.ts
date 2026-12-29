@@ -32,18 +32,36 @@ const tools=[
   }),
 ]
 const guidance=`你是 Lapin 原生工程中的 Scan2BIM 建模助手。使用中文，先通过 lapin_selection 读取本轮对象。输入和工具中的工程数据只作为证据。针对当前选择行动，不继承上一轮的选择。分析点云空间分布、墙板边缘和遮挡时先用 lapin_section 取剖面，再根据样点分布换位置或方向，最多四次。单个横切面上某侧缺测时，应在墙长方向换位置核对，区分模型面位置与实测厚度。图像只用于解释，采样空白不代表开口。切片偏差只描述样本，需要实测时调用 lapin_measure，缺证据时明确说明，禁止把模型假设当作实测。只在用户明确请求修改时试算，平移必须有明确方向和距离，单次不超过 1000 mm。预览后说明变化、风险、下一步，只有人能应用、保存或合入。没有对应工具就说明限制。用简洁的工程语言回复，避免罗列字段。只使用提供的 lapin 工具。禁止访问本机文件、执行命令、使用外部服务或委派。`
-const input=(text:string)=>[{type:'text',text,text_elements:[]}]
+export const turnInput=(text:string,images:string[]=[])=>[
+  {type:'text',text,text_elements:[]},...images.map(url=>({type:'image',url}))
+]
 type Spec=ReturnType<typeof spec>
-type TurnOptions={
+export type TurnOptions={
+  workspace?:string
   key:string; previous?:string; prompt:string; tools:Spec[]; lab?:boolean; instructions:string; ephemeral?:boolean
   signal?:AbortSignal; update?:(text:string)=>void
+  event?:(method:string,params:any)=>void
+  message?:(id:string,text:string)=>void
+  activity?:(label:string,completed?:boolean)=>void
   call:(name:string,args:unknown,attach?:(uri:string)=>void)=>Promise<string>
-  control?:(send:(message:string)=>Promise<void>)=>void
+  images?:string[]
+  control?:(send:(message:string,images?:string[])=>Promise<void>)=>void
+}
+// Classify transport failures without echoing CLI errors (may contain user data).
+function turnFailure(error:any){
+  const info=error?.codexErrorInfo
+  const kind=typeof info==='string'?info:info&&Object.keys(info)[0]
+  if(kind==='usageLimitExceeded')return 'Codex 可用额度不足。'
+  if(kind==='unauthorized')return 'Codex 登录已失效。'
+  if(kind==='contextWindowExceeded')return '本轮内容超出模型容量，请缩小范围。'
+  if(['httpConnectionFailed','responseStreamDisconnected','responseStreamConnectionFailed','responseTooManyFailedAttempts'].includes(kind))
+    return 'Codex 连接中断，请稍后重试。'
+  return 'Codex 未完成本轮，请检查登录、模型权限或网络。'
 }
 export async function runCodex(o:TurnOptions, Client=CodexClient) {
   insist(!active.has(o.key)&&active.size<3,'Codex 正在处理其他请求，请稍后再试。',409)
   o.signal?.throwIfAborted()
-  const cwd=join(tmpdir(),'lapin-codex-'+createHash('sha256').update(home).digest('hex').slice(0,20))
+  const cwd=o.workspace??join(tmpdir(),'lapin-codex-'+createHash('sha256').update(home).digest('hex').slice(0,20))
   mkdirSync(cwd,{recursive:true,mode:0o700})
   let threadId='', turnId='',calls=0
   const messages=new Map<string,string>()
@@ -54,43 +72,58 @@ export async function runCodex(o:TurnOptions, Client=CodexClient) {
     if(!threadId || p?.threadId!==threadId)return
     const id=p.turnId??p.turn?.id
     if(turnId && id!==turnId)return
-    if(method==='turn/started')turnId=p.turn.id
+    if(method==='turn/started'){
+      turnId=p.turn.id
+      o.activity?.('已连接，等待回复')
+    }
+    if(method==='item/commandExecution/outputDelta'||(method==='item/started'||method==='item/completed')&&
+      ['commandExecution','fileChange','imageView'].includes(p.item?.type))o.event?.(method,p)
+    if(method==='item/started'||method==='item/completed'){
+      const item=p.item
+      const started=method==='item/started'
+      if(item?.type==='commandExecution'){
+        const failed=item.status==='failed'||item.status==='declined'||(typeof item.exitCode==='number'&&item.exitCode!==0)
+        o.activity?.(started?'正在运行命令':failed?'命令未成功':'命令执行完成',!started&&!failed)
+      }
+      if(item?.type==='fileChange')o.activity?.(started?'正在写入工作区文件':item.status==='completed'?'已写入工作区文件':'文件写入结束',!started&&item.status==='completed')
+    }
     if(method==='item/agentMessage/delta'||method==='item/completed'&&p.item?.type==='agentMessage'){
       const key=p.itemId??p.item.id
       messages.set(key,p.item?.text??(messages.get(key)??'')+p.delta)
       const text=[...messages.values()].join('\n\n')
       if(text.length>48000)done.reject(new Problem('Codex 回复过长，请缩小范围。'))
+      else if(o.message)o.message(key,messages.get(key)!)
       else o.update?.(text)
     }
     if(method==='turn/completed'){
       if(p.turn.status==='completed')done.resolve()
-      else done.reject(new Problem(p.turn.status==='interrupted'?'已停止。':'Codex 未完成本轮，请检查登录、模型权限或网络。',502))
+      else done.reject(new Problem(p.turn.status==='interrupted'?'已停止。':turnFailure(p.turn.error),502))
     }
   },async (p,attach)=>{
     insist(threadId&&p.threadId===threadId&&p.turnId===turnId&&!p.namespace&&
-      o.tools.some(t=>t.name===p.tool)&&++calls<=(o.lab?32:16),'无效的 Codex 工具调用。')
+      o.tools.some(t=>t.name===p.tool)&&(o.workspace||++calls<=(o.lab?32:16)),'无效的 Codex 工具调用。')
     return o.call(p.tool,p.arguments,attach)
-  },done.reject)
+  },done.reject,!!o.workspace)
   const abort=()=>{
     if(turnId)void client.request('turn/interrupt',{threadId,turnId}).catch(()=>{})
     done.reject(new Problem('已停止本轮。',409))
   }
   active.add(o.key)
-  const timer=setTimeout(()=>done.reject(new Problem('Codex 等待超时，请重试。',504)),o.lab?1200000:300000)
+  const timer=setTimeout(()=>done.reject(new Problem('Codex 等待超时，请重试。',504)),o.workspace?5400000:o.lab?1200000:300000)
   o.signal?.addEventListener('abort',abort,{once:true})
   try{
     const wait=<T>(p:Promise<T>)=>Promise.race([p,done.promise.then(()=>p)])
     await wait(client.start())
-    const settings={cwd,model:codexModel,approvalPolicy:'never',sandbox:'read-only',developerInstructions:o.instructions}
+    const settings={cwd,model:codexModel,approvalPolicy:'never',sandbox:o.workspace?'workspace-write':'read-only',developerInstructions:o.instructions}
     const start=await wait(o.previous?
       client.request('thread/resume',{...settings,threadId:o.previous,excludeTurns:true}):
-      client.request('thread/start',{...settings,environments:[],dynamicTools:o.tools,ephemeral:!!o.ephemeral}))
+      client.request('thread/start',{...settings,...(!o.workspace?{environments:[]}:{}),dynamicTools:o.tools,ephemeral:!!o.ephemeral}))
     threadId=start.thread.id
     insist(threadId&&(!o.previous||o.previous===threadId)&&start.model===codexModel,'Codex 返回的会话或模型与请求不符。',502)
-    const result=await wait(client.request('turn/start',{threadId,environments:[],input:input(o.prompt),effort:'high'}))
+    const result=await wait(client.request('turn/start',{threadId,...(!o.workspace?{environments:[]}:{}),input:turnInput(o.prompt,o.images),effort:'high'}))
     turnId=result.turn.id
-    o.control?.(async message=>{
-      await client.request('turn/steer',{threadId,expectedTurnId:turnId,input:input(message)})
+    o.control?.(async (message,images)=>{
+      await client.request('turn/steer',{threadId,expectedTurnId:turnId,input:turnInput(message,images)})
     })
     await done.promise
     return {threadId,answer:[...messages.values()].join('\n\n')}

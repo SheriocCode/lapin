@@ -167,7 +167,7 @@ export function HelpMenu({ bar }: { bar?: HelpInBar } = {}) {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-    {!bar && <button type="button" className="ask-me" title="Ask Lapin how to do something (F1)" onClick={() => setAsking(true)}><BunnyIcon size={17} /><span data-no-i18n>Ask Me</span></button>}
+    {!bar && <button type="button" className="ask-me" title="Ask Lapin how to do something (F1)" onClick={() => setAsking(true)}><BunnyIcon size={17} /><span data-no-i18n>{import.meta.env.VITE_LAPIN_AGENTS==='1'?'软件帮助':'Ask Me'}</span></button>}
     <div className={bar ? 'help-menu menu-host classic-menu' : 'help-menu'} ref={ref}>
        {bar ? bar.button : <button type="button" className="icon" title="Help: ask Lapin (F1), report an issue, community" onClick={() => setOpen(!open)}><HelpCircle size={15} />{hasKey && unread > 0 && <span className="badge" data-no-i18n>{unread}</span>}</button>}
       {open && (

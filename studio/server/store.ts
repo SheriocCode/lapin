@@ -1,60 +1,43 @@
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
-import { basename, join, extname } from 'node:path'
+import { filesIn, publishModel, scanPattern, unusedName } from './projectFiles.ts'
+import { createReadStream, existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSync, statSync, readdirSync, copyFileSync, constants, realpathSync } from 'node:fs'
+import { basename, join, extname, relative, sep } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import type { Project, Run, Scan, ScanSource, Agent, Template, InputSet } from '../../ui/src/modules/scan/production/types.ts'
+import type { Project, Run, Scan, ScanSource } from '../../ui/src/modules/scan/production/types.ts'
 import { builtin, insist, Problem } from './policy.ts'
 import { home, dataDir, Native } from './native.ts'
+import { WorkspaceStorage, digestFile, fingerprint, type Storage, type Data } from './storage.ts'
+export { digestFile, fingerprint, replaceFile, writeJson, type Data } from './storage.ts'
 
-// Windows can briefly deny replacement while an indexer or reader holds the
-// manifest. Keep the same flushed bytes and the old manifest throughout. The
-// synchronous bound preserves Store.approve's single-turn compare-and-swap.
-export function replaceFile(commit:()=>void, windows=process.platform==='win32') {
-  for(let i=0;;i++){
-    try { commit(); return }
-    catch(error) {
-      const code=(error as NodeJS.ErrnoException)?.code
-      if(!windows||i>=5||!['EPERM','EBUSY','EACCES'].includes(code??''))throw error
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10*2**i)
-    }
-  }
-}
-export function writeJson(path: string, data: unknown) {
-  const tmp = path + '.new'
-  writeFileSync(tmp, JSON.stringify(data),{flush:true})
-  replaceFile(()=>renameSync(tmp,path))
-}
-export const digestFile = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
-export function fingerprint(path: string) {
-  const info = statSync(path)
-  return createHash('sha256').update(path + ':' + info.size + ':' + info.mtimeMs).digest('hex').slice(0,20)
-}
-export type Data = {
-  projects: Project[]
-  revision: number
-  agents: Agent[]
-  templates: Template[]
-  runs: Run[]
-  files: Record<string,string>
-  fingerprints?: Record<string,string>
-  hashes?: Record<string,string>
-  inputSets?: Record<string,InputSet[]>
-}
 function newId() { return randomUUID().replaceAll('-','').slice(0,20) }
 export class Store extends EventEmitter {
-  path: string
-  dir: string
+  readonly storage: Storage
+  get dir() { return this.storage.dir }
+  get path() { return this.storage.path }
+  get runtimeDir() {
+    if (!this.storage.project) return this.dir
+    const dir = join(home,'runtime')
+    mkdirSync(dir,{recursive:true})
+    return dir
+  }
+  close() { this.storage.close() }
   data: Data
   indexing = new Map<string, AbortController>()
   private indexTail = Promise.resolve()
-  constructor(dir = home) {
+  constructor(storage: Storage | string = home) {
     super()
-    this.dir = dir
-    this.path = join(dir,'workspace.json')
-    mkdirSync(dir,{recursive:true})
-    this.data = existsSync(this.path) ? JSON.parse(readFileSync(this.path,'utf8')) : {
-      projects: [], runs: [], agents: structuredClone(builtin), files: {}, revision: 0, templates: [],
+    this.storage = typeof storage === 'string' ? new WorkspaceStorage(storage) : storage
+    try {
+      this.data = this.storage.load()
+      const p=this.data.projects[0]
+      if(this.storage.project&&p){
+        const d=p.direct?.find(d=>d.status==='ready'&&d.review?.decision!=='rejected')
+        insist(!(d&&!d.modelFile&&existsSync(join(this.projectDir(p),'direct',d.id,'working.lapin'))) &&
+          !p.versions.some(v=>existsSync(join(this.projectDir(p),'versions','v'+v.number+'.lapin'))),
+          '该工程仍使用旧模型目录，请先离线升级工程副本。',409)
+      }
     }
+    catch (error) { this.close(); throw error }
     for (const project of this.data.projects) for (const source of [project,...project.references??[]]) {
       if (!source.scan) { delete source.progress; delete source.message }
     }
@@ -79,11 +62,18 @@ export class Store extends EventEmitter {
   }
   publicState() {
     const {projects,revision}=this.data
-    return {projects,revision}
+    const files = this.storage.project
+    const images=files?.images()
+    const paths=files?Object.fromEntries(Object.entries(this.data.files).map(([id,path])=>[id,relative(files.root,path).split(sep).join('/')])):undefined
+    return {projects,revision,...(files ? {engineering:{id:files.id,name:files.name,models:files.models(),...(paths&&Object.keys(paths).length?{paths}:{}),...(images?.length?{images}:{})}} : {})}
   }
   persist() {
-    this.data.revision++
-    writeJson(this.path,this.data)
+    const revision = this.data.revision + 1
+    const p=this.data.projects[0]
+    const undo=p&&publishModel(this,p)
+    try { this.storage.commit({...this.data,revision}) }
+    catch(error){undo?.();throw error}
+    this.data.revision = revision
     this.emit('changed',this.data.revision)
   }
   project(id: string) {
@@ -99,13 +89,13 @@ export class Store extends EventEmitter {
   projectDir(p: Project) { return join(this.dir,'projects',p.id) }
   runDir(r: Run) { return join(this.projectDir(this.project(r.project)),'runs',r.id) }
   versionFile(p: Project, n: number) {
-    return join(this.projectDir(p),'versions', 'v' + n + '.lapin')
+    return join(this.storage.project?this.dir:this.projectDir(p),'versions', 'v' + n + '.lapin')
   }
   private checkVersionFile(p: Project,n: number,hash: string) {
     const file=this.versionFile(p,n)
     const stat=lstatSync(file,{throwIfNoEntry:false})
     insist(stat?.isFile() && stat.nlink===1 &&
-      realpathSync.native(file)===join(realpathSync.native(this.dir),'projects',p.id,'versions','v'+n+'.lapin') &&
+      realpathSync.native(file)===join(realpathSync.native(this.dir),this.storage.project?'':join('projects',p.id),'versions',basename(file)) &&
       digestFile(file)===hash,'正式文件缺失或与记录不一致，请检查版本目录。',409)
     return file
   }
@@ -123,9 +113,9 @@ export class Store extends EventEmitter {
     insist(digestFile(input)===hash,'草稿文件已变化，合入已停止。',409)
     const project=this.projectDir(p)
     insist(realpathSync.native(project)===join(realpathSync.native(this.dir),'projects',p.id),'项目目录无效。',409)
-    const dir=join(project,'versions')
+    const dir=join(this.storage.project?this.dir:project,'versions')
     mkdirSync(dir,{recursive:true})
-    insist(realpathSync.native(dir)===join(realpathSync.native(project),'versions'),'正式版本目录无效。',409)
+    insist(realpathSync.native(dir)===join(realpathSync.native(this.storage.project?this.dir:project),'versions'),'正式版本目录无效。',409)
     const n=base+1, output=this.versionFile(p,n)
     if(!lstatSync(output,{throwIfNoEntry:false}))copyFileSync(input,output,constants.COPYFILE_EXCL)
     this.checkVersionFile(p,n,hash)
@@ -133,6 +123,7 @@ export class Store extends EventEmitter {
   }
   source(s: ScanSource) {
     const path = this.data.files[s.id]
+    if (path && existsSync(path)) this.storage.checkSource?.(path)
     // Pre-multiple-source workspaces used the path fingerprint as project ID.
     const expected = this.data.fingerprints?.[s.id] ?? s.id
     insist(path && existsSync(path) && fingerprint(path)===expected,'源文件已经变化或不可用，请刷新数据源后重新建模。',409)
@@ -146,7 +137,14 @@ export class Store extends EventEmitter {
   scanDir(p: Project, s: ScanSource) {
     return p.id===s.id ? this.projectDir(p) : join(this.projectDir(p),'scans',s.id)
   }
+  previewDir(p: Project, s: ScanSource, generation = s.previewId) {
+    const base = this.scanDir(p,s)
+    if (generation === undefined) return base
+    insist(typeof generation === 'string' && /^[a-f0-9]{20}$/.test(generation),'点云预览编号无效。')
+    return join(base,'preview-' + generation)
+  }
   private register(input: string, hash?: string): ScanSource {
+    this.storage.checkSource?.(input)
     const file=realpathSync.native(input), id=newId()
     const source={id,file:basename(file),bytes:statSync(file).size,available:true}
     ;(this.data.fingerprints??={})[id]=fingerprint(file)
@@ -159,6 +157,8 @@ export class Store extends EventEmitter {
     const canonical=fingerprint(realpathSync.native(input))
     const existing=this.data.projects.find(p=>[key,canonical].includes(this.data.fingerprints?.[p.id]??p.id))
     if (existing) { existing.available=true; return existing }
+    // Synchronous with registration, including concurrent first uploads.
+    insist(!this.storage.project || !this.data.projects.length,'工程已有点云，请刷新后追加到现有点云。',409)
     const source=this.register(file,hash)
     const p: Project={ ...source, name:name||basename(file,extname(file)).slice(0,60), versions:[] }
     this.data.projects.push(p)
@@ -167,7 +167,7 @@ export class Store extends EventEmitter {
   expectedHash(p: Project,s: ScanSource) {
     const hash=this.data.hashes?.[s.id]
     if (hash || p!==s) return hash
-    const trusted=new Set(p.direct?.filter(d=>d.status==='ready'&&d.sourceHash).map(d=>d.sourceHash))
+    const trusted=new Set(p.direct?.filter(d=>d.status==='ready'&&d.sourceHash&&(!d.inputSnapshot||d.inputSnapshot.items.some(i=>i.id===p.id&&i.digest===d.sourceHash))).map(d=>d.sourceHash))
     return trusted.size===1?[...trusted][0]:undefined
   }
   // All project edits compare the exact resource revision the user saw.
@@ -217,6 +217,7 @@ export class Store extends EventEmitter {
     try { this.source(s); valid=true } catch { /* missing or changed */ }
     insist(!valid,'原资料仍然可用，请刷新目录。',409)
     // The .NET indexer expands Windows 8.3 paths before deriving the cache key.
+    this.storage.checkSource?.(file)
     file=realpathSync.native(file)
     const before={...s}, old=this.data.files[id], fingerprints=this.data.fingerprints??={}, hashes=this.data.hashes??={}
     const stamp=fingerprints[id], previous=hashes[id]
@@ -262,24 +263,47 @@ export class Store extends EventEmitter {
     void this.index(p,s)
     return {id:p.id,source:s.id}
   }
+  async discoverFiles(){
+    if(!this.storage.project)return
+    const root=this.storage.imports
+    for(const {file,name} of filesIn(root)){
+      if(!scanPattern.test(name)||Object.values(this.data.files).includes(file))continue
+      this.storage.checkSource?.(file)
+      const stamp=fingerprint(file),hash=createHash('sha256')
+      for await(const chunk of createReadStream(file))hash.update(chunk)
+      if(stamp!==fingerprint(file)||Object.values(this.data.files).includes(file))continue
+      const p=this.data.projects[0],digest=hash.digest('hex')
+      const match=p&&[p,...p.references??[]].find(s=>this.data.hashes?.[s.id]===digest)
+      if(match){
+        if(!match.available&&!existsSync(this.data.files[match.id])&&extname(file).toLowerCase()===extname(match.file).toLowerCase())
+          this.relink(p,match.id,match.revision??0,file,digest)
+        continue
+      }
+      await this.importScan(file,digest,p)
+    }
+  }
   discover() {
     for (const p of this.data.projects) for (const s of [p,...p.references??[]]) {
       try { this.source(s); s.available=true } catch { s.available=false }
     }
-    if (existsSync(dataDir)) for (const entry of readdirSync(dataDir, {withFileTypes:true})) {
+    if (!this.storage.project && existsSync(dataDir)) for (const entry of readdirSync(dataDir, {withFileTypes:true})) {
       if (entry.isFile() && /\.(laz|las|e57|ply|xyz|pts)$/i.test(entry.name)) this.addSource(join(dataDir,entry.name))
     }
     this.persist()
   }
   async index(p: Project, s: ScanSource=p, rebuild=false) {
     if (this.indexing.has(s.id)) return
-    const dir=this.scanDir(p,s)
-    if (!rebuild && s.scan && statSync(join(dir,'cloud.bin'),{throwIfNoEntry:false})?.size===s.scan.samples*16) return
+    // Never rewrite an in-flight viewport response. Windows can deny both
+    // truncation and replacement while another process reads the old preview.
+    const previousDir=this.previewDir(p,s), previousId=s.previewId
+    const previewId=newId(), dir=this.previewDir(p,s,previewId)
+    if (!rebuild && s.scan && statSync(join(previousDir,'cloud.bin'),{throwIfNoEntry:false})?.size===s.scan.samples*16) return
     const cancel=new AbortController()
     this.indexing.set(s.id,cancel)
     const previous=this.indexTail
     let release!:()=>void
     this.indexTail=new Promise<void>(resolve=>{release=resolve})
+    let created=false
     let engine: Native | undefined
     try {
       Object.assign(s,{error:undefined,scan:undefined,progress:0,message:'等待索引'})
@@ -296,7 +320,9 @@ export class Store extends EventEmitter {
         insist(!expected||expected===hash,'点云与历史来源摘要不一致。',409)
         ;(this.data.hashes??={})[s.id]=hash
       }
-      mkdirSync(dir,{recursive:true})
+      mkdirSync(this.scanDir(p,s),{recursive:true})
+      mkdirSync(dir)
+      created=true
       s.message='正在构建空间索引'
       this.persist()
       engine=new Native(cancel.signal)
@@ -310,7 +336,7 @@ export class Store extends EventEmitter {
       insist(scan.points && scan.samples && scan.bounds?.length===6 && scan.box?.length===6 &&
         statSync(join(dir,'cloud.bin')).size===scan.samples*16,'点云预览数据不完整')
       this.source(s)
-      Object.assign(s,{scan,message:undefined,progress:1,revision:(s.revision??0)+1})
+      Object.assign(s,{previewId,scan,message:undefined,progress:1,revision:(s.revision??0)+1})
     } catch(e) {
       s.error=e instanceof Problem?e.message:'索引失败，请检查文件内容、格式与本机点云服务。'
       s.progress=undefined
@@ -320,6 +346,18 @@ export class Store extends EventEmitter {
       engine?.close()
       this.indexing.delete(s.id)
       this.persist()
+      // Retire only generated previews after the new pointer commits. Leave
+      // any busy file for later maintenance, never delete a scan directory.
+      const retired = s.previewId === previewId ? (previousId ? previousDir : undefined) : dir
+      if (created && retired) {
+        try {
+          if (lstatSync(retired).isDirectory()) {
+            const old=join(retired,'cloud.bin')
+            if (existsSync(old)) unlinkSync(old)
+            rmdirSync(retired)
+          }
+        } catch { /* best-effort cache cleanup */ }
+      }
     }
   }
   inspect(r: Run, hash: string, key: string, confirm: boolean, note: string) {
@@ -355,7 +393,12 @@ export class Store extends EventEmitter {
     }
   }
   makeImport(name: string) {
-    const dir=join(this.dir,'imports',randomUUID())
+    if(this.storage.project){
+      insist(basename(name)===name&&scanPattern.test(name)&&!/[\\/:]/.test(name),'无效点云文件名。')
+      const root=this.storage.imports
+      return join(root,unusedName(root,name))
+    }
+    const dir=join(this.storage.imports,randomUUID())
     mkdirSync(dir,{recursive:true})
     return join(dir,name)
   }

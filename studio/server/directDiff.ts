@@ -1,3 +1,4 @@
+import type { RelationDetail } from '../../ui/src/modules/scan/production/relationChanges.ts'
 import { lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Project } from '../../ui/src/modules/scan/production/types.ts'
@@ -13,7 +14,8 @@ type Counts = { added:number; removed:number; changed:number }
 type Comparison = {
   added: Change[]; removed: Change[]; changed: Change[]
   views: { id:string; name:string; change:'added'|'changed'|'removed'; previousName?:string|null }[]
-  relations: Counts; metadata: Counts
+  relationDetails: RelationDetail[]
+  relations: Counts & {rekeyed?:number}; metadata: Counts
   preview?: { id:string; positions:number[]; indices:number[] }[] | null
 }
 
@@ -30,7 +32,6 @@ export async function directCompare(store:Store,p:Project,before:unknown,after:u
     return {id:d.id,name:'draft.lapin' as const,hash:d.hash,sourceHash:d.sourceHash}
   }
   const left=delivery(before),right=delivery(after)
-  insist(left.sourceHash===right.sourceHash,'两稿对应的点云不同，无法直接比对。',409)
   return compare(store,p,left,right)
 }
 
@@ -45,7 +46,20 @@ export async function directDiff(store:Store,p:Project,id:unknown,mode:'delivery
   return compare(store,p,base,draft)
 }
 
-async function compare(store:Store,p:Project,left:Snapshot,right:Snapshot|{workingId:string}):Promise<Comparison> {
+// Current edits always include everything since the most recent commit.
+export async function workingDiff(store:Store,p:Project,id:unknown,before?:unknown,expected?:unknown):Promise<Comparison> {
+  const historical=before!==undefined
+  if(historical)insist(p.versions.some(v=>v.directId===before),'未找到所选提交。',404)
+  const head=p.versions.at(-1)
+  const d=p.direct?.find(item=>item.id===(historical?before:head?.directId??id))
+  insist(d?.status==='ready'&&d.hash,'未找到工作模型。',409)
+  const original=!historical&&!head&&d.revision
+  const left:Snapshot=original?{id:d.id,name:'base.lapin',hash:original.hash}:{id:d.id,name:'draft.lapin',hash:d.hash}
+  if(head&&!historical)insist(head.digest===left.hash,'最近提交的模型不可用。',409)
+  return compare(store,p,left,{workingId:id,preview:true,expected})
+}
+
+async function compare(store:Store,p:Project,left:Snapshot,right:Snapshot|{workingId:unknown;preview?:boolean;expected?:unknown}):Promise<Comparison> {
   const signal=AbortSignal.timeout(120000)
   async function snapshot({id,name,hash}:Snapshot) {
     insist(/^[\w-]{1,96}$/.test(id),'稿件编号无效。',409)
@@ -62,10 +76,11 @@ async function compare(store:Store,p:Project,left:Snapshot,right:Snapshot|{worki
   try {
     const {file:before,hash:beforeHash}=await snapshot(left)
     const {file:after,hash:afterHash}='workingId' in right?savedCopy(store,p,right.workingId):await snapshot(right)
+    if('workingId' in right&&right.expected!==undefined)insist(afterHash===right.expected,'工作模型已变化，请刷新。',409)
     const engine=deployment()
     insist(engine,'未找到本机 Lapin 引擎。',503)
     worker=new Native(signal)
-    return await worker.call<Comparison>({op:'directDiff',before,after,preview:!('workingId' in right),
+    return await worker.call<Comparison>({op:'directDiff',before,after,preview:!('workingId' in right)||!!right.preview,
       beforeHash,afterHash,product:engine.product,modules:engine.modules})
   } catch(error) {
     if(error instanceof Problem) throw error

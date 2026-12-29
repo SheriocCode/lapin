@@ -1,9 +1,11 @@
+import { indexDocuments } from './modelIdentity'
+import { studioFetch, studioUrl } from '../../../engine/studio'
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CircleDashed, CircleSlash, Clock3, FileCheck2, LoaderCircle, OctagonX, Pause } from 'lucide-react'
 import type { RunStatus, StudioState } from './types'
 
 export async function api<T=void>(path:string,body?:unknown,signal?:AbortSignal): Promise<T> {
-  const response=await fetch('/api/'+path,body===undefined?{signal}:{signal,method:'POST',headers:{
+  const response=await studioFetch('/api/'+path,body===undefined?{signal}:{signal,method:'POST',headers:{
     'X-Lapin-Studio':'1','Content-Type':'application/json'},body:JSON.stringify(body)})
   const data=await response.json()
   if (response.status===404&&path.startsWith('direct/')&&data.error==='未找到操作')
@@ -18,13 +20,13 @@ export function useStudio() {
   async function refresh() {
     try {
       const data=await api<StudioState>('state')
-      if (seq.current<=data.revision) {seq.current=data.revision; setState(data)}
+      if (seq.current<=data.revision) {seq.current=data.revision; indexDocuments(data); setState(data)}
       setOffline(false)
     } catch {setOffline(true)}
   }
   useEffect(()=>{
     void refresh()
-    const stream=new EventSource('/api/events')
+    const stream=new EventSource(studioUrl('/api/events'))
     stream.onmessage=e=>{if(Number(e.data)!==seq.current) void refresh()}
     stream.onerror=()=>{seq.current=-1;setOffline(true)}
     stream.onopen=()=>{setOffline(false)}

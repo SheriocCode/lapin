@@ -7,16 +7,18 @@ import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { checkInputs, withLocalInputs } from '../server/scanPreparation.ts'
 import { Store, digestFile, fingerprint } from '../server/store.ts'
-import { commissionInput, saveInputs } from '../server/scanInputs.ts'
-import { directPrompt } from '../server/direct.ts'
+import { draftInputs, saveInputs } from '../server/scanInputs.ts'
+import { copySelection } from '../server/directWorkspace.ts'
+import { once } from 'node:events'
+import { DirectService, directPrompt } from '../server/direct.ts'
 import type { ScanSource } from '../../ui/src/modules/scan/production/types.ts'
 
 async function fixture(t:TestContext) {
   const home=mkdtempSync(join(tmpdir(),'lapin-inputs-'))
-  t.after(()=>rmSync(home,{recursive:true,force:true,maxRetries:4}))
   const store=new Store(home)
+  t.after(()=>{store.close();rmSync(home,{recursive:true,force:true,maxRetries:4})})
   store.index=async()=>{}
-  const file=join(home,'primary.laz'), extra=join(home,'ref.laz')
+  const file=store.makeImport('primary.laz'), extra=store.makeImport('ref.laz')
   writeFileSync(file,'main')
   writeFileSync(extra,'second')
   const digest=digestFile(file)
@@ -67,23 +69,39 @@ test('recheck the entire selection after asynchronous verification',async t=>{
   assert.equal(store.data.inputSets?.[p.id],undefined)
 })
 
-test('local multi-source plans grant no permission and primary-only dispatch preserves the exact input',async t=>{
-  const {store,p,request,digest,primary,reference}=await fixture(t)
-  for(const selection of [request.selection,[reference]]){
-    const saved=await saveInputs(store,p,{...request,selection})
-    assert.throws(()=>commissionInput(store,p,{inputSet:saved.id},digest),/仅允许使用主点云/)
+test('standalone reconstruction with the second file or both files',async t=>{
+  const {store,p,request,reference}=await fixture(t)
+  for(const selection of [[reference],request.selection]){
+    const set=await saveInputs(store,p,{...request,selection})
+    const service=new DirectService({
+      astraRuntime:()=>({python:'',cli:'',dotnet:'',engine:{product:'',host:'',modules:''},env:{}}),
+      async prepare(_,base,files,signal){
+        t.after(()=>rmSync(base,{recursive:true,force:true}))
+        await copySelection(base,files,signal)
+        const {mkdirSync}=await import('node:fs')
+        const work=join(base,'work')
+        mkdirSync(work)
+        return {work,cliVersion:'test'}
+      },
+      async model(_,work,d,_signal,_publish,selected){
+        const dir=join(work,'..','input')
+        const manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'))
+        const content=manifest.files.map((row:{file:string})=>readFileSync(join(dir,row.file),'utf8'))
+        assert.deepEqual(content,selection.length===1?['second']:['main','second'])
+        assert.equal(selected,true)
+        assert.match(directPrompt(d,selected),/自行判断/)
+        writeFileSync(join(work,'draft.lapin'),'editable')
+        writeFileSync(join(work,'align.py'),'# script')
+      },
+      async reopen(){return 10}
+    })
+    const id=service.start(store,p,{goal:'根据这些文件重建',confirm:true,inputSet:set.id})
+    const d=p.direct![0]
+    while(!d.ended)await once(store,'changed')
+    assert.equal(d.status,'ready',d.message)
+    assert.deepEqual(d.inputSnapshot,draftInputs(store,p,set.id).inputSnapshot)
+    assert.equal(readFileSync(join(store.projectDir(p),'direct',id,'artifacts','align.py'),'utf8'),'# script')
   }
-  assert.throws(()=>commissionInput(store,p,{inputSet:'foreign'},digest),/没有这份清单/)
-  assert.throws(()=>commissionInput(store,p,request,digest),/直接提交/)
-  const set=await saveInputs(store,p,{...request,selection:[primary]})
-  assert.throws(()=>commissionInput(store,p,{inputSet:set.id},'other'),/授权/)
-  const scanInput=commissionInput(store,p,{inputSet:set.id},digest)
-  store.editScan(p,{action:'edit',source:p.id,revision:0,label:'new',group:''})
-  assert.throws(()=>commissionInput(store,p,{inputSet:set.id},digest),/不一致/)
-  assert.equal(scanInput.label,undefined)
-  assert.equal(scanInput.setName,request.name)
-  const prompt=directPrompt({id:'test',status:'preparing',commands:0,started:0,goal:'建模',scanInput})
-  assert.ok(!prompt.includes(set.name)&&!prompt.includes(p.file)&&!prompt.includes(digest))
 })
 
 async function prepared(t:TestContext){

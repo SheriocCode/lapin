@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { addPhrases, t } from '../i18n';
 import { Docked } from '../shell/OverlayDock';
 import { centerIndex, nextCenterName, type Center } from './orbitPoints';
-import { Bookmark, Pencil, Trash2, Crosshair, Focus, Footprints, Minus, Plus, LockKeyhole, X } from 'lucide-react';
+import { Bookmark, Pencil, Trash2, Crosshair, Focus, Navigation, Footprints, Minus, Plus, LockKeyhole, X } from 'lucide-react';
 import { Vector3 } from 'three';
 import { adjustEyeHeight, exitWalk, useWalk } from './walk';
 import { zoomHost } from './zoom';
@@ -14,6 +14,7 @@ addPhrases('zh', { phrases: {
   "Saved centers": "旋转中心列表", "Centers": "中心列表", "Find center": "找回中心", "Orbit this point": "环绕此点",
   "Pick a new center": "点选新中心", "Save center": "保存中心", "Center name": "给中心命名", "Look at this center": "定位到这个中心",
   "Available in this view only": "仅在当前视口中保留",
+  "Free flight": "自由飞行", "Fly from the current camera": "从此处直接飞行，无需指定旋转中心",
   "Stand here": "站在这里", "First person": "第一人称", "Stand above the locked point": "以锁定点为脚下位置，平视前方",
   "Pick where to stand on the floor": "点选地面，原地环视", "Click the floor to stand here at 1.6 m": "点选地面站在这里，初始视高 1.6 米",
   "Drag to look · Wheel to zoom": "拖动环视 · 滚轮变焦", "Eye height": "视高", "Lower eye height": "降低视高", "Raise eye height": "提高视高",
@@ -50,6 +51,9 @@ export function OrbitButtons({ center, selected, walking = false }: { center: Ce
         else center.useMode.setState({ mode: 'stand' });
       }}>
       <Footprints size={14}/><span>{fixed ? 'Stand here' : 'First person'}</span>
+    </button>}
+    {!walking && <button type="button" className="view-zoom-btn" data-testid="fly-here" onClick={center.flyHere} title="Fly from the current camera">
+      <Navigation size={14}/><span>Free flight</span>
     </button>}
   </>;
 }

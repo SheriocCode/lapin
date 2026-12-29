@@ -7,6 +7,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../engine/src/Platform/Lapin.Protocol/ModelPreview.cs" Link="ModelPreview.cs" />
     <ProjectReference Include="../../engine/src/Platform/Lapin.Platform/Lapin.Platform.csproj" />
     <ProjectReference Include="../../engine/src/Platform/Lapin.Package/Lapin.Package.csproj" />
     <ProjectReference Include="../../engine/src/Platform/Lapin.Ifc/Lapin.Ifc.csproj" />
