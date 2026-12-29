@@ -10,6 +10,7 @@
 | 找到点云、脚本、模型、交付物和版本快照 | [目录布局与校验](development/PROJECT-FILES.md) |
 | 了解 Astra 如何编辑、停止、撤销、还原 | [原生编辑与验证](development/ASTRA-EDITING.md) |
 | 飞行时标记构件、附图，查看命令和文件 | [Astra 对话过程](development/ASTRA-PROCESS.md) |
+| 分辨点云显示密度与实际分析数据 | [点云精度与复核](development/POINT-CLOUD-REVIEW.md) |
 | 迁入旧工作区 | [离线迁移](development/MIGRATION.md) |
 | 核对建模质量、实验输入与结论 | [基准记录](../../benchmarks/README.md) |
 | 查询原生脚本入口 | [无窗口调用](../headless-run.md) |
