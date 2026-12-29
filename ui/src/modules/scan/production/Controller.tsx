@@ -10,6 +10,7 @@ import { useSession } from '@lapin/engine/session'
 import type { Project, StudioState } from './types'
 import { Modal } from './common'
 import { api, useStudio } from './runtime'
+import { managedModel } from '../../../app/studioRecent'
 import { ProjectModels } from './ProjectModels'
 import { Projects } from './Workspace'
 import { AttachInputs } from './CommissionInputs'
@@ -167,6 +168,7 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
   const modelBar=state.engineering&&filename?<div className="model-file-bar" data-no-i18n>
     <button title="在工程树中定位" onClick={showTree}>{state.engineering.name} / {filename}</button>
     {dirty&&<small>未保存</small>}
+    {path&&managedModel(path,state.engineering.models)&&<SurveyCloud project={p??emptyDisplay} modelPath={path}/>}
   </div>:null
   const taskBar=<div className="astra-bar" data-no-i18n>
     <button className="ls-survey-project" onClick={sources} title={state.engineering?"查看工程点云":"切换点云项目"}><FolderOpen size={15}/><span className="ls-ell">{p?.name??'选择点云'}</span></button>
@@ -187,7 +189,12 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
     cloudProperties,
     bar:sameModel?<ModelBar key={path} p={source} draft={model} engineering={state.engineering?.name}/>:directView?taskBar:modelBar??<SurveyCloud project={p??emptyDisplay}/>,
     tree:<ProjectModels project={state.engineering} current={p} active={displayed} model={model}
-      refresh={refresh} processing={!!turn.sending&&!!state.engineering}
+      refresh={refresh} reference={chat&&!comparing?(name,id)=>{
+        if(id)setFiles(before=>[...new Set([...before,id])])
+        else if(turn.sending)turn.setExtra([turn.extra,name].filter(Boolean).join('\n'))
+        else chat.setGoal([chat.goal,name].filter(Boolean).join('\n'))
+        showAstra()
+      }:undefined}
       visit={(group,id)=>void act('edit',()=>visit(group,id))}
       importScans={openProjects} disabled={!!busy||switching||comparing||offline}/>,
     changes:<VersionControl draft={draftProps?.draft} project={draftProps?.p??displayed??p} open={openEditor}>

@@ -63,6 +63,7 @@ export class Store extends EventEmitter {
   private slot(){
     return new Promise<void>(resolve=>{this.waiting.push(resolve);this.pump()})
   }
+  private repaired=new Set<string>()
   private background=new Map<string,()=>void>()
   private schedule(){
     if(this.closed||!this.indexOptions.automatic)return
@@ -252,7 +253,7 @@ export class Store extends EventEmitter {
     for(const [path,input] of registered){
       if(!path||this.indexing.has(input.id))continue
       const available=input.available
-      try{input.available=fingerprint(path)===this.data.fingerprints?.[input.id]&&this.source(input)===path}
+      try{input.available=this.source(input)===path}
       catch{input.available=false}
       if(available!==input.available)changed=true
     }
@@ -271,8 +272,11 @@ export class Store extends EventEmitter {
       }
       if(this.indexing.has(s.id))continue
       if(selected.has(name))void this.index(p,s,true)
-      else if(this.indexOptions.automatic&&!s.error&&!s.scan)
-        this.background.set(s.id,()=>{void this.index(p,s)})
+      else if(this.indexOptions.automatic&&!s.error&&(!s.scan||s.tilesMissing&&!this.repaired.has(s.id)))
+        this.background.set(s.id,()=>{
+          if(s.tilesMissing)this.repaired.add(s.id)
+          void this.index(p,s)
+        })
     }
     this.schedule()
     return {files,folders,items,settings:this.indexOptions,queued:[...this.background.keys()]}
@@ -435,7 +439,10 @@ export class Store extends EventEmitter {
       delete this.data.fingerprints?.[s.id]
       throw error
     }
-    if(this.indexOptions.automatic){this.background.set(s.id,()=>{void this.index(p,s)});this.schedule()}
+    if(this.indexOptions.automatic){
+      this.background.set(s.id,()=>{void this.index(p,s)})
+      this.schedule()
+    }
     return {id:p.id,source:s.id}
   }
   private discovery?:Promise<void>
@@ -453,9 +460,9 @@ export class Store extends EventEmitter {
       if(this.closed||stamp!==fingerprint(file)||Object.values(this.data.files).includes(file))continue
       const p=this.data.projects[0],digest=hash.digest('hex')
       const match=p&&[p,...p.references??[]].find(s=>this.data.hashes?.[s.id]===digest)
-      if(match){
-        if(!match.available&&!existsSync(this.data.files[match.id])&&extname(file).toLowerCase()===extname(match.file).toLowerCase())
-          {this.relink(p,match.id,match.revision??0,file,digest);continue}
+      if(match&&!match.available&&!existsSync(this.data.files[match.id])&&extname(file).toLowerCase()===extname(match.file).toLowerCase()){
+        this.relink(p,match.id,match.revision??0,file,digest)
+        continue
       }
       await this.importScan(file,digest,p,undefined,true)
     }

@@ -6,6 +6,8 @@
  * command the edition lacks is left out. A guest of a shared session sees only the entries marked `guest`.
  */
 
+import { desktop } from '../app/studioRecent';
+import { notifyProblem } from '../app/store';
 import { findCommandDef } from '../app/commands';
 import { fileActions } from './fileActions';
 
@@ -70,6 +72,10 @@ export function entryRun(e: MenuEntry): (() => unknown) | null {
 /** The menu's groups for this edition and this participant: entries the edition lacks, or a guest may not use, are left out, and so are empty groups. */
 export function menuGroups(menu: MenuId, who: 'host' | 'editor' | 'viewer'): MenuItem[][] {
   const out: MenuItem[][] = [];
+  if (menu === 'project' && desktop && who === 'host') {
+    out.push([{ id: 'studio.home', label: '打开工程中心', keys: null,
+      run: () => import('@tauri-apps/api/core').then(({invoke}) => invoke('studio_home')).catch(e => notifyProblem(String(e))) }]);
+  }
   for (const g of MENUS[menu].groups) {
     const items: MenuItem[] = [];
     for (const e of g) {

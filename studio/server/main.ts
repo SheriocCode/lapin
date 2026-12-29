@@ -275,13 +275,19 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
     if(key==='/api/engineering/cloud'){
       insist(store.storage.project&&req.headers.origin===origin&&data.id===store.storage.project.id,'当前工程已变化。',409)
       const p=store.viewProject(data.project)
+      if(data.source){
+        const s=store.scanSource(p,data.source)
+        await store.index(p,s)
+        insist(s.available&&s.scan&&!s.error,s.error||'点云尚未就绪。',409)
+        const {id,file,bytes,available,scan,previewId}=s
+        return json(res,{id,file,bytes,available,scan,previewId})
+      }
       if(data.check)return json(res,store.changedOutputs(p,data.check,data.previews))
       return json(res,await store.viewOutput(p,data.name,data.rebuild===true))
     }
-    if(key==='/api/engineering/files'||key==='/api/engineering/reveal'||key==='/api/engineering/copy'){
+    if(key==='/api/engineering/reveal'||key==='/api/engineering/copy'){
       const project=store.storage.project
       insist(project&&req.headers.origin===origin&&data.id===project.id,'当前工程已变化。',409)
-      if(key.endsWith('/files'))return json(res,tree(project.root))
       if(key.endsWith('/copy'))return json(res,await copyProjectFile(store,data.name,data.target))
       const folder=data.name===''||visibleRoots.includes(data.name)||(
         typeof data.name==='string'&&visibleRoots.includes(data.name.split('/')[0])&&

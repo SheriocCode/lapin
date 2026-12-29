@@ -33,7 +33,7 @@ function Properties({engineering,base,draft,s,refresh}:{engineering:EngineeringP
   useCloudOverlay(state=>state.temporary)
   const matrix=displayPlacements(useDisplayProject(base),draft)?.get(s.id)
   const results=useCloudOverlay(state=>state.results)
-  const files=results?.project===base.id?results.items.filter(f=>f.file.split('.').pop()?.toLowerCase()===s.file.split('.').pop()?.toLowerCase()):[]
+  const files=results?.project===base.id?results.items.filter(f=>f.output?.startsWith("Workspace/")&&f.file.split('.').pop()?.toLowerCase()===s.file.split('.').pop()?.toLowerCase()):[]
   const options=[...files.map(f=>({id:f.id,name:f.output!,args:{output:f.id,preview:f.previewId}})),
     ...s.backups?.map(b=>({id:b.id,name:'恢复备份 · '+new Date(b.time).toLocaleString()+' · '+b.bytes.toLocaleString()+' 字节',args:{backup:b.id}}))??[]]
   const chosen=options.find(o=>o.id===target)
@@ -50,22 +50,23 @@ function Properties({engineering,base,draft,s,refresh}:{engineering:EngineeringP
     <b>{s.file}</b>
     <dl>
       <dt>位置</dt><dd>{path}</dd>
-      <dt>用途</dt><dd>{s.output?'工作区结果':'工程原件'}</dd>
+      <dt>用途</dt><dd>{!s.output?'工程原件':s.output.startsWith('Workspace/')?'工作区结果':'工程文件'}</dd>
       <dt>文件大小</dt><dd>{s.bytes.toLocaleString()} 字节</dd>
       <dt>文件点数</dt><dd>{s.scan?.points.toLocaleString()}</dd>
       <dt>单位</dt><dd>{s.scan?.sourceUnits||'未声明'}</dd>
       <dt>坐标系</dt><dd>{s.scan?.crs||'未声明'}</dd>
       <dt>文件范围</dt><dd>{s.scan?.bounds.map(n=>n.toFixed(3)).join(' / ')}</dd>
-      <dt>索引</dt><dd>{s.tilesMissing?'分块异常':sourceState(s)}</dd>
+      <dt>索引</dt><dd>{s.tilesMissing?'分块异常':!s.scan||s.error||s.progress!==1?sourceState(s):'已就绪'}</dd>
+      {s.scan&&<><dt>预览点数</dt><dd>{s.scan.samples.toLocaleString()} 点</dd></>}
       <dt>视口位置</dt><dd>{matrix?'临时配准':'文件坐标'}</dd>
     </dl>
     {matrix&&<details><summary>显示变换 · 文件未改写</summary>{[0,4,8].map(i=><p key={i}>{matrix.slice(i,i+4).join('　')}</p>)}</details>}
-    <button disabled={busy||!path} onClick={()=>void run(async()=>{await api('engineering/reveal',{id,name:path});return ''})}>定位文件</button>
+    <button disabled={busy||!path} onClick={()=>void run(async()=>{await api('engineering/reveal',{id,name:path});return ''})}>在资源管理器中打开</button>
     <button disabled={busy} onClick={()=>void run(async()=>{
       if(s.output)await loadResult(id,base,s.output,true)
       else await api('index',{project:base.id,source:s.id,rebuild:true})
       return s.output?'已重新加载':'已提交索引任务'
-    })}>{s.output?'重新加载':'重建索引'}</button>
+    })}>重建索引</button>
     {!s.output&&!!options.length&&<details>
       <summary>替换工程内文件或恢复备份</summary>
       <p>仅列出已加载的同格式工作区结果和本站备份。替换会先备份当前文件，替换后按新文件坐标显示。</p>

@@ -42,7 +42,10 @@ export function loadResult(id:string,p:Project,name:string,rebuild=false){
   const request=api<ScanSource>('engineering/cloud',{id,project:p.id,name,rebuild}).then(source=>{
     useCloudOverlay.setState(state=>{
       const prior=state.results?.project===p.id?state.results.items:[]
-      return {results:{project:p.id,items:[...prior.filter(s=>s.output!==name),source]}}
+      const results={project:p.id,items:[...prior.filter(s=>s.output!==name),source]}
+      const layers=state.layers?.project===p.id?state.layers:{project:p.id,hidden:[]}
+      if(layers.only||prior.some(s=>s.id===source.id)||layers.hidden.includes(source.id))return {results}
+      return {results,layers:{...layers,hidden:[...layers.hidden,source.id]}}
     })
     return source
   }).finally(()=>pending.delete(key))
@@ -66,10 +69,15 @@ export function useResultRefresh(id:string|undefined,p:Project){
         const changed=await api<string[]>('engineering/cloud',{id,project:p.id,check,previews},controller.signal)
         if(!changed.length||controller.signal.aborted)return
         const stale=results.items.filter(s=>changed.includes(s.id))
-        useCloudOverlay.setState(state=>state.results!==results?{}:{
-          results:{project:p.id,items:results.items.filter(s=>!changed.includes(s.id))}
-        })
-        for(const s of stale)try{await loadResult(id,p,s.output!)}catch(e){notifyProblem(s.file+' · '+(e as Error).message)}
+        await Promise.all(stale.map(async s=>{
+          try{await loadResult(id,p,s.output!)}
+          catch(e){
+            useCloudOverlay.setState(state=>state.results?.items.includes(s)?{
+              results:{project:p.id,items:state.results.items.filter(item=>item!==s)}
+            }:{})
+            notifyProblem(s.file+' · '+(e as Error).message)
+          }
+        }))
       }catch(e){if(!controller.signal.aborted)notifyProblem((e as Error).message)}
       finally{active=false}
     }

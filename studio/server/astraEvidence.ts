@@ -17,7 +17,7 @@ export function displayText(input:string,limit=4096){
 }
 
 function allowed(name:string){
-  return name.length<=512&&/^(Workspace|Sources\/Images)\//.test(name)&&
+  return name.length<=512&&(/^Workspace\//.test(name)||/^Sources\/.+\.(png|jpe?g|webp)$/i.test(name))&&
     !/[\\:\x00-\x1f]/.test(name)&&name.split('/').every(p=>p&&!p.startsWith('.')&&!/[. ]$/.test(p)&&
       !/^(?:__pycache__|node_modules|credentials?|secrets?|id_rsa|private_key)(?:\.|$)/i.test(p))
 }

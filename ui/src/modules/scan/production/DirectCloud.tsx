@@ -90,7 +90,7 @@ export function DirectCloud({ project:base }: { project: Project }) {
 }
 
 /** Use the same native renderer before the first model has been delivered. */
-export function SurveyCloud({ project:base }: { project: Project }) {
+export function SurveyCloud({ project:base,modelPath }: { project: Project;modelPath?:string }) {
   const project=useDisplayProject(base);
   const path = useSession(s => s.doc?.path);
   const empty = useSession(emptySurveyView);
@@ -99,6 +99,7 @@ export function SurveyCloud({ project:base }: { project: Project }) {
   const copy = path && currentDirectCopy(path);
   if (copy && copy.project === project.id && project.direct?.some(d => d.id === copy.id && d.status === 'ready'))
     return <DirectCloud project={base}/>;
+  if (path&&path===modelPath) return <CloudControls key={path} path={path} input={project} />;
   if (!empty) return <small className="astra-cloud-warning" role="status" title="打开此项目的工作副本或新建空白工程后即可查看点云。">当前工程未关联此点云</small>;
   return <CloudControls key={project.id} path={null} input={project} />;
 }
@@ -109,7 +110,7 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
   useCloudOverlay(s=>s.temporary)
   const placements = displayPlacements(input, id);
   const sources = visibleSources(input, layers);
-  const indexing = sourcesOf(input).some(s => s.available && !s.scan && !s.error);
+  const indexing = sourcesOf(input).some(s => s.available && !s.scan && s.progress!=null && !s.error);
   const key = sources.map(s => s.id + '/' + (s.previewId??s.revision??0) + '/' + !!s.tilesMissing + '/' + s.scan!.samples + '/' + (placements?.get(s.id)?.join(':') ?? '')).join(',');
   const samples = Math.min(2_000_000, sources.reduce((n,s) => n+s.scan!.samples, 0));
   const scan = { samples, points: sources.reduce((n,s) => n+s.scan!.points, 0), hasColor: sources.some(s => s.scan!.hasColor) };
@@ -168,7 +169,7 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     <button type="button" aria-label="叠加点云" aria-pressed={on} aria-busy={loading}
       title={on ? '关闭点云预览' : '在三维中叠加 ' + total + ' 个点'} onClick={() => setOn(!on)}>
       {loading ? <LoaderCircle size={14} className="ls-spin" /> : <Scan size={14} />}
-      {loading ? '读取中' : on&&issues?.size ? '异常 '+issues.size+' 份' : placements&&sources.some(s=>placements.has(s.id)) ? '点云 · 临时配准' : '叠加点云'}{input.references?.length ? ' · '+(on?sources.length:0)+'/'+(input.references.length+Number(!!input.file)) : ''}
+      {loading ? '读取中' : on&&issues?.size ? '异常 '+issues.size+' 份' : placements&&sources.some(s=>placements.has(s.id)) ? '点云 · 临时配准' : '叠加点云'}{on&&sources.length ? ' · '+sources.length+' 份' : ''}
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
