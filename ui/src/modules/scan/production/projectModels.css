@@ -121,4 +121,5 @@
 .engineering-menu button:last-child {border-top:1px solid var(--rule)}
 
 .project-content .cloud-name {display:flex;min-width:0}
-.project-content .cloud-name span:last-child {flex:0 1 auto;max-width:74%}
+.project-content .cloud-name span:first-child {flex:0 1 auto;min-width:0}
+.project-content .cloud-name span:last-child {flex:0 0 auto;max-width:calc(100% - 1em)}
