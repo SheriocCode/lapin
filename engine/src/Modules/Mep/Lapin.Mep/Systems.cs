@@ -226,7 +226,9 @@ public static class Systems
         if (defaults != null) attrs["defaults"] = SystemDefaults.For(service).With(defaults).ToJson();
         var system = new Entity(id ?? ctx.NewId(), Class, name is { Length: > 0 } ? name : count == 0 ? Services.Label(service) : $"{Services.Label(service)} {count + 1}", attrs);
         ctx.Add(system);
-        ctx.Relate(Serves, system.Id, Spatial.EnsureBuilding(ctx).Id);
+        // A building can be served by many systems. Relate would replace the previous system's link.
+        var building = Spatial.EnsureBuilding(ctx);
+        ctx.AddRelation(new Relation(ctx.NewId(), Serves, system.Id, [building.Id]));
         return system;
     }
 
