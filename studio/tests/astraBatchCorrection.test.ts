@@ -81,6 +81,98 @@ test('projectTurn corrects only one unsent batch on the active model',async t=>{
     }
   }
   try{
+    for(const kind of [system,batch]){
+      for(const [index,service] of ['gas','hotWater','ColdWater ',' ColdWater','cold_water','CW','unknown','SyntheticProbeTOKEN993','ｃoldWater','gaſ','ColdWater'].entries()){
+        const legal=service==='gas'||service==='hotWater'
+        await t.test(kind+(legal?' accepts canonical service ':' blocks unrelated value ')+
+          (legal?service:index),async()=>{
+          const id=randomUUID(),modelFile=id+'.lapin'
+          const path=store.storage.project!.model(modelFile,true)
+          p.direct=[{id,modelFile,goal:'test',started:1,ended:2,status:'ready',commands:0}]
+          await command(url,'project.new',{plain:true})
+          await command(url,'project.save',{path})
+          const before=await snapshot()
+          const data={id,view:'3d',selection:[],files:[],version:before.version,confirm:true,text:'test'}
+          calls.length=0
+          let reached=false
+          const turn=projectTurn(store,p,data,new AbortController().signal,async o=>{
+            const send=(value:string)=>{
+              const input=kind===batch?edit([make(value)]):{command:system,args:JSON.stringify(make(value).args)}
+              // Tool names are trimmed before dispatch. An inexact name must not bypass the gate.
+              if(service==='ColdWater')input.command+=' '
+              return o.call('lapin_execute',input)
+            }
+            if(legal)await send(service)
+            else{
+              await assert.rejects(send(service),e=>e instanceof Problem&&!e.message.includes(service)&&!e.message.includes('重试'))
+              assert.ok(o.signal?.aborted)
+              await assert.rejects(send('coldWater'))
+            }
+            reached=true
+            return {answer:'ok',threadId:'synthetic'}
+          })
+          if(legal)assert.deepEqual(await turn,{writes:1})
+          else await assert.rejects(turn)
+          assert.ok(reached)
+          assert.deepEqual(calls.map(c=>c.call?.command??c.op),legal?['begin',kind,'doc.commit']:[])
+          assert.doesNotMatch(JSON.stringify(p.dialogue!.at(-1)),/SyntheticProbeTOKEN993/)
+          const after=await snapshot()
+          if(legal)assert.equal(after.nodes.find(n=>n.type==='IfcDistributionSystem')?.props.service,service)
+          else{
+            assert.deepEqual(after.nodes,before.nodes)
+            assert.deepEqual(after.relations,before.relations)
+          }
+        })
+      }
+    }
+    for(const kind of [system,batch])for(const replacement of ['gas','hotWater']){
+      await t.test(kind+' rejects service change to '+replacement,async()=>{
+        const id=randomUUID(),modelFile=id+'.lapin'
+        const path=store.storage.project!.model(modelFile,true)
+        p.direct=[{id,modelFile,goal:'test',started:1,ended:2,status:'ready',commands:0}]
+        await command(url,'project.new',{plain:true})
+        await command(url,'project.save',{path})
+        const before=await snapshot()
+        const level=floor(before.nodes.find(n=>n.type==='IfcBuildingStorey')!.id)
+        const data={id,view:'3d',selection:[],files:[],version:before.version,confirm:true,text:'test'}
+        const prior=replacement==='hotWater'
+        calls.length=0
+        let refused=false
+        const turn=projectTurn(store,p,data,new AbortController().signal,async o=>{
+          const send=(service:string)=>o.call('lapin_execute',kind===batch?edit([level,make(service)]):
+            {command:system,args:JSON.stringify(make(service).args)})
+          if(prior)await o.call('lapin_execute',{command:level.command,args:JSON.stringify(level.args)})
+          await assert.rejects(send('ColdWater'),e=>e instanceof Problem&&e.message.includes('重试一次'))
+          assert.ok(!o.signal?.aborted)
+          await o.call('lapin_catalogue',{filter:system})
+          try{await send(replacement)}catch{
+            refused=true
+            assert.ok(o.signal?.aborted)
+            await assert.rejects(send('coldWater'))
+          }
+          return {answer:'ok',threadId:'synthetic'}
+        })
+        const [outcome]=await Promise.allSettled([turn])
+        const sent=calls.map(c=>c.call?.command??c.op)
+        let after=await snapshot()
+        for(let i=0;i<100&&prior&&refused&&after.nodes.some(n=>n.name==='Edited');i++){
+          await delay(30)
+          after=await snapshot()
+        }
+        const undo=(await history()).undoCount
+        await command(url,'project.save',{path})
+        await command(url,'project.new',{plain:true})
+        await command(url,'project.open',{path})
+        const reopened=await snapshot()
+        const services=reopened.nodes.filter(n=>n.type==='IfcDistributionSystem').map(n=>n.props.service)
+        assert.deepEqual({sent,services,undo,refused,status:outcome.status},
+          {sent:prior?['begin','storey.update']:[],services:[],undo:0,refused:true,status:'rejected'})
+        for(const graph of [after,reopened]){
+          assert.deepEqual(graph.nodes,before.nodes)
+          assert.deepEqual(graph.relations,before.relations)
+        }
+      })
+    }
     for(const scenario of ['direct','correct','single','continue','prior floor','prior system','existing system',
       'abandon','rename','reorder','switch','duplicate','second system','second batch','second refusal',
       'parallel','parallel fix','cancel','disconnect','conflict','sent failure','multiple','unknown','timeout','wrong pair','later damage','direct then batch']){
@@ -135,7 +227,7 @@ test('projectTurn corrects only one unsent batch on the active model',async t=>{
             await assert.rejects(send(rejected),e=>{
               assert.ok(e instanceof Problem)
               assert.deepEqual(batchDetail(e),{stage:'preflight',reason:'service_rejected',step:one?1:2})
-              assert.match(e.message,/未发送.*lapin_catalogue.*重试一次/)
+              assert.match(e.message,/未发送.*lapin_catalogue.*ASCII.*不得更换服务.*重试一次/)
               assert.doesNotMatch(e.message,/Synthetic|ColdWater|Edited/)
               assert.ok(!e.message.includes(level.id))
               return true

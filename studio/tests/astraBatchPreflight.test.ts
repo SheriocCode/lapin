@@ -56,11 +56,13 @@ test('only the verified live service enum rejects a string, only the original un
   const original=edit([floor('F'),bad]),fixed=edit([floor('F'),good])
   const gate=astraPreflight()
   const entry=catalogue.commands.find(x=>x.name===system)!
-  const stale=[{},null,{...catalogue,format:0},{...catalogue,commands:[entry,entry]},
+  const ambiguous={...entry,args:entry.args.map(a=>a.name==='service'?{...a,values:['coldWater','coldwater']}:a)}
+  const stale=[{...catalogue,commands:catalogue.commands.map(c=>c===entry?ambiguous:c)},{},null,{...catalogue,format:0},{...catalogue,commands:[entry,entry]},
     {...catalogue,commands:[{...entry,args:[...entry.args,entry.args[0]]}]},
     {...catalogue,commands:[{...entry,args:entry.args.map(a=>({...a,values:['ColdWater']}))}]}]
   for(const active of stale){
-    assert.equal(await gate.check(original,JSON.parse(original.args),async()=>active,serial),undefined)
+    await assert.rejects(gate.check(original,JSON.parse(original.args),async()=>active,serial),
+      e=>e instanceof Problem&&!/ColdWater|Synthetic|重试/.test(e.message)&&batchDetail(e)===undefined)
   }
   assert.equal(await gate.recheckBatch(undefined,fixed,current,read,serial),false)
   const error=await reject(gate,original)
@@ -77,7 +79,7 @@ test('only the verified live service enum rejects a string, only the original un
     assert.equal(await gate.recheckBatch(error,fixed,current,async()=>state,serial),false)
   }
   for(const call of [original,edit([good]),edit([floor('other'),good]),edit([good,floor('F')]),
-    edit([floor('F'),make('gas','Changed')]),edit([floor('F'),good],{label:'changed'}),
+    edit([floor('F'),make('COLDWATER')]),edit([floor('F'),make('gas')]),edit([floor('F'),make('hotWater')]),edit([floor('F'),make('gas','Changed')]),edit([floor('F'),good],{label:'changed'}),
     {...fixed,args:fixed.args.replace('"id"',String.raw`"i\u0064":"other","id"`)}]){
     assert.equal(await gate.recheckBatch(error,call,current,read,serial),false)
   }

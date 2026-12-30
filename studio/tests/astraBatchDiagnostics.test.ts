@@ -26,7 +26,8 @@ test('direct service correction receives a non-batch preflight hint',async()=>{
     const args={service}
     return gate.check({command:middle.command,args:JSON.stringify(args)},args,async()=>catalogue,()=>true)
   }
-  const refusal=await check(secret)
+  await assert.rejects(check(secret),e=>e instanceof Problem&&!e.message.includes(secret)&&!e.message.includes('重试'))
+  const refusal=await check('ColdWater')
   assert.ok(refusal instanceof Problem)
   assert.match(refusal.message,/未发送/)
   assert.ok(!refusal.message.includes(secret))
