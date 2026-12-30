@@ -35,6 +35,74 @@ public class CommandCatalogueTests
     }
 
     [Fact]
+    public void MepConnectionCatalogue_describes_targets_and_directed_queries()
+    {
+        var f = new MepFixture();
+        var d = new EngineDispatcher(f.Session, PackageFiles.Create());
+        var catalogue = Reply(d, "session.catalogue", [], Caller.Local)["result"]!;
+        JsonNode Entry(string group, string name) =>
+            catalogue[group]!.AsArray().Single(x => (string?)x!["name"] == "mep." + name)!;
+        string Doc(string command, string key) =>
+            (string?)Entry("commands", command)["args"]!.AsArray().Single(x => (string?)x!["name"] == key)!["doc"] ?? "";
+
+        foreach (var target in new[] { Doc("drawRun", "start"), Doc("drawRun", "end"), Doc("connect", "to") })
+            foreach (var field in new[] { "nodeId", "port", "runId", "station", "metres", "at: [x, y]" })
+                Assert.Contains(field, target);
+        Assert.Contains("plan polyline", Doc("connect", "to"));
+        Assert.Contains("same system", Doc("connect", "to"));
+        foreach (var command in new[] { "connect", "disconnect" })
+            Assert.Contains("start", Doc(command, "end"));
+        foreach (var query in new[] { "network", "openPorts" })
+        {
+            var entry = Entry("queries", query);
+            Assert.Contains("all systems", (string?)entry["args"]![0]!["doc"]);
+            Assert.Contains("target", (string?)entry["returns"]);
+        }
+    }
+
+    [Fact]
+    public void MepConnectionCatalogue_contact_join_disconnect_and_branch_match_the_network()
+    {
+        var f = new MepFixture();
+        var s = f.System();
+        var trunk = f.Draw(s, MepFixture.Pts((0, 0), (3, 0), (3, 2)));
+        var source = f.Draw(s, MepFixture.Pts((3, 2), (5, 2)));
+        JsonArray Query(string name) => f.Session.Query("mep." + name, new JsonObject { ["systemId"] = s })!.AsArray();
+        JsonNode Run(string id) => Query("network")[0]!["runs"]!.AsArray().Single(x => (string?)x!["id"] == id)!;
+
+        Assert.Null(Lapin.Mep.Runs.Connection(f.Model, source, "start"));
+        Assert.Null(Run(source)["start"]);
+        Assert.Equal(4, Query("openPorts").Count);
+
+        f.Run("mep.connect", new JsonObject
+        {
+            ["runId"] = source, ["end"] = "start", ["to"] = new JsonObject { ["runId"] = trunk, ["station"] = 5 }
+        });
+        Assert.Equal(trunk, Assert.Single(Lapin.Mep.Runs.Connection(f.Model, source, "start")!.Related));
+        Assert.Equal(trunk, (string?)Run(source)["start"]!["runId"]);
+        Assert.Equal(5, (double)Run(source)["start"]!["station"]!);
+        Assert.Null(Run(trunk)["end"]);
+        var open = Query("openPorts");
+        Assert.Equal(3, open.Count);
+        Assert.Contains(open, x => (string?)x!["id"] == trunk && (string?)x["end"] == "end");
+
+        f.Run("mep.disconnect", new JsonObject { ["runId"] = source, ["end"] = "start" });
+        Assert.Null(Lapin.Mep.Runs.Connection(f.Model, source, "start"));
+        Assert.Equal(4, Query("openPorts").Count);
+
+        var node = f.Node(s, "radiator", 6, 1);
+        var port = (string)Query("network")[0]!["nodes"]![0]!["ports"]![0]!["key"]!;
+        var branch = f.Draw(s, MepFixture.Pts((3, 1), (6, 1)),
+            new JsonObject { ["runId"] = trunk, ["at"] = new JsonArray(4, 1) },
+            new JsonObject { ["nodeId"] = node, ["port"] = port });
+        var result = Run(branch);
+        Assert.Equal(trunk, (string?)result["start"]!["runId"]);
+        Assert.Equal(4, (double)result["start"]!["station"]!);
+        Assert.Equal(node, (string?)result["end"]!["nodeId"]);
+        Assert.Equal(port, (string?)result["end"]!["port"]);
+    }
+
+    [Fact]
     public void Session_catalogue_exposes_system_choices_defaults_and_settings_requirements()
     {
         var f = new MepFixture();

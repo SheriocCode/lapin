@@ -137,8 +137,13 @@ public sealed class MepModule : ILapinModule
         });
 
         // The network of a system (or of all): nodes with their ports and what is on them, runs with their ends.
+        // catalogue description: Inspect directed connections by system. System membership and geometric contact alone do not establish connectivity.
         r.Query("network", (q, a) =>
         {
+            // catalogue systemId: Optional system ID. Omit for all systems.
+            // catalogue returns: Array of systems with nodes and runs. Each node's ports include key, service, flow, at [x, y, z] in metres, taken and run IDs in runs (shared for paired ports).
+            // catalogue returns: Each run has stored plan points in metres and outgoing start and end values: null, {nodeId, port} or {runId, station} (metres along the target plan from its start).
+            // catalogue returns: To find incoming joins, inspect other runs' ends. Even a join at a target endpoint leaves its own outgoing value unchanged.
             var m = q.Model;
             var systems = (string?)a["systemId"] is { } sid ? [Systems.Require(m, sid)] : Systems.All(m).ToList();
             return new JsonArray(systems.Select(s => (JsonNode)new JsonObject
@@ -167,8 +172,12 @@ public sealed class MepModule : ILapinModule
         });
 
         // What is left open: every port of the system's nodes with no run on it (a pair counts as one), and every run end on nothing.
+        // catalogue description: List unused node ports and run ends without outgoing connections. Use mep.network to check incoming joins.
         r.Query("openPorts", (q, a) =>
         {
+            // catalogue systemId: Optional system ID. Omit for all systems.
+            // catalogue returns: Flat array with coordinates in metres. kind=port gives node id, port and at [x, y, z] for unused service ports (pairs counted once, nested devices excluded).
+            // catalogue returns: kind=run gives run id, end (start or end) and stored plan at [x, y]. A target endpoint can still appear when another run connects to it.
             var m = q.Model;
             var systems = (string?)a["systemId"] is { } sid ? [Systems.Require(m, sid)] : Systems.All(m).ToList();
             var o = new JsonArray();
