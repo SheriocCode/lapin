@@ -3,7 +3,7 @@ import { cloudFitKey, deleteCloudFit, lastCloudFit, loadCloudFit, saveCloudFit, 
   type FitRef, type FitScope } from './cloudFitCache'
 import { defaultDistanceRules, validateDistanceRules, type DistanceRules, type DistanceSummary } from './distanceRules'
 import { measureCloud, rebinDistances, type Distances } from './measureCloud'
-import type { FaceSet } from './surfaceDistance'
+import { targetFaces, type FaceSet } from './surfaceDistance'
 import type { Preview } from './cloudOverlay'
 import type { ScanSource } from './types'
 
@@ -12,6 +12,17 @@ export function fitScope({engineeringId,project,path}:{engineeringId?:string;pro
 }
 
 type Target = string[] | null
+export type TargetMode = 'original'|'all'|'selected'
+export const missingTarget='原目标中有构件缺失或无法测量，请重新选择构件或改用整个模型。'
+
+export function fitFaces(...args:Parameters<typeof targetFaces>){
+  const [render,,ids]=args
+  if(ids?.some(id=>!render.has(id)))throw Error(missingTarget)
+  const faces=targetFaces(...args)
+  if(ids&&faces.count!==new Set(ids).size)throw Error(missingTarget)
+  return faces
+}
+
 type Settings = { rules:DistanceRules; coloring:boolean; legendVisible:boolean; collapsed:boolean }
 type Result = {
   target:Target; label:string; input:string; ref?:FitRef
@@ -19,6 +30,7 @@ type Result = {
   summary:DistanceSummary; bands:Map<string,Uint8Array>
 }
 type State = Settings & {
+  original?:Target; mode:TargetMode
   result?:Result; stale?:FitRef; checking:boolean; updating:boolean; done?:number; error?:string
 }
 export type FitContext = {
@@ -44,7 +56,7 @@ const modelKey=({id,model}:FitScope)=>JSON.stringify([id,model])
 
 // One active working model. Keep CPU data across viewport lifetimes, never the scene or model meshes.
 export class CloudFitSession {
-  readonly store=createStore<State>(()=>({...defaults(),checking:false,updating:false}))
+  readonly store=createStore<State>(()=>({...defaults(),mode:'all',checking:false,updating:false}))
   private set=this.store.setState
   private get=this.store.getState
   private attached?:FitContext
@@ -82,10 +94,10 @@ export class CloudFitSession {
       const previous=this.current
       const entry=previous??(this.persistent&&!this.empty?await lastCloudFit(this.scope,signal):null)
       signal.throwIfAborted()
-      if(!entry){this.empty=true;return}
+      if(!entry){this.empty=true;this.set({original:undefined,mode:'all'});return}
       const ref='token' in entry?{...this.scope,input:entry.input,token:entry.token}:entry.ref
       const {target}=entry
-      this.set({stale:ref})
+      this.set({stale:ref,original:target,mode:'original'})
       const {parts,label}=ctx.faces(target)
       // The index and source revision can be unchanged after the tile bytes change.
       // Verify every block before publishing statistics, even when no tile is drawn.
@@ -119,6 +131,16 @@ export class CloudFitSession {
     this.set({done:undefined})
   }
 
+  calculateChoice(ctx:FitContext,selected:string[]){
+    const {mode,original}=this.get()
+    const ids=mode==='original'?original:mode==='selected'?selected:null
+    if(ids===undefined||ids?.length===0){
+      this.set({error:missingTarget})
+      return
+    }
+    return this.calculate(ctx,ids)
+  }
+
   async calculate(ctx:FitContext,target:Target){
     this.attached=ctx
     this.task?.abort()
@@ -140,7 +162,7 @@ export class CloudFitSession {
       signal.throwIfAborted()
       this.current={...measured,label,target:key.target,ref,input:key.input,order}
       this.applied=display
-      this.set({...display,result:this.current,stale:undefined})
+      this.set({...display,result:this.current,stale:undefined,original:key.target,mode:'original'})
     }catch(e){
       if(!signal.aborted)this.set({error:message(e)})
     }finally{
@@ -190,7 +212,7 @@ export class CloudFitSession {
 
   async remove(){
     const {result,stale}=this.get()
-    if(!result&&!stale)return
+    if(!result&&!stale&&this.get().original===undefined)return
     const ref=result?.ref??stale
     const ctx=this.attached
     // Retire the CPU copy immediately. The queued delete belongs to the model,
@@ -213,7 +235,7 @@ export class CloudFitSession {
       deleting.set(key,barrier)
       void barrier.then(()=>{if(deleting.get(key)===barrier)deleting.delete(key)})
     }
-    this.set({checking:true,stale:undefined,error:undefined})
+    this.set({checking:true,stale:undefined,error:undefined,original:undefined,mode:'all'})
     try{
       await deletion
       if(!signal.aborted)this.set({checking:false})

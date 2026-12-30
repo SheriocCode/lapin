@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { placePopover } from '@lapin/shell/framePickerState'
 import { CloudFitColorRules, FitField, FitPercent, FitRange } from './CloudFitColorRules'
 import type { DistanceRules as FitRules, DistanceSummary as FitSummary } from './distanceRules'
+import type { TargetMode } from './cloudFitSession'
 import './cloudFit.css'
 
 export type CloudFitPanelProps = {
@@ -11,8 +12,9 @@ export type CloudFitPanelProps = {
   stations: number
   temporary?: boolean
   selectedCount: number
-  target: 'all' | 'selected'
-  onTargetChange: (target: 'all' | 'selected') => void
+  target: TargetMode
+  original?: string[] | null
+  onTargetChange: (target: TargetMode) => void
   rules: FitRules
   onRulesChange: (rules: FitRules) => void
   result?: { target: string; summary: FitSummary; status: 'saved' | 'session' | 'stale' }
@@ -131,9 +133,13 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
     <div role="tabpanel" id={id + 'body0'} aria-labelledby={id + 0} hidden={tab !== 0}>
       <small>{p.stations} 份已显示点云 · {number(p.total)} 点{p.temporary && ' · 临时配准'}</small>
       <label>对照目标<select value={p.target} disabled={busy}
-        onChange={e => p.onTargetChange(e.target.value === 'all' ? 'all' : 'selected')}>
-        <option value="all">整个模型</option><option value="selected">所选构件（{p.selectedCount}）</option>
+        onChange={e => p.onTargetChange(e.target.value as TargetMode)}>
+        {p.original !== undefined && <option value="original">沿用已算目标</option>}
+        <option value="all">整个模型</option><option value="selected">当前选择（{p.selectedCount}）</option>
       </select></label>
+      {p.target === 'original' && (p.original
+        ? <details><summary>已算构件（{p.original.length}）</summary><small>{p.original.join('、')}</small></details>
+        : <small>已算目标为整个模型</small>)}
       <label className="cf-limit">距离阈值（mm）<FitField label="距离阈值（mm）" value={rules.threshold}
         onValid={s => p.onRulesChange({ ...rules, threshold: Number(s) })}/></label>
       {result && <Statistics result={result} rules={rules} updating={updating}/>}
