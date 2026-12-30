@@ -15,7 +15,7 @@
 | 分辨点云显示密度与实际分析数据 | [点云精度与复核](development/POINT-CLOUD-REVIEW.md) |
 | 恢复点到表面的距离，调整阈值、分段和颜色 | [贴合度分析与着色](development/POINT-CLOUD-REVIEW.md#点云贴合度) |
 | 迁入旧工作区 | [离线迁移](development/MIGRATION.md) |
-| 核对建模质量、实验输入与结论 | [基准记录](../../benchmarks/README.md) |
+| 核对建模质量、实验输入与结论 | [基准记录](../../benchmarks/README.md) · [B4 交付检查](../../benchmarks/README.md#b4-交付检查) |
 | 查询原生脚本入口 | [无窗口调用](../headless-run.md) |
 | 了解旧网页、独立稿件、扫描组或历史审计 | [归档索引](archive/README.md) · [网页开发](../../studio/README.md) |
 

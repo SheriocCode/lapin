@@ -171,6 +171,6 @@ pnpm --filter ui exec vitest run src/i18n/phrasesInCode.test.ts
 
 ## BUG-015
 
-`5eb520824`，槽位 19。第二轮一案的[编辑步骤](../../../studio/server/astraProcess.ts)只有一次 `edit.batch`，首个失败编辑及外层均为 `unknown`，记录未达到截断上限。回滚后重开与空白模型一致。无法确认是否已进入原生批处理、执行了哪些子命令或是否涉及 BUG-012。
+`5eb520824`，槽位 19。第二轮两案的[编辑步骤](../../../studio/server/astraProcess.ts)均只有一次 `edit.batch`。两案首个失败编辑及外层均为 `unknown`，内层中止均为 409，记录未达到截断上限。回滚后重开与各自空白模型一致。无法确认是否已进入原生批处理、执行了哪些子命令或是否涉及 BUG-012。两案外部表现一致，根因可能不同。
 
 合成复测可用 [批处理回滚用例](../../../studio/tests/astraTransactionSafety.test.ts) 先创建有效系统再传非法服务。[原生批处理](../../../engine/src/Platform/Lapin.Platform/CoreModule.cs) 可在报错前发出进度。将同一服务拒绝消息及空错误码传入 [错误分类](../../../studio/server/astraFailure.ts)，直接创建归为 `service_rejected`，批量调用归为 `unknown`。仅证明分类边界。事务和失败分类测试 7 项通过。保留整轮回滚，禁止按错误文案重试。后续诊断需用合成输入区分调用阶段，仅记录经核验的子步骤序号、目录命令名及固定类别，避免记录原始参数或异常。
