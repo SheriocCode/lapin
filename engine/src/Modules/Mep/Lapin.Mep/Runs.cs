@@ -682,15 +682,29 @@ public static partial class Runs
     public static void Register(IModuleRegistry r)
     {
         // A run drawn in plan: points, its own settings (direct: straight from port to port), and what its ends are on ({nodeId, port?} or {runId, station? | at}).
+        // catalogue description: Draw a run. Touching another run or sharing its system creates no connection. Explicit connections can move the built ends and adjacent legs.
+        // catalogue description: For either end, use a compatible port key from mep.network or let the engine choose. On another run in the same system, station measures plan distance from its start.
+        // catalogue description: Without station, the engine projects at (or the new run's corresponding endpoint) onto the specified run.
         r.Command("drawRun", "Draw run", (ctx, a) =>
         {
+            // catalogue points: At least two [x, y] points in metres, from start to end.
+            // catalogue start: Optional first-point connection: {nodeId, port?}, {runId, station} or {runId, at: [x, y]} (metres).
+            // catalogue end: Optional last-point connection: {nodeId, port?}, {runId, station} or {runId, at: [x, y]} (metres).
+            // catalogue returns: {id: string} of the new run. Check its end connections with mep.network.
             var system = Systems.Require(ctx.Model, (string?)a["systemId"]);
             var run = Draw(ctx, system, StoreyFor(ctx.Model, a).Id, a);
             return new JsonObject { ["id"] = run.Id };
         });
 
+        // catalogue description: Set or replace one outgoing connection. The built endpoint and adjacent leg can move. Check mep.network and the resulting geometry.
         r.Command("connect", "Connect run", (ctx, a) =>
         {
+            // catalogue runId: Source run ID.
+            // catalogue end: Source end: start (first point) or end (last point, default).
+            // catalogue to: {nodeId, port?} with a compatible port key from mep.network. Omit port for automatic selection, preferring out or both for start and in or both for end.
+            // catalogue to: Or {runId, station} on another run in the same system. Numeric station measures metres along the target's plan polyline from its start, clamped to the range from zero to full length.
+            // catalogue to: Zero and full length attach at the target's start and end respectively. An interior station makes a branch.
+            // catalogue to: Without station, {runId, at: [x, y]} projects a plan point in metres onto the target. {runId} projects the source end.
             var run = ctx.Model.Get((string?)a["runId"] ?? "") ?? throw new CommandException("Which run?");
             if (!IsRun(run)) throw new CommandException("Not a run.");
             var end = (string?)a["end"] ?? "end";
@@ -698,8 +712,11 @@ public static partial class Runs
             return null;
         });
 
+        // catalogue description: Remove the selected end's outgoing connection. Connections from other runs to this run remain. The built route may change.
         r.Command("disconnect", "Disconnect run", (ctx, a) =>
         {
+            // catalogue runId: Source run ID from mep.network.
+            // catalogue end: Source end: start or end (default).
             var run = ctx.Model.Get((string?)a["runId"] ?? "") ?? throw new CommandException("Which run?");
             Disconnect(ctx, run, (string?)a["end"] ?? "end");
             return null;
