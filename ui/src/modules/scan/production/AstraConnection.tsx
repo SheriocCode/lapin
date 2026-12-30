@@ -23,7 +23,7 @@ export interface AstraConnectionProps {
   busy?: boolean
   modelSource?: 'default' | 'override' | 'unknown'
   mode?: 'text' | 'analysis' | 'edit' | 'rebuild' | 'unknown'
-  lastTask?: { result: 'success' | 'failed' | 'stopped', at: number } | null
+  lastTask?: { result: 'success' | 'failed' | 'stopped', at: number, reason?: string } | null
   lastSuccessAt?: number | null
   onRefresh: () => void
 }
@@ -49,7 +49,7 @@ function account(info?: AstraConnectionInfo | null) {
   if (info?.auth !== 'signed-in') return unknown
   const value = info.maskedAccount ?? ''
   // Only accept an already masked label. Never fall back to raw identity.
-  return /^[\w.-]{0,3}[*•…]+[\w.-]{0,3}(?:@[\w.*•…-]{1,40})?$/.test(value) ? value : unknown
+  return /^[a-zA-Z0-9]\*{3}$/.test(value) ? value : unknown
 }
 
 function diagnostic(info: AstraConnectionProps['info'], checking?: boolean, failed?: boolean) {
@@ -74,7 +74,7 @@ export function AstraConnection(props: AstraConnectionProps) {
   const [status, advice] = diagnostic(info, checking, failed)
   const model = info && /^(?:gpt-|o\d|codex-)[a-z0-9.-]{0,48}$/i.test(info.model) ? info.model : unknown
   const effort = efforts.get(info?.effort ?? '') ?? unknown
-  const version = info?.version?.match(/^(?:codex-cli )?v?(\d{1,5}\.\d{1,5}\.\d{1,5})$/)?.[1]
+  const version = typeof info?.version === 'string' ? info.version.match(/^(?:codex-cli )?v?(\d{1,5}\.\d{1,5}\.\d{1,5})$/)?.[1] : undefined
   const cli = info?.cli === 'found' ? info : null
   const login = cli?.service === 'ready' ? cli : null
   const method = login?.method && ({chatgpt:'ChatGPT',apiKey:'API 密钥',other:'其他'})[login.method]
@@ -106,7 +106,7 @@ export function AstraConnection(props: AstraConnectionProps) {
         <strong role="status">{status}</strong>
         <dl>
           <dt>Codex CLI</dt><dd>{info ? ({found:'已找到',invalid:'验证失败',missing:'未找到'})[info.cli] : unknown}
-            {info && (info.source === 'override' ? ' · 手动指定' : ' · 自动查找')}</dd>
+            {info && (info.source === 'override' ? ' · 手动指定' : info.source === 'auto' ? ' · 自动查找' : ' · 未确认')}</dd>
           <dt>版本</dt><dd>{cli && version ? version : unknown}</dd>
           <dt>app-server · stdio</dt><dd>{cli ? ({ready:'检查通过',failed:'失败',timeout:'超时',unknown})[cli.service] : unknown}</dd>
           <dt>登录</dt><dd>{login?.auth === 'signed-in' ? '已登录 · '+(method ?? unknown) : login?.auth === 'signed-out' ? '未登录' : unknown}</dd>
@@ -114,6 +114,7 @@ export function AstraConnection(props: AstraConnectionProps) {
           <dt>建模引擎</dt><dd>{info ? ({found:'已找到',missing:'未找到',unknown})[info.engine] : unknown}</dd>
           <dt>最近检查</dt><dd>{time(info?.checkedAt)}</dd>
           <dt>本会话上次任务</dt><dd>{lastTask ? ({success:'成功',failed:'失败',stopped:'已停止'})[lastTask.result]+' · '+time(lastTask.at) : unknown}</dd>
+          {lastTask?.result==='failed'&&lastTask.reason&&<><dt>失败原因</dt><dd>{lastTask.reason}</dd></>}
           <dt>本会话最近成功</dt><dd>{time(lastSuccessAt ?? (lastTask?.result === 'success' ? lastTask.at : undefined))}</dd>
           {!settings && <><dt>当前协作模式</dt><dd>{current?.label ?? unknown}</dd></>}
         </dl>

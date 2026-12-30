@@ -14,6 +14,8 @@ import { managedModel } from '../../../app/studioRecent'
 import { ProjectModels } from './ProjectModels'
 import { Projects } from './Workspace'
 import { AttachInputs } from './CommissionInputs'
+import { ConnectionPanel } from './ConnectionPanel'
+import { useTaskHistory, type Tasks } from './connectionState'
 import { AstraChat, BuildAction, useAstraTurn } from './Direct'
 import { AstraChanges, ModelBar } from './AstraWorkspace'
 import { summaryOf, sourcesOf } from './scanSources'
@@ -32,11 +34,12 @@ export default function Controller({children}:{children:ReactNode}) {
   useEffect(watchSelectionTools,[])
   useEffect(watchFloors,[])
   const {state,offline,refresh}=useStudio()
+  const tasks=useTaskHistory(state)
   const [importInto,setImport]=useState<{id:string;manage?:boolean}>()
   const openProjects=(id?:string,manage=false)=>setImport(id===undefined?undefined:{id,manage})
   const {project:p,target,visit,open,pending}=useProjectSession(state)
   if(!state) return offline?<><div className="notice" role="alert">点云服务未连接 <button className="btn" onClick={refresh}>重新连接</button></div>{children}</>:<div className="notice" role="status">正在载入本机项目…</div>
-  return <><Desk visit={visit} switching={!!pending} key={p?.id||'start'} openProjects={openProjects} p={p} state={state} offline={offline} refresh={refresh} initial={target}>
+  return <><Desk tasks={tasks} visit={visit} switching={!!pending} key={p?.id||'start'} openProjects={openProjects} p={p} state={state} offline={offline} refresh={refresh} initial={target}>
     {children}
   </Desk>
     {pending&&<div role="status" className="notice">正在打开 {pending}…</div>}
@@ -49,8 +52,8 @@ export default function Controller({children}:{children:ReactNode}) {
   </>
 }
 
-function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switching}:{
-  visit:Visit;switching:boolean
+function Desk({tasks,p,state,offline,refresh,children,initial,openProjects,visit,switching}:{
+  tasks:Tasks;visit:Visit;switching:boolean
   openProjects:(project:string,manage?:boolean)=>void
   p?:Project;state:StudioState;offline:boolean;refresh:()=>Promise<void>
   children:ReactNode;initial:string
@@ -175,16 +178,17 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
     <span>{p?summaryOf(p):status}</span>
     <SurveyCloud engineeringId={state.engineering?.id} project={p??emptyDisplay}/>
   </div>
-  const canRevise=sameModel&&!!state.directEnabled&&!offline&&!source.direct?.some(x=>!x.ended)
+  const canRevise=sameModel&&!offline&&!source.direct?.some(x=>!x.ended)
   const draftProps=sameModel?{p:source,draft:model,open:showCopy,refresh,goal:notes[path]??'',
     setGoal:(value:string)=>setNotes(s=>({...s,[path]:value}))}:undefined
   const projectChat=p?{p,refresh,goal:commissions[p.id]??'',
     setGoal:(text:string)=>setCommissions(s=>({...s,[p.id]:text}))}:undefined
   const chat=state.engineering&&projectChat?{...projectChat,draft:draftProps?.draft}:draftProps??projectChat
   const cloudProperties=useCloudProperties(state.engineering,displayed??p??emptyDisplay,model?.id,refresh)
-  const turn=useAstraTurn(chat?.p.id,path,chat?.p)
+  const turn=useAstraTurn(tasks,chat?.p.id,path,chat?.p)
   const live=!!draftProps?.draft.modelFile&&!!state.engineering
   const selected=files.length>0
+  const mode=!chat?'unknown':live?'edit':selected||chat.p.direct?.some(d=>!d.ended)?'rebuild':state.engineering?'analysis':'text'
   return <AgentContext.Provider value={{
     cloudProperties,
     bar:sameModel?<ModelBar key={path} p={source} draft={model} engineeringId={state.engineering?.id} engineering={state.engineering?.name}/>:directView?taskBar:modelBar??<SurveyCloud engineeringId={state.engineering?.id} project={p??emptyDisplay}/>,
@@ -202,17 +206,18 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
     </VersionControl>,
     inspectFloor:sameModel&&review3d?id=>inspectFloor(id,true):undefined,
     field:live?(!comparing&&<PlaceOverlay places={turn.places} disabled={turn.steering}/>):sameModel&&<FieldReview key={path} p={source} draft={model} refresh={refresh} propose={canRevise&&draftProps?text=>{draftProps.setGoal([draftProps.goal,text].filter(Boolean).join('\n'));showAstra()}:undefined}/>,
-    astra:chat?<AstraChat key={JSON.stringify([chat.p.id,path])} {...chat} engineering={state.engineering?.id} live={live} turn={turn}
-      disabled={offline||switching||comparing} open={id=>openEditor(id)}
+    astra:<ConnectionPanel mode={mode} busy={!!turn.sending||!!chat?.p.direct?.some(d=>!d.ended)} history={tasks.history}>
+      {blocked=>chat?<AstraChat key={JSON.stringify([chat.p.id,path])} {...chat} engineering={state.engineering?.id} live={live} turn={turn}
+      disabled={blocked||offline||switching||comparing} open={id=>openEditor(id)}
       openInitial={state.engineering?async id=>{
         await refresh()
         await loadEditor(id,undefined,chat.p)
       }:undefined}
       files={files} choose={setFiles}
-      notice={comparing?'退出对照后可继续对话。':draftProps&&!canRevise&&!chat.p.direct?.some(d=>!d.ended)?
-        '未检测到 Codex CLI 或 Lapin 引擎。':undefined}
-      action={selected&&!state.engineering?<BuildAction key={JSON.stringify([files,path])} {...chat} files={files} clear={()=>setFiles([])}
-        enabled={!offline&&!switching&&!comparing}/>:null}/>:unavailable(),
+      notice={comparing?'退出对照后可继续对话。':blocked?'请查看上方连接详情，修复后重新检查。':undefined}
+      action={selected&&!state.engineering?<BuildAction tasks={tasks} key={JSON.stringify([files,path])} {...chat} files={files} clear={()=>setFiles([])}
+        enabled={!blocked&&!offline&&!switching&&!comparing}/>:null}/>:unavailable()}
+    </ConnectionPanel>,
   }}>
     {children}
     <div data-no-i18n className="ls-dialog-host">
