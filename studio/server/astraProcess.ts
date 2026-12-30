@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import catalogue from '../../engine/src/Platform/Lapin.Protocol/catalogue.json' with {type:'json'}
 import { displayText,observeFiles } from './astraEvidence.ts'
 import { record } from './policy.ts'
-import { classifyAstraFailure } from './astraFailure.ts'
+import { batchDetail,classifyAstraFailure } from './astraFailure.ts'
 import type { CloudUsage, AstraStep, AstraMessage, AstraFocus, AstraTarget } from '../../ui/src/modules/scan/production/types.ts'
 
 export type ProcessFrame={cloudView:import('../../ui/src/modules/scan/production/types.ts').CloudViewRequest}|{step:AstraStep}|{traceId:string;ready:boolean}
@@ -106,7 +106,9 @@ export function capture(root:string,draft:string|undefined,emit:ProcessSink){
     const label=typeof method==='string'?displayText(method,120):toolLabels[name]??'Lapin'
     const update=(status:'running'|'done'|'failed',result?:unknown)=>{
       const target=edit&&status==='done'?editTarget(method,args.args,result):undefined
+      const detail=edit&&status==='failed'?batchDetail(result):undefined
       put({kind:'tool',edit,label,status,...(status==='failed'?{failureKind:classifyAstraFailure(result)}:{}),
+        ...(detail?{batchFailure:detail}:{}),
         target:typeof target==='string'&&/^[\w$-]{1,96}$/.test(target)?target:undefined},key)
     }
     update('running')

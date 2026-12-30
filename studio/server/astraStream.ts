@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http'
 import { runCodex } from './codex.ts'
 import { Problem } from './policy.ts'
+import { batchDetail } from './astraFailure.ts'
 
 import { toolLabels,type ProcessSink } from './astraProcess.ts'
 
@@ -47,7 +48,8 @@ export async function streamAstra(res:ServerResponse,signal:AbortSignal,
     emit({done:true})
   }catch(e){
     flush()
-    emit({error:e instanceof Problem?e.message:'Astra 会话中断，请核对当前模型。'})
+    const batchFailure=batchDetail(e)
+    emit({error:e instanceof Problem?e.message:'Astra 会话中断，请核对当前模型。',...(batchFailure?{batchFailure}:{})})
   }finally{
     clearTimeout(timer)
     res.end()
