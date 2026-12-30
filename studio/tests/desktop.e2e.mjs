@@ -218,6 +218,14 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
       astra=await mockAstra(context,round===7)
       page=context.pages()[0] || await context.waitForEvent('page',{timeout:12000})
       const pageErrors=[]
+      page.on('response',response=>{
+        if(response.status()<400)return
+        const path=new URL(response.url()).pathname
+        if(path==='/api/engineering/cloud-fit'||path==='/api/astra/connection')
+          astra.unexpected.push(path+' returned '+response.status())
+        else if(response.status()===409)
+          console.log('Desktop conflict',round,/^\/api\/[a-z-]+(?:\/[a-z-]+)?$/.test(path)?path:'other')
+      })
       page.on('pageerror',e=>{
         pageErrors.push(e.message.slice(0,200))
         console.error((e.stack??e.message).replace(/127\.0\.0\.1:[^/]+/g,'localhost').slice(0,850))
