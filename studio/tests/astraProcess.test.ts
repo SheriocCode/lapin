@@ -10,6 +10,18 @@ import { createProjectDirectory,ProjectDirectory } from '../server/projectDirect
 import { Store,digestFile } from '../server/store.ts'
 import { projectTurn,steerAstra } from '../server/astraTurn.ts'
 
+test('failed tools never use thrown values as targets or diagnostic text',t=>{
+  const root=mkdtempSync(join(tmpdir(),'lapin-failure-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const log=capture(root,undefined,()=>{})
+  log.tool('lapin_execute',{command:'mep.createSystem',args:'{}'})('failed',{id:'fake_secret',failureKind:'fake_secret'})
+  log.tool('lapin_execute',{command:'mep.createSystem',args:'{}'})('done','system')
+  const {steps}=log.finish('failed')
+  assert.ok(!JSON.stringify(steps).includes('fake_secret'))
+  assert.ok(steps[0].kind==='tool'&&steps[0].failureKind==='unknown')
+  assert.ok(steps[1].kind==='tool'&&steps[1].target==='system'&&!('failureKind' in steps[1]))
+})
+
 test('Python outputs, image views and corrections stay ordered, bounded and local across reopen',async t=>{
   const home=realpathSync.native(mkdtempSync(join(tmpdir(),'lapin-process-')))
   const root=join(home,'Sample'),work=join(root,'Workspace')

@@ -261,13 +261,14 @@ export type CloudUsage={
   source:string; total?:number
   report?:{stage:string; input:string; method:CloudMethod; region:string; sampling:string; readPoints:number|null; usedPoints:number|null}
 }
+export type AstraFailure='invalid_arguments'|'service_rejected'|'native_rejected'|'editor_connection'|'editor_timeout'|'transaction_conflict'|'unknown'
 export type AstraStep={index:number;at:number}&(
   |{kind:'message'|'notice';text:string}
   |{kind:'instruction';text:string;targets?:AstraTarget[];places?:AstraPlace[];view?:string;viewId?:string|null}
   |{kind:'cloud';usage:CloudUsage}
   |{kind:'file';file:Evidence}
   |{kind:'command';command:string;output:string;exit?:number;duration?:number;status:'running'|'done'|'failed'|'interrupted'}
-  |{kind:'tool';label:string;target?:string;name?:string;edit:boolean;status:'running'|'done'|'failed'|'interrupted'}
+  |{kind:'tool';label:string;target?:string;name?:string;edit:boolean;status:'running'|'done'|'failed'|'interrupted';failureKind?:AstraFailure}
 )
 export type AstraMessage={places?:AstraPlace[];question:string;answer:string;time:number;edits?:number;trace?:{
   id:string;draft?:string;start:number;status:'done'|'stopped'|'failed';steps:AstraStep[]

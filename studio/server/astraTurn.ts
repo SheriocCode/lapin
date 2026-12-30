@@ -1,10 +1,11 @@
 import { rigid } from '../../ui/src/modules/scan/production/surveyPlacement.ts'
 import { displayText } from './astraEvidence.ts'
-import type { CloudMethod,CloudUsage } from '../../ui/src/modules/scan/production/types.ts'
+import type { AstraFailure,CloudMethod,CloudUsage } from '../../ui/src/modules/scan/production/types.ts'
 import { readScene } from './directReview.ts'
 import { capture,type ProcessSink } from './astraProcess.ts'
 import { join } from 'node:path'
 import { connectAstra } from './astraEditor.ts'
+import { classifyAstraFailure,markFailure } from './astraFailure.ts'
 import { runCodex, type TurnOptions } from './codex.ts'
 import { checkedDirectory,tree } from './projectFiles.ts'
 import { Problem, insist, record, string } from './policy.ts'
@@ -109,6 +110,10 @@ const encode=(data:unknown)=>{
 function matches(value:string,filter:unknown){
   return !filter||value.toLowerCase().includes(String(filter).toLowerCase())
 }
+function toolName(value:unknown){
+  try{return string(value,256)}catch(e){throw markFailure(e,'invalid_arguments')}
+}
+
 export async function projectTurn(store:Store,p:Project,data:Record<string,unknown>,signal:AbortSignal,run=runCodex,emit:ProcessSink=()=>{}){
   const project=store.storage.project
   const draft=p.direct?.find(d=>d.id===data.id&&d.status==='ready')
@@ -139,6 +144,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
   }
   let editor:Awaited<ReturnType<typeof connectAstra>>|undefined
   let queue=Promise.resolve(),failure:unknown,writes=0
+  let failureKind:AstraFailure|undefined
   const turn=new AbortController()
   const stop=AbortSignal.any([turn.signal,signal])
   try{
@@ -146,10 +152,13 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
     const base=head&&draft?{survey:p.id,draft:draft.id,base:head.number,digest:head.digest}:undefined
     const session=editor=path?await connectAstra(path,version,stop,base):undefined
     let restoringCommit=false
-    const verifyHead=()=>insist(head&&p.versions.at(-1)?.digest===head.digest&&p.versions.at(-1)?.number===head.number,'提交基准已变化，请重新核对。',409)
+    const verifyHead=()=>{
+      if(!head||p.versions.at(-1)?.digest!==head.digest||p.versions.at(-1)?.number!==head.number)
+        throw markFailure(new Problem('提交基准已变化，请重新核对。',409),'transaction_conflict')
+    }
     const invoke=async(name:string,a:unknown,edited:(result:unknown)=>void)=>{
       stop.throwIfAborted()
-      insist(record(a),'工具参数无效。')
+      if(!record(a))throw markFailure(new Problem('工具参数无效。'),'invalid_arguments')
       const offset=typeof a.offset==='number'&&a.offset>0?a.offset:0
       if(name==='lapin_files'){
         const files=tree(project.root).filter(f=>matches(f,a.filter))
@@ -200,12 +209,15 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
           Array.isArray(list)?list.filter(item=>matches(item.name??JSON.stringify(item),a.filter)).slice(0,30):undefined]))
         return encode(result)
       }
-      const args=JSON.parse(string(a.args,250000,'参数'))
-      insist(record(args),'命令参数需要 JSON 对象。')
-      if(name==='lapin_query')return encode(await session.query(string(a.name,256),args))
+      let args:unknown
+      try{
+        args=JSON.parse(string(a.args,250000,'参数'))
+        insist(record(args),'命令参数需要 JSON 对象。')
+      }catch(e){throw markFailure(e,'invalid_arguments')}
+      if(name==='lapin_query')return encode(await session.query(toolName(a.name),args))
       if(a.command==='version.restore'){verifyHead();restoringCommit=true}
       insist(name==='lapin_execute','未知工具。')
-      const result=await session.execute(question,string(a.command,256),args)
+      const result=await session.execute(question,toolName(a.command),args)
       edited(result)
       writes++
       return encode({ok:true,result})
@@ -218,10 +230,15 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
           const response=await invoke(key,args,result=>report('done',result))
           if(key!=='lapin_execute')report('done')
           return response
-        }catch(e){report('failed');throw e}
+        }catch(e){report('failed',e);throw e}
       })
       queue=task.then(()=>{},e=>{
-        if(key==='lapin_execute'){failure=e;turn.abort()}
+        if(key==='lapin_execute'){
+          // A queued edit can subsequently reject with AbortError.
+          failureKind??=classifyAstraFailure(e)
+          failure=e
+          turn.abort()
+        }
       })
       return task
     }
@@ -283,7 +300,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
       const trace=log.finish(signal.aborted?'stopped':'failed')
       if(attempted&&store.project(p.id)===p)save(trace,trace.steps.flatMap(s=>s.kind==='message'?[s.text]:[]).join('\n\n'))
     }
-    if(failure)throw new Problem('本轮未保留修改。'+(failure instanceof Problem?failure.message:'原生命令执行失败。'),409)
+    if(failure)throw markFailure(new Problem('本轮未保留修改。'+(failure instanceof Problem?failure.message:'原生命令执行失败。'),409),failureKind??'unknown')
     throw e
   }finally{
     await queue
