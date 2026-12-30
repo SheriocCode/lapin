@@ -22,7 +22,9 @@ export interface AstraConnectionProps {
   failed?: boolean
   busy?: boolean
   modelSource?: 'default' | 'override' | 'unknown'
+  mode?: 'text' | 'analysis' | 'edit' | 'rebuild' | 'unknown'
   lastTask?: { result: 'success' | 'failed' | 'stopped', at: number } | null
+  lastSuccessAt?: number | null
   onRefresh: () => void
 }
 
@@ -31,7 +33,14 @@ const efforts = new Map(Object.entries({
   minimal:'最低', low:'低', medium:'中', high:'高', xhigh:'极高', none:'关闭',
 }))
 
-function time(at?: number) {
+const permissions = [
+  { mode:'text', label:'纯文字对话', scope:'仅讨论对话文字，不能查看工程或编辑模型。' },
+  { mode:'analysis', label:'工程分析', scope:'可读取工程资料，在共享工作区运行脚本、读写文件，不编辑工作模型。' },
+  { mode:'edit', label:'模型编辑', scope:'可分析工程，读取视图、选择和未保存内容，按委托修改当前工作模型。' },
+  { mode:'rebuild', label:'重建模型', scope:'可分析工程和引用的点云，创建或打开工作模型并编辑。' },
+] as const
+
+function time(at?: number | null) {
   if (!at || at < 0 || !Number.isFinite(new Date(at).getTime())) return unknown
   return new Date(at).toLocaleString('zh-CN', { hour12:false })
 }
@@ -59,7 +68,8 @@ function diagnostic(info: AstraConnectionProps['info'], checking?: boolean, fail
 }
 
 export function AstraConnection(props: AstraConnectionProps) {
-  const { checking, failed, busy, lastTask, modelSource, onRefresh } = props
+  const { checking, failed, busy, lastTask, lastSuccessAt, modelSource, mode, onRefresh } = props
+  const current = permissions.find(item=>item.mode === mode)
   const info = checking || failed ? null : props.info
   const [status, advice] = diagnostic(info, checking, failed)
   const model = info && /^(?:gpt-|o\d|codex-)[a-z0-9.-]{0,48}$/i.test(info.model) ? info.model : unknown
@@ -104,6 +114,8 @@ export function AstraConnection(props: AstraConnectionProps) {
           <dt>建模引擎</dt><dd>{info ? ({found:'已找到',missing:'未找到',unknown})[info.engine] : unknown}</dd>
           <dt>最近检查</dt><dd>{time(info?.checkedAt)}</dd>
           <dt>本会话上次任务</dt><dd>{lastTask ? ({success:'成功',failed:'失败',stopped:'已停止'})[lastTask.result]+' · '+time(lastTask.at) : unknown}</dd>
+          <dt>本会话最近成功</dt><dd>{time(lastSuccessAt ?? (lastTask?.result === 'success' ? lastTask.at : undefined))}</dd>
+          {!settings && <><dt>当前协作模式</dt><dd>{current?.label ?? unknown}</dd></>}
         </dl>
         {busy && <p>任务进行中，结束后可重新检查。</p>}
         <p>每轮任务单独启动并关闭本机服务。检查仅在本机进行，不发送工程资料，无法确认远端可用性。</p>
@@ -114,13 +126,13 @@ export function AstraConnection(props: AstraConnectionProps) {
             <dt>模型来源</dt><dd>{modelSource === 'override' ? '启动配置指定' : modelSource === 'default' ? 'Lapin 默认' : unknown}</dd>
             <dt>推理强度</dt><dd>{effort}</dd>
           </dl>
-          <h3>工程权限 · 按协作模式</h3>
-          <dl>
-            <dt>纯文字对话</dt><dd>仅讨论对话文字，不能查看工程或编辑模型。</dd>
-            <dt>工程分析</dt><dd>可读取工程资料，在共享工作区运行脚本、读写文件，未关联工作模型。</dd>
-            <dt>重建与编辑</dt><dd>还可读取视图、选择和未保存内容，按委托修改工作模型。由你保存和提交。</dd>
+          <h3>工程权限 · 当前模式{current ? '为'+current.label : unknown}</h3>
+          <dl className="astra-connection-modes">
+            {permissions.map(item=><div key={item.mode} aria-current={item === current || undefined}>
+              <dt>{item.label}</dt><dd>{item.scope}</dd>
+            </div>)}
           </dl>
-          <p>发送任务会使用账号额度。近期对话、引用和按需读取的工程内容可能发给 Codex。工作区文件会保留。</p>
+          <p>发送任务会使用账号额度。近期对话、引用和按需读取的工程内容可能发给 Codex。工作区文件会保留。由你保存模型和提交版本。</p>
           <h3>诊断建议</h3>
         </>}
         <p>{advice}</p>

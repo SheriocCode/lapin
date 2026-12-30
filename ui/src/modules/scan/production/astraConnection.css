@@ -34,3 +34,7 @@
 .astra-connection-body dt,.astra-connection-body p { color:var(--ink-muted) }
 .astra-connection-body dd { margin:0 }
 .astra-connection-body p { margin:8px 0 0; font-size:12px }
+.astra-connection-body .astra-connection-modes { display:block; margin-inline:-8px }
+.astra-connection-modes>div { display:grid; grid-template-columns:34% 1fr; gap:10px; padding:6px 8px }
+.astra-connection-modes [aria-current] { background:var(--accent-wash); box-shadow:inset 3px 0 var(--accent) }
+.astra-connection-modes [aria-current] dt { color:var(--ink); font-weight:600 }

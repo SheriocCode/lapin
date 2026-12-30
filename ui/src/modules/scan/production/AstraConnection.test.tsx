@@ -45,4 +45,20 @@ describe('AstraConnection', ()=>{
       version:'C:/private',effort:'private error'}})
     expect(html).not.toContain('private')
   })
+
+  it.each([
+    ['text','纯文字对话'], ['analysis','工程分析'], ['edit','模型编辑'], ['rebuild','重建模型'],
+    ['unknown','未确认'], [undefined,'未确认'],
+  ] as const)('only identifies the supplied collaboration mode %s', (mode,label)=>{
+    expect(render({mode,busy:true})).toContain('<dt>当前协作模式</dt><dd>'+label+'</dd>')
+  })
+
+  it('keeps the last success independent of a later failed task and local recheck', ()=>{
+    const at = 1798599000000
+    const when = new Date(at).toLocaleString('zh-CN', {hour12:false})
+    const lastTask = {result:'failed',at:at+60000} as const
+    expect(render({lastTask,lastSuccessAt:at,checking:true})).toContain('<dt>本会话最近成功</dt><dd>'+when+'</dd>')
+    expect(render({lastTask})).toContain('<dt>本会话最近成功</dt><dd>未确认</dd>')
+    expect(render({lastTask:{result:'success',at}})).toContain('<dt>本会话最近成功</dt><dd>'+when+'</dd>')
+  })
 })
