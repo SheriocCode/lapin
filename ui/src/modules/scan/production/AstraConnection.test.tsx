@@ -4,7 +4,7 @@ import { AstraConnection, type AstraConnectionInfo, type AstraConnectionProps } 
 
 const info: AstraConnectionInfo = {
   cli:'found', source:'auto', version:'0.123.0', service:'ready', auth:'signed-in',
-  method:'chatgpt', maskedAccount:'a***@example.test', checkedAt:1800000000000,
+  method:'chatgpt', maskedAccount:'a***', checkedAt:1800000000000,
   model:'gpt-6.3-astra', effort:'high', engine:'found',
 }
 function render(props: Partial<AstraConnectionProps> = {}) {
@@ -16,7 +16,7 @@ describe('AstraConnection', ()=>{
     const onRefresh = vi.fn()
     const html = render({onRefresh,lastTask:{result:'failed',at:1800000000000}})
     expect(onRefresh).not.toHaveBeenCalled()
-    for (const label of ['自动查找','0.123.0','app-server · stdio','ChatGPT','a***@example.test',
+    for (const label of ['自动查找','0.123.0','app-server · stdio','ChatGPT','a***',
       '本机 Codex 已登录','gpt-6.3-astra','推理 高','失败 · 2027','无法确认远端可用性']) expect(html).toContain(label)
     expect(html).not.toContain('已连接')
   })

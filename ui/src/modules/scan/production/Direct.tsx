@@ -4,6 +4,7 @@ import { useUi } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
 import { Box, Crosshair, X, Paperclip, ArrowUp, LoaderCircle, Square, WandSparkles } from 'lucide-react'
 import { currentDirectCopy } from '../workCopy'
+import { taskFailure, type Tasks } from './connectionState'
 import { sendAstra, type Update } from './astraStream'
 import { useAstraPlaces,PlaceList,placeRequest } from './AstraPlaces'
 import { AstraProcess,TurnFooter,safeMessage } from './AstraProcess'
@@ -21,7 +22,7 @@ export const directLabels: Record<DirectDraft['status'],string>={
 
 type Input={p:Project;goal:string;setGoal:(value:string)=>void;refresh:()=>Promise<void>}
 
-export function BuildAction({p,goal,setGoal,refresh,enabled,files,clear}:Input&{files:string[];clear:()=>void;enabled:boolean}){
+export function BuildAction({tasks,p,goal,setGoal,refresh,enabled,files,clear}:Input&{tasks:Tasks;files:string[];clear:()=>void;enabled:boolean}){
   const [pending,setPending]=useState(false)
   const [error,setError]=useState('')
   const request=useRef<AbortController|undefined>(undefined)
@@ -35,12 +36,17 @@ export function BuildAction({p,goal,setGoal,refresh,enabled,files,clear}:Input&{
     try{
       const inputSet=await reconstructionInputs(p,files,controller.signal)
       controller.signal.throwIfAborted()
-      await api('direct/start',{project:p.id,goal:goal.trim(),confirm:true,inputSet},controller.signal)
+      const {id}=await api<{id:string}>('direct/start',{project:p.id,goal:goal.trim(),confirm:true,inputSet},controller.signal)
+      tasks.track({project:p.id,id})
       if(currentGoal.current===goal)setGoal('')
       clear()
       await refresh()
     }catch(e){
-      if(!controller.signal.aborted)setError((e as Error).message)
+      if(!controller.signal.aborted){
+        const reason=taskFailure(e)
+        setError(reason)
+        tasks.finish('failed',reason)
+      }
     }finally{request.current=undefined;setPending(false)}
   }
   return <>
@@ -65,7 +71,7 @@ const emptyProgress={text:'',activity:'',start:0,actions:0,steps:[] as AstraStep
 
 // A turn belongs to the open document. Switching to Properties must not
 // terminate it or lose the Stop action when the chat is mounted again.
-export function useAstraTurn(project?:string,path?:string|null,base?:Project){
+export function useAstraTurn(tasks:Tasks,project?:string,path?:string|null,base?:Project){
   const request=useRef<AbortController|undefined>(undefined)
   const places=useAstraPlaces(project,path)
   const [sentPlaces,setSentPlaces]=useState<AstraFocus['places']>()
@@ -108,13 +114,18 @@ export function useAstraTurn(project?:string,path?:string|null,base?:Project){
           return {...prev,text:'delta' in frame?prev.text+frame.delta:frame.text,activity:'正在回复'}
         })
       })
-      if(request.current===controller)setProgress(emptyProgress)
+      if(request.current===controller){
+        tasks.finish(controller.signal.aborted?'stopped':'success')
+        setProgress(emptyProgress)
+      }
     }catch(e){
       if(request.current===controller){
         const stopped=controller.signal.aborted
         if(places.items.length)places.restore(places.items)
         setProgress(prev=>({...prev,activity:stopped?'已停止':'未完成'}))
-        setError(stopped?'本轮已停止。':(e as Error).message)
+        const reason=stopped?undefined:taskFailure(e)
+        tasks.finish(stopped?'stopped':'failed',reason)
+        setError(reason??'本轮已停止。')
       }
     }
     finally{if(request.current===controller){request.current=undefined;setSending('');setSentPlaces(undefined)}}
@@ -127,7 +138,7 @@ export function useAstraTurn(project?:string,path?:string|null,base?:Project){
       await api('direct/steer',{project,ticket:progress.traceId,text,...focus},controller.signal)
       if(request.current===controller){setExtra('');places.clear()}
     }catch(e){
-      if(request.current===controller&&!controller.signal.aborted)setError((e as Error).message)
+      if(request.current===controller&&!controller.signal.aborted)setError(taskFailure(e))
     }finally{setSteering(false)}
   }
   return {places,sentPlaces,sending,error,setError,progress,send,opening,steer,steering,extra,setExtra,stop:()=>request.current?.abort()}
@@ -173,7 +184,7 @@ export function AstraChat({p,goal,setGoal,refresh,action,open,notice,files,choos
   const canSend=!disabled&&!active&&!!message
   const history=[
     ...(p.direct??[]).filter(d=>!d.checkpoint&&(!d.imported||d.localDelivery)).map(d=>({
-      id:d.id,time:d.started,question:d.goal,answer:d.message||directLabels[d.status],task:d,places:undefined,edits:undefined,trace:undefined
+      id:d.id,time:d.started,question:d.goal,answer:d.status==='failed'?taskFailure(new Error(d.message)):d.message||directLabels[d.status],task:d,places:undefined,edits:undefined,trace:undefined
     })),
     ...(p.dialogue??[]).map((m,i)=>({...m,id:'chat-'+i,task:undefined}))
   ].sort((a,b)=>a.time-b.time)
@@ -208,7 +219,7 @@ export function AstraChat({p,goal,setGoal,refresh,action,open,notice,files,choos
       signal.throwIfAborted()
       if(openInitial||live)choose([])
       setGoal('')
-      await refresh()
+      void refresh()
     })
   }
   return <section className="ls-panel astra-chat">
@@ -243,7 +254,7 @@ export function AstraChat({p,goal,setGoal,refresh,action,open,notice,files,choos
           {task.commands>0&&<span>已执行 {task.commands} 条命令</span>}<Elapsed start={task.started}/>
         </div>}
         {!trace&&!!edits&&<small>本轮执行了 {edits} 条编辑命令 · 可整轮撤销</small>}
-        {task&&!task.ended&&<button className="ls-btn" onClick={()=>void api('direct/cancel',{project:p.id,id}).catch(e=>setError(e.message))}><Square/>停止建模</button>}
+        {task&&!task.ended&&<button className="ls-btn" onClick={()=>void api('direct/cancel',{project:p.id,id}).catch(e=>setError(taskFailure(e)))}><Square/>停止建模</button>}
         {task?.status==='failed'&&<Recovery p={p} draft={task} refresh={refresh} show={open}/>}
       </article>)}
       {!archived&&(sending||error&&(progress.text||progress.steps.length>0))&&<article className="astra-live">
