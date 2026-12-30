@@ -1,22 +1,7 @@
 import { useId, useState } from 'react'
 import { Eye, EyeOff, Minus, Plus } from 'lucide-react'
 
-export type FitRules = {
-  threshold: number
-  stops: number[]
-  colors: string[]
-  visible: boolean[]
-  onlyAbove: boolean
-}
-
-export type FitSummary = {
-  count: number
-  mean: number
-  median: number
-  p95: number
-  bins: number[]
-  within: number
-}
+import { defaultDistanceRules, type DistanceRules as FitRules, type DistanceSummary as FitSummary } from './distanceRules'
 
 type Props = {
   rules: FitRules
@@ -67,9 +52,9 @@ export function FitField({ label, value, min = 0, max = Infinity, onValid }: Fie
 }
 
 function preset(name: string, threshold: number): FitRules {
-  const stops = name === 'engineering' ? [15, 30, 60, 150] : [threshold]
-  const colors = name === 'engineering' ? ['#26B9A5', '#93D451', '#FFD048', '#FF8838', '#F04255']
-    : [name === 'check' ? '#26B9A5' : '#8995A5', '#F04255']
+  if (name === 'engineering') return { ...defaultDistanceRules(), threshold }
+  const stops = [threshold]
+  const colors = [name === 'check' ? '#26B9A5' : '#8995A5', '#F04255']
   return { threshold, stops, colors, visible: colors.map(() => true), onlyAbove: false }
 }
 

@@ -1,8 +1,7 @@
 import type { Density, DetailState, DetailRect } from './cloudDensity'
 import { studioFetch } from '../../../engine/studio'
 import { create } from 'zustand';
-import type { FitColors } from './measureCloud';
-import { paintBands } from './surfaceDistance';
+import { paintBands, type DistanceRules } from './distanceRules';
 import { Box3, BufferAttribute, Vector3, type Scene } from 'three';
 import type { SessionState } from '@lapin/engine/session';
 import { decodeCloud, SurveyPoints, type Cloud, type Display } from './viewer/cloud';
@@ -20,6 +19,32 @@ export function visibleSources(project: Project, layers?: Layers) {
 export type Preview = { project: string; path: string | null; cloud: Cloud | Stream };
 export type Appearance = Pick<Display, 'size' | 'color' | 'opacity'> & { through: boolean };
 
+export type FitPaint = {
+  session?: import('./cloudFitSession').CloudFitSession
+  cloud: Preview['cloud']
+  rules: DistanceRules
+  bands: Map<string,Uint8Array>
+  distances: Map<string,Float32Array>
+  order: Map<string,string>
+  mismatch: () => void
+}
+
+// Index the original vertices so rendering and picking see exactly the same subset.
+export function paintBlock(fit:FitPaint,key:string,stride:3|4,order?:string) {
+  const {rules}=fit, bands=fit.bands.get(key), mm=fit.distances.get(key)
+  if(!bands||!mm||mm.length!==bands.length||(stride===3&&(!order||fit.order.get(key)!==order))){
+    queueMicrotask(()=>{if(useCloudOverlay.getState().fit===fit)fit.mismatch()})
+    return
+  }
+  const rgb=paintBands(bands,stride,rules.colors)
+  if(!rules.onlyAbove&&rules.visible.every(Boolean))return {rgb}
+  const indices=new Uint32Array(mm.length)
+  let n=0
+  for(let i=0;i<mm.length;i++)
+    if(rules.visible[bands[i]]&&(!rules.onlyAbove||mm[i]>rules.threshold))indices[n++]=i
+  return {rgb,index:indices.subarray(0,n)}
+}
+
 export const useCloudOverlay = create<{
   temporary?:{project:string;draft?:string;matrices:Map<string,{preview?:string;matrix:number[]}>};
   results?: {project:string; items:ScanSource[]};
@@ -35,7 +60,7 @@ export const useCloudOverlay = create<{
   drawn?: number;
   issues?: ReadonlyMap<string,'sample'|'missing'>;
   preview?: Preview;
-  fit?: FitColors;
+  fit?: FitPaint;
   style: Appearance;
 }>(() => ({
   density: 'auto', limit: 300,
@@ -168,14 +193,17 @@ export function mountPreview(scene: Scene, cloud: Cloud, ratio: number, invalida
   const bounds = standalone && new Box3(new Vector3(x, y, z), new Vector3(x1, y1, z1));
   if (bounds) scene.userData.lapinSurveyFit = bounds;
   const original = object.geometry.getAttribute('scanColor');
-  let painted: Uint8Array | undefined;
+  let painted: FitPaint | undefined;
+  let index: BufferAttribute | null = null;
   const update = ({ through, ...style }: Appearance) => {
     const {fit}=useCloudOverlay.getState();
-    const bands=fit?.cloud===cloud ? fit.bands.get('preview') : undefined;
-    if (bands!==painted) {
+    const next=fit?.cloud===cloud ? fit : undefined;
+    if (next!==painted) {
+      const paint=next&&paintBlock(next,'preview',4);
       object.geometry.dispose();
-      object.geometry.setAttribute('scanColor',bands ? new BufferAttribute(paintBands(bands,4),4,true) : original);
-      painted=bands;
+      object.geometry.setAttribute('scanColor',paint ? new BufferAttribute(paint.rgb,4,true) : original);
+      index=paint?.index ? new BufferAttribute(paint.index,1) : null;
+      painted=next;
     }
     if (painted) style.color='rgb';
     object.material.depthTest = !through;
@@ -183,6 +211,7 @@ export function mountPreview(scene: Scene, cloud: Cloud, ratio: number, invalida
     // the scan and the model; dense bounds drive framing and the colour ramp.
     points.style({ ...style, mode: 'overlay', scope: 'all', ceiling: null, grid: false, showIssues: false },
       [-Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity], ratio, false, cloud.dense);
+    object.geometry.setIndex(index);
     invalidate();
   };
   update(useCloudOverlay.getState().style);

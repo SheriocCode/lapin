@@ -206,7 +206,7 @@ export class SurveyPoints {
 
   dispose() {
     // Dispose the index even when the last frame drew at full resolution.
-    this.object.geometry.setIndex(this.sparse);
+    if (!this.object.geometry.index) this.object.geometry.setIndex(this.sparse);
     this.object.geometry.dispose();
     this.object.material.dispose();
   }

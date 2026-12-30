@@ -1,4 +1,4 @@
-import { defaultDistanceRules, type DistanceRules, type DistanceSummary, type DistanceStats } from './distanceRules'
+import { type DistanceRules, type DistanceSummary, type DistanceStats } from './distanceRules'
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
 import { placedPoints } from '@lapin/engine/instances'
@@ -13,7 +13,7 @@ export function targetFaces(render: ReadonlyMap<string,RenderItem>, meshes: Read
   const targets = ids && new Set(ids)
   if (targets && !targets.size) throw Error('请先在三维中选择构件。')
   let count = 0
-  for (const [id, item] of render) {
+  for (const [id, item] of [...render].sort(([a],[b])=>a<b?-1:a>b?1:0)) {
     if ((targets && !targets.has(id)) || skip.has(item.type)) continue
     const instance=item.instance
     const mesh=instance && meshes.get(instance.mesh)
@@ -28,9 +28,6 @@ export function targetFaces(render: ReadonlyMap<string,RenderItem>, meshes: Read
   return {parts, count}
 }
 
-// Temporary exports for CloudFit and the viewport until they consume rules directly.
-export { paintBands, type DistanceSummary } from './distanceRules'
-export const palette=defaultDistanceRules().colors.map(hex=>parseInt(hex.slice(1),16))
 
 // BVH construction can reorder indices. Only the worker's private copy may change.
 function surface(parts: FaceSet[]) {

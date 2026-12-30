@@ -1,12 +1,11 @@
 import { studioFetch } from '../../../engine/studio'
 import { Box3, Vector3, type Camera, type Scene } from 'three'
-import { paintBands } from './surfaceDistance'
 import { densityPolicy, detailFrustum, insideCut } from './cloudDensity'
 import { useClip3d } from '@lapin/viewport/section3d'
 import { pointBudget, PointCloudLayer, type Tile, type Hierarchy, type NodeRow } from '@lapin/viewport/pointClouds3d'
 import type { DisplayQuality, LodCamera } from '@lapin/viewport/lod'
 import { checkDirectPath } from '../workCopy'
-import { readLayers, readSamples, useCloudOverlay } from './cloudOverlay'
+import { paintBlock, readLayers, readSamples, useCloudOverlay } from './cloudOverlay'
 import { placedBox, placePoints, type Placements } from './surveyPlacement'
 import type { ScanSource } from './types'
 
@@ -99,7 +98,7 @@ export async function readDisplay(project:string,draft:string|undefined,sources:
     while(next<sources.length){
       signal.throwIfAborted()
       const i=next++,source=sources[i],placement=placements?.get(source.id)
-      const rev=[source.id,source.previewId??source.revision,placement?.join(':')].join('/')
+      const rev=JSON.stringify([source.id,source.previewId,source.revision,source.bytes,source.output,source.scan,placement])
       const station={source,placement,rev,limit:Math.floor(2_000_000/sources.length)}
       const cached=previous?.resources.get(source.id)
       if(source.tilesMissing){rows[i]=sampled(station);continue}
@@ -123,11 +122,17 @@ async function fetchTiles(r:Resource,names:string[],signal:AbortSignal) {
   const res=await request(url+'?nodes='+names.join(','),signal)
   const data=await res.arrayBuffer()
   signal.throwIfAborted()
-  return unpack(r.source.id,names,data,index,counts,r.placement)
+  const tiles=unpack(r.source.id,names,data,index,counts,r.placement)
+  await Promise.all(tiles.map(async tile=>{
+    const digest=await crypto.subtle.digest('SHA-256',tile.positions.buffer as ArrayBuffer)
+    tile.order=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+  }))
+  signal.throwIfAborted()
+  return tiles
 }
 
 // Walk every indexed node exactly once, independently of camera and display LOD.
-export async function* surveyBatches(stream:Stream,signal:AbortSignal) {
+export async function* surveyBatches(stream:Stream,signal:AbortSignal,order?:Map<string,string>) {
   const snapshot=stream.resources
   for(const r of snapshot.values()){
     if(!r.tiles||r.missing)throw Error('需要完整的点云索引，请在工程设置中重建异常项。')
@@ -149,7 +154,9 @@ export async function* surveyBatches(stream:Stream,signal:AbortSignal) {
         const start=offset
         xyz.set(tile.positions,start)
         offset+=tile.positions.length
-        return {key:tile.link+'/'+tile.name,start:start/3,end:offset/3}
+        const key=tile.link+'/'+tile.name
+        order?.set(key,tile.order!)
+        return {key,start:start/3,end:offset/3}
       })
       yield {xyz,ranges}
     }
@@ -198,15 +205,12 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
     useCloudOverlay.setState({issues})
     styleLayer()
   }
-  const tints=new Map<string,(name:string)=>Uint8Array|undefined>()
+  const tints=new Map<string,(name:string,order?:string)=>ReturnType<typeof paintBlock>>()
   const styleLayer=()=>{
     const {style,fit}=useCloudOverlay.getState()
     const painting=fit?.cloud===stream
     if(painting)for(const id of stream.resources.keys()){
-      if(!tints.has(id))tints.set(id,name=>{
-        const bands=fit.bands.get(id+'/'+name)
-        return bands&&paintBands(bands,3)
-      })
+      if(!tints.has(id))tints.set(id,(name,order)=>paintBlock(fit,id+'/'+name,3,order))
     }
     layer.sync([...stream.resources.values()].filter(r=>!r.missing).map(({source,rev})=>({
       id:source.id,rev,shown:true,halftone:false,hiddenClasses:[],pointSize:style.size,

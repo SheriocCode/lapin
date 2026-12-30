@@ -1,3 +1,4 @@
+import { defaultDistanceRules } from './distanceRules'
 import { describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Scene, type Points } from 'three'
 import { useCloudOverlay } from './cloudOverlay'
@@ -107,13 +108,33 @@ it('keeps other stations drawn when a tile fails and replaces only the failed le
     await vi.waitFor(()=>{step();expect(useCloudOverlay.getState().drawn).toBe(6)})
     expect(scene.getObjectByName('point-cloud:aa')!.children[0]).toBe(original)
     expect(useCloudOverlay.getState().issues?.size).toBe(0)
-    const batches=[]
-    for await(const batch of surveyBatches(layer,new AbortController().signal))batches.push(batch)
+    const batches=[],order=new Map<string,string>()
+    for await(const batch of surveyBatches(layer,new AbortController().signal,order))batches.push(batch)
     expect(batches.flatMap(b=>b.ranges.map(r=>r.key))).toEqual(['aa/r','bb/r','cc/r'])
-    useCloudOverlay.setState({fit:{cloud:layer,bands:new Map(batches.map(b=>[b.ranges[0].key,new Uint8Array([0,4])]))}})
+    useCloudOverlay.setState({fit:{cloud:layer,rules:defaultDistanceRules(),order,mismatch:vi.fn(),distances:new Map(batches.map(b=>[b.ranges[0].key,Float32Array.of(5,200)])),bands:new Map(batches.map(b=>[b.ranges[0].key,new Uint8Array([0,4])]))}})
     expect([...geometry.getAttribute('rgb').array]).toEqual([38,185,165,240,66,85])
+    const fit=useCloudOverlay.getState().fit!
+    const rules={...fit.rules,onlyAbove:true,threshold:5,colors:fit.rules.colors.map(()=>'#123456')}
+    useCloudOverlay.setState({fit:{...fit,rules}})
+    expect([...geometry.index!.array]).toEqual([1])
+    expect([...geometry.getAttribute('rgb').array]).toEqual([18,52,86,18,52,86])
     useCloudOverlay.setState({fit:undefined})
     expect(geometry.getAttribute('rgb')).toBe(sourceRGB)
+    useCloudOverlay.setState({fit:{...fit,rules}})
+    dispose()
+    useCloudOverlay.setState({drawn:undefined})
+    dispose=mountStream(scene,null,layer,true,vi.fn())
+    await vi.waitFor(()=>{step();expect(scene.getObjectByName('point-cloud:aa')?.children[0]).toBeDefined()})
+    const late=(scene.getObjectByName('point-cloud:aa')!.children[0] as Points).geometry
+    expect([...late.index!.array]).toEqual([1])
+    useCloudOverlay.setState({fit:{...fit,rules:{...rules,visible:[true,true,true,true,false]}}})
+    expect(late.index?.count).toBe(0)
+    useCloudOverlay.setState({fit:{...fit,order:new Map()}})
+    await Promise.resolve()
+    expect(fit.mismatch).toHaveBeenCalled()
+    expect(late.index).toBeNull()
+    useCloudOverlay.setState({fit:undefined})
+    expect([...late.getAttribute('rgb').array]).toEqual([0,0,0,0,0,0])
   }finally{
     dispose?.()
     useCloudOverlay.setState({fit:undefined,issues:undefined,detail:undefined,drawn:undefined})

@@ -1,139 +1,117 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChartNoAxesColumn } from 'lucide-react'
+import { useStore } from 'zustand'
+import { ChartNoAxesColumn, Eye, EyeOff } from 'lucide-react'
 import { useUi } from '@lapin/app/store'
 import { useSession } from '@lapin/engine/session'
-import { placePopover } from '@lapin/shell/framePickerState'
 import { usePair } from './revisionView'
 import { useCloudOverlay, type Preview } from './cloudOverlay'
-import { measureCloud } from './measureCloud'
-import { palette, targetFaces, type DistanceSummary } from './surfaceDistance'
+import { CloudFitSession, fitScope, type FitContext } from './cloudFitSession'
+import { CloudFitPanel } from './CloudFitPanel'
+import { CloudFitLegend } from './CloudFitLegend'
+import { targetFaces } from './surfaceDistance'
+import type { ScanSource } from './types'
+import type { Placements } from './surveyPlacement'
 
-type Props={cloud:Preview['cloud'];total:number;stations:number;temporary:boolean}
-const number=(n:number)=>n.toLocaleString('zh-CN')
-const pct=(n:number,total:number)=>(100*n/total).toFixed(1)+'%'
-const fraction=(s:DistanceSummary)=>pct(s.bins[0]+s.bins[1],s.count)
+type Props={
+  cloud:Preview['cloud']; total:number; sources:ScanSource[]; placements?:Placements
+  project:string; engineeringId?:string; path:string; generation:string
+}
 
-export function CloudFit({cloud,total,stations,temporary}:Props) {
-  const [open,setOpen]=useState(false)
-  const [local,setLocal]=useState(false)
-  const [threshold,setThreshold]=useState('30')
-  const limit=Number(threshold)
-  const [done,setDone]=useState<number>()
-  const [result,setResult]=useState<{summary:DistanceSummary;target:string}>()
-  const [error,setError]=useState('')
+let active:CloudFitSession|undefined
+let stopWatching:(()=>void)|undefined
+
+export function CloudFit(props:Props){
+  const {cloud,total,generation,engineeringId,project}=props
+  const [session]=useState(()=>{
+    const scope=fitScope(props)
+    return active&&active.scope.id===scope.id&&active.scope.model===scope.model&&active.persistent===!!engineeringId
+      ?active:new CloudFitSession(scope,!!engineeringId)
+  })
+  const state=useStore(session.store)
+  const {result,checking,done,updating,rules,coloring,legendVisible}=state
   const anchor=useRef<HTMLButtonElement>(null)
-  const panel=useRef<HTMLDivElement>(null)
-  const task=useRef<AbortController | null>(null)
-  const render=useSession(s=>s.render)
-  const compare=usePair(s=>!!s.pair)
+  const [open,setOpen]=useState(false)
+  const close=useCallback(()=>setOpen(false),[])
+  const [target,setTarget]=useState<'all'|'selected'>('all')
   const selected=useUi(s=>s.selected).filter(id=>!id.includes('#'))
-  const selection=local?selected.join(','):''
+  const render=useSession(s=>s.render)
+  const meshes=useSession(s=>s.meshes)
+  const compare=usePair(s=>!!s.pair)
   const issues=useCloudOverlay(s=>s.issues?.size??0)
-  const busy=done!==undefined
-  const clear=()=>{
-    task.current?.abort()
-    task.current=null
-    useCloudOverlay.setState({fit:undefined})
-    setDone(undefined)
-    setResult(undefined)
-    setError('')
-  }
-  useLayoutEffect(()=>{
-    clear()
-    return ()=>{
-      task.current?.abort()
-      if(useCloudOverlay.getState().fit?.cloud===cloud)useCloudOverlay.setState({fit:undefined})
-    }
-  },[render,cloud,selection,issues,compare,local])
-  useLayoutEffect(()=>{
-    const el=panel.current, button=anchor.current
-    if(!open||!el||!button)return
-    const place=()=>{
-      const at=placePopover(button.getBoundingClientRect(),{w:el.offsetWidth,h:el.offsetHeight},{w:innerWidth,h:innerHeight})
-      el.style.left=at.left+'px'
-      el.style.top=at.top+'px'
-    }
-    const outside=(e:PointerEvent)=>{
-      if(!el.contains(e.target as Node)&&!button.contains(e.target as Node))setOpen(false)
-    }
-    const key=(e:KeyboardEvent)=>{
-      if(e.key==='Escape'){e.stopPropagation();setOpen(false);button.focus()}
-    }
-    const observer=new ResizeObserver(place)
-    observer.observe(el)
-    place()
-    window.addEventListener('pointerdown',outside,true)
-    window.addEventListener('keydown',key,true)
-    window.addEventListener('resize',place)
-    return ()=>{
-      observer.disconnect()
-      window.removeEventListener('pointerdown',outside,true)
-      window.removeEventListener('keydown',key,true)
-      window.removeEventListener('resize',place)
-    }
-  },[open])
-
-  const run=async()=>{
-    clear()
-    const controller=new AbortController()
-    task.current=controller
-    const {signal}=controller
-    try{
-      const {meshes,nodes}=useSession.getState()
-      const {parts,count}=targetFaces(render,meshes,local?selected:undefined)
-      const target=local&&selected.length===1?nodes.get(selected[0])?.name||selected[0]:
-        (local?'所选':'整模')+' · '+number(count)+' 个实体'
-      setDone(0)
-      const {summary,colors}=await measureCloud(cloud,parts,total,limit,signal,setDone)
-      if(signal.aborted||useSession.getState().render!==render)return
-      setResult({summary,target})
-      useCloudOverlay.setState({fit:colors})
-    }catch(e){
-      if(!signal.aborted)setError(e instanceof Error?e.message:'计算失败。')
-    }finally{
-      if(!signal.aborted){setDone(undefined);task.current=null}
-    }
-  }
   const reason=compare?'请退出版本对照后再计算。':issues?'请先修复异常索引，或隐藏异常点云。':
-    !render.size?'当前模型没有实体。':local&&!selected.length?'请在三维中选择构件。':
-    !Number.isFinite(limit)||limit<=0?'请输入大于零的阈值。':''
+    !render.size?'当前模型没有实体。':''
+  // The keyed parent remounts on source identity, registration or generation changes.
+  const [sources]=useState(()=>props.sources.map(source=>({source,placement:props.placements?.get(source.id)})))
+  const ctx=useMemo<FitContext>(()=>({
+    cloud,total,sources,generation:JSON.stringify([project,generation]),
+    faces:ids=>{
+      const {parts,count}=targetFaces(render,meshes,ids??undefined)
+      const label=ids?.length===1?useSession.getState().nodes.get(ids[0])?.name||ids[0]:
+        (ids?'所选':'整模')+' · '+count.toLocaleString('zh-CN')+' 个实体'
+      return {parts,label}
+    }
+  }),[cloud,total,sources,project,generation,render,meshes])
+  useLayoutEffect(()=>{
+    active=session
+    // Subscribe after module initialization. Reopening a document must recheck disk inputs.
+    stopWatching??=useSession.subscribe((s,prev)=>{
+      if(s.doc?.path!==prev.doc?.path){
+        active?.detach()
+        active=undefined
+        stopWatching?.()
+        stopWatching=undefined
+      }
+    })
+    if(!compare&&!issues)void session.attach(ctx)
+    else session.detach()
+    return session.detach
+  },[session,ctx,compare,issues])
+  const painted=!!result&&coloring&&!checking&&!updating&&!reason
+  useLayoutEffect(()=>()=>{
+    if(useCloudOverlay.getState().fit?.cloud===cloud)useCloudOverlay.setState({fit:undefined})
+  },[cloud])
+  useLayoutEffect(()=>{
+    if(!painted||!result){
+      if(useCloudOverlay.getState().fit?.cloud===cloud)useCloudOverlay.setState({fit:undefined})
+      return
+    }
+    useCloudOverlay.setState({fit:{cloud,rules,bands:result.bands,distances:result.distances,
+      order:result.order,mismatch:session.invalidate,session}})
+  },[cloud,painted,result,rules,session])
+
+  const toggle=()=>void session.change({coloring:!coloring})
   const summary=result?.summary
+  const caption=done!==undefined?'计算中 '+(100*done/total).toFixed(1)+'%':checking?'核验中…':updating?'更新中…':
+    summary?'≤ '+rules.threshold+' mm · '+(100*summary.within/summary.count).toFixed(1)+'%':
+    state.stale?'贴合度已过期':state.error?'贴合度异常':'贴合度'
   return <>
-    <button ref={anchor} aria-label="点云贴合度" title="点云到模型表面的距离（C2M）"
-      aria-expanded={open} aria-pressed={!!summary} onClick={()=>setOpen(!open)}>
-      <ChartNoAxesColumn size={14}/>{summary?'≤ '+limit+' mm · '+fraction(summary):busy?'计算中 '+pct(done,total):'贴合度'}
+    <button ref={anchor} aria-label="点云贴合度" title={state.error||'点云到模型表面的距离（C2M）'}
+      aria-expanded={open} aria-pressed={painted} onClick={()=>setOpen(!open)}>
+      <ChartNoAxesColumn size={14}/>{caption}
     </button>
-    {open&&createPortal(<div ref={panel} className="astra-cloud-options cloud-fit" data-no-i18n role="dialog" aria-label="点云贴合度">
-      <strong>点到表面的距离 · C2M</strong>
-      <span>{stations} 份已显示点云 · {number(total)} 点{temporary?' · 临时配准':''}</span>
-      <label>对照目标<select value={local?'selected':'all'} onChange={e=>setLocal(e.target.value==='selected')} disabled={busy}>
-        <option value="all">整个模型</option><option value="selected">所选构件（{selected.length}）</option>
-      </select></label>
-      <label>距离阈值（mm）<input type="number" min="0" step="any" value={threshold} disabled={busy}
-        onChange={e=>{clear();setThreshold(e.target.value)}}/></label>
-      <small>统计各站全部索引点到最近实体表面的无符号距离。缩放、剖切和模型显隐不改变统计范围。</small>
-      {reason&&<small>{reason}</small>}
-      {error&&<div role="alert">{error}</div>}
-      {busy&&<><progress value={done} max={total}/><span>{done?number(done)+' / '+number(total)+' 点':'正在构建表面索引…'}</span></>}
-      {summary&&<section aria-label="距离统计">
-        <small>{result.target}</small>
-        <div className="fit-head"><b>{fraction(summary)}</b> 在 {limit} mm 内</div>
-        <div className="fit-stats">{[["中位数",summary.median],["P95",summary.p95],["平均值",summary.mean]].map(([label,value])=>
-          <div key={label}><small>{label}</small><div>{Number(value).toFixed(1)}</div></div>)}</div>
-        <small>距离分布（mm）</small>
-        {summary.bins.map((n,i)=>{
-          const color='#'+palette[i].toString(16).padStart(6,'0')
-          const stops=[limit/2,limit,2*limit,5*limit]
-          const label=i===0?'≤ '+stops[0]:i===4?'> '+stops[3]:stops[i-1]+' – '+stops[i]
-          return <div className="fit-band" key={i} title={number(n)+' 点'}>
-            <i style={{background:color}}/>{label}<div><div style={{width:pct(n,total),background:color}}/></div>{pct(n,total)}
-          </div>
-        })}
-        <small>家具、杂物和目标以外的点也会计入。此比例仅表示点距分布，不能判断模型是否完整。</small>
-      </section>}
-      {busy||summary?<button className="ls-btn" onClick={clear}>{busy?'取消计算':'清除结果并恢复着色'}</button>:
-        <button className="ls-btn" disabled={!!reason} onClick={run}>计算距离并着色</button>}
-    </div>,document.body)}
+    {result&&<button aria-label="贴合度着色" title={coloring?'关闭着色':'开启着色'} disabled={done!==undefined}
+      aria-pressed={coloring} onClick={toggle}>{coloring?<Eye size={14}/>:<EyeOff size={14}/>}</button>}
+    {open&&createPortal(<CloudFitPanel anchor={anchor} total={total} stations={sources.length}
+      temporary={sources.some(s=>!!s.placement)} selectedCount={selected.length} target={target} onTargetChange={setTarget}
+      rules={rules} onRulesChange={rules=>void session.change({rules})} legendVisible={legendVisible}
+      onLegendVisibleChange={legendVisible=>void session.change({legendVisible})} coloring={coloring}
+      onColoringChange={coloring=>void session.change({coloring})} checking={checking} updating={updating}
+      stale={!!state.stale&&!checking} done={done} reason={reason} error={state.error}
+      result={result&&{target:result.label,summary:result.summary,status:result.ref?'saved':'session'}}
+      onCalculate={()=>void session.calculate(ctx,target==='all'?null:selected)}
+      onCancel={session.cancel} onDelete={()=>void session.remove()} onClose={close}/>,document.body)}
   </>
+}
+
+export function FitLegend({cloud}:{cloud:Preview['cloud']}){
+  const session=useCloudOverlay(s=>s.fit?.cloud===cloud?s.fit.session:undefined)
+  return session?<Legend session={session}/>:null
+}
+
+function Legend({session}:{session:CloudFitSession}){
+  const {rules,legendVisible,collapsed}=useStore(session.store)
+  return legendVisible?<CloudFitLegend rules={rules} collapsed={collapsed}
+    onCollapsedChange={collapsed=>void session.change({collapsed})}
+    onClose={()=>void session.change({legendVisible:false})}/>:null
 }

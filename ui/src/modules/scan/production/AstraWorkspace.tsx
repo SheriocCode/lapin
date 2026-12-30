@@ -60,7 +60,7 @@ function PairPanel({p,draft,pair,open}:Address&{pair:Pair;open:Open}){
   </section>
 }
 
-export function ModelBar({p,draft,engineering}:Address&{engineering?:string}) {
+export function ModelBar({p,draft,engineering,engineeringId}:Address&{engineering?:string;engineeringId?:string}) {
   const dirty=useSession(s=>s.doc?.dirty)
   const is3d=useUi(s=>s.view==='3d')
   const pair=usePair(s=>s.pair?.mounted===draft.id?s.pair:undefined)
@@ -76,7 +76,7 @@ export function ModelBar({p,draft,engineering}:Address&{engineering?:string}) {
     </button>
     <small className="model-state" title="编辑保存在独立副本中，原稿保持不变">{dirty?'编辑未保存':'正在查看'}</small>
     </>}
-    {is3d&&<DirectCloud project={p}/>}
+    {is3d&&<DirectCloud project={p} engineeringId={engineeringId}/>}
   </div>
 }
 

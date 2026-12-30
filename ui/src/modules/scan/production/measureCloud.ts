@@ -1,9 +1,8 @@
 import { surveyBatches } from './scanStream'
 import type { Preview } from './cloudOverlay'
-import { defaultDistanceRules, type DistanceRules, type DistanceStats } from './distanceRules'
+import { type DistanceRules, type DistanceStats } from './distanceRules'
 import type { DistanceReply, DistanceRequest, FaceSet } from './surfaceDistance'
 
-export type FitColors = { cloud:Preview['cloud']; bands:Map<string,Uint8Array> }
 export type Distances = Map<string,Float32Array>
 type Send = (request:DistanceRequest)=>Promise<DistanceReply>
 const batchSize=125000
@@ -45,11 +44,8 @@ async function run(init:Extract<DistanceRequest,{rules:DistanceRules}>, signal:A
   }
 }
 
-export async function measureCloud(cloud:Preview['cloud'], parts:FaceSet[], total:number, settings:DistanceRules|number,
-  signal:AbortSignal, progress:(done:number)=>void) {
-  // Remove numeric settings and colors wrapper when CloudFit adopts independent rules.
-  const rules=typeof settings==='number' ? {...defaultDistanceRules(),threshold:settings,
-    stops:[settings/2,settings,2*settings,5*settings]} : settings
+export async function measureCloud(cloud:Preview['cloud'], parts:FaceSet[], total:number, rules:DistanceRules,
+  signal:AbortSignal, progress:(done:number)=>void, order=new Map<string,string>()) {
   const bands=new Map<string,Uint8Array>()
   const distances:Distances=new Map()
   const summary=await run({parts,total,rules},signal,async send=>{
@@ -65,7 +61,7 @@ export async function measureCloud(cloud:Preview['cloud'], parts:FaceSet[], tota
     }
     if ('resources' in cloud) {
       const snapshot=cloud.resources
-      for await (const {xyz,ranges} of surveyBatches(cloud,signal)) {
+      for await (const {xyz,ranges} of surveyBatches(cloud,signal,order)) {
         const result=await batch(xyz,3)
         let offset=0
         for (const {key,start,end} of ranges) {
@@ -88,7 +84,7 @@ export async function measureCloud(cloud:Preview['cloud'], parts:FaceSet[], tota
       bands.set('preview',indices)
     }
   })
-  return {summary,distances,bands,colors:{cloud,bands}}
+  return {summary,distances,bands}
 }
 
 // Pass the previous summary for edits, omit it to derive fresh statistics on reload.

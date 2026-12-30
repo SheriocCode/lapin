@@ -1,0 +1,194 @@
+import { createStore } from 'zustand/vanilla'
+import { cloudFitKey, deleteCloudFit, lastCloudFit, loadCloudFit, saveCloudFit, updateCloudFit,
+  type FitRef, type FitScope } from './cloudFitCache'
+import { defaultDistanceRules, validateDistanceRules, type DistanceRules, type DistanceSummary } from './distanceRules'
+import { measureCloud, rebinDistances, type Distances } from './measureCloud'
+import type { FaceSet } from './surfaceDistance'
+import type { Preview } from './cloudOverlay'
+import type { ScanSource } from './types'
+
+export function fitScope({engineeringId,project,path}:{engineeringId?:string;project:string;path:string}):FitScope {
+  return {id:engineeringId??project,model:engineeringId?'Models/'+path.split(/[\\/]/).at(-1):path}
+}
+
+type Target = string[] | null
+type Settings = { rules:DistanceRules; coloring:boolean; legendVisible:boolean; collapsed:boolean }
+type Result = {
+  target:Target; label:string; input:string; ref?:FitRef
+  distances:Distances; order:Map<string,string>; generation:string
+  summary:DistanceSummary; bands:Map<string,Uint8Array>
+}
+type State = Settings & {
+  result?:Result; stale?:FitRef; checking:boolean; updating:boolean; done?:number; error?:string
+}
+export type FitContext = {
+  cloud:Preview['cloud']; total:number; generation:string
+  sources:{source:ScanSource;placement?:number[]}[]
+  faces:(target:Target)=>{parts:FaceSet[];label:string}
+}
+
+function settings({rules,coloring,legendVisible,collapsed}:Settings):Settings {
+  validateDistanceRules(rules)
+  if([coloring,legendVisible,collapsed].some(v=>typeof v!=='boolean'))throw Error('贴合度显示设置无效。')
+  return {rules,coloring,legendVisible,collapsed}
+}
+const defaults=():Settings=>({rules:defaultDistanceRules(),coloring:true,legendVisible:true,collapsed:false})
+const message=(e:unknown)=>e instanceof Error?e.message:'贴合度分析失败。'
+const expired='点云、配准或目标几何已变化，贴合度已过期，请重新计算。'
+const sameBins=(a:DistanceRules,b:DistanceRules)=>a.threshold===b.threshold&&a.stops.join()===b.stops.join()
+
+// One active working model. Keep CPU data across viewport lifetimes, never the scene or model meshes.
+export class CloudFitSession {
+  readonly store=createStore<State>(()=>({...defaults(),checking:false,updating:false}))
+  private set=this.store.setState
+  private get=this.store.getState
+  private task?:AbortController
+  private edit?:AbortController
+  private writes=Promise.resolve()
+  private empty=false
+  private current?:Result
+  private applied=defaults()
+
+  constructor(readonly scope:FitScope, readonly persistent:boolean) {}
+
+  detach=()=>{
+    this.task?.abort()
+    this.edit?.abort()
+    this.set({...this.applied,result:undefined,checking:false,updating:false,done:undefined})
+  }
+
+  invalidate=()=>{
+    this.detach()
+    this.set({stale:this.current?.ref,error:expired})
+    // A mismatching viewport tile must force a fresh stream verification.
+    if(this.current)this.current.generation=''
+  }
+
+  async attach(ctx:FitContext){
+    this.detach()
+    const previous=this.current
+    const {signal}=this.task=new AbortController()
+    this.set({checking:true,error:undefined,stale:undefined})
+    try{
+      await this.writes
+      signal.throwIfAborted()
+      const entry=previous??(this.persistent&&!this.empty?await lastCloudFit(this.scope,signal):null)
+      signal.throwIfAborted()
+      if(!entry){this.empty=true;return}
+      const ref='token' in entry?{...this.scope,input:entry.input,token:entry.token}:entry.ref
+      const {target}=entry
+      this.set({stale:ref})
+      const {parts,label}=ctx.faces(target)
+      const reuse=previous?.generation===ctx.generation?previous.order:undefined
+      const key=await cloudFitKey(this.scope,target,parts,ctx.cloud,ctx.sources,signal,reuse)
+      signal.throwIfAborted()
+      if(key.points!==ctx.total)throw Error(expired)
+      if(previous&&previous.input===key.input){
+        this.current={...previous,label,generation:ctx.generation,order:key.order}
+        this.set({result:this.current,stale:undefined})
+        return
+      }
+      const saved=this.persistent?await loadCloudFit(key,signal):null
+      signal.throwIfAborted()
+      if(!saved)throw Error(expired)
+      const display=settings(saved.settings as Settings)
+      const bins=await rebinDistances(saved.distances,display.rules,signal)
+      signal.throwIfAborted()
+      this.applied=display
+      this.current={...bins,label,target,ref:saved.ref,input:key.input,distances:saved.distances,
+        generation:ctx.generation,order:key.order}
+      this.set({...display,result:this.current,stale:undefined})
+    }catch(e){
+      if(!signal.aborted)this.set({error:(this.get().stale?'贴合度已过期或无法验证。':'')+message(e)})
+    }finally{
+      if(!signal.aborted)this.set({checking:false})
+    }
+  }
+
+  cancel=()=>{
+    this.task?.abort()
+    this.set({done:undefined})
+  }
+
+  async calculate(ctx:FitContext,target:Target){
+    this.task?.abort()
+    const {signal}=this.task=new AbortController()
+    this.edit?.abort()
+    this.set({done:0,error:undefined})
+    try{
+      const {parts,label}=ctx.faces(target)
+      const order=new Map<string,string>()
+      const display={...settings(this.get()),coloring:true}
+      const measured=await measureCloud(ctx.cloud,parts,ctx.total,display.rules,signal,
+        done=>{if(!signal.aborted)this.set({done})},order)
+      const key=await cloudFitKey(this.scope,target,parts,ctx.cloud,ctx.sources,signal,order)
+      signal.throwIfAborted()
+      if(key.points!==ctx.total)throw Error(expired)
+      await this.writes
+      signal.throwIfAborted()
+      const ref=this.persistent?await saveCloudFit(key,measured.distances,display,signal):undefined
+      signal.throwIfAborted()
+      this.current={...measured,label,target:key.target,ref,input:key.input,order,generation:ctx.generation}
+      this.applied=display
+      this.set({...display,result:this.current,stale:undefined})
+    }catch(e){
+      if(!signal.aborted)this.set({error:message(e)})
+    }finally{
+      if(!signal.aborted)this.set({done:undefined})
+    }
+  }
+
+  async change(patch:Partial<Settings>){
+    const state=this.get()
+    if(state.checking||state.done!==undefined)return
+    const display=settings({...state,...patch})
+    const {result}=state
+    this.edit?.abort()
+    const {signal}=this.edit=new AbortController()
+    try{
+      let next=result
+      if(result&&!sameBins(this.applied.rules,display.rules)){
+        this.set({...display,updating:true})
+        const bins=await rebinDistances(result.distances,display.rules,signal,result.summary)
+        signal.throwIfAborted()
+        next={...result,...bins}
+      }
+      // An edit made while stale is for the next calculation only. Never pair it
+      // with the retained bands if undo brings the old geometry back.
+      if(next||!this.current)this.applied=display
+      if(next)this.current=next
+      this.set({...display,result:next,updating:false})
+      const ref=next?.ref
+      if(ref){
+        this.writes=this.writes.then(()=>updateCloudFit(ref,display)).catch(e=>{
+          if(this.current?.ref===ref)this.set({error:'显示设置保存失败。'+message(e)})
+        })
+        await this.writes
+      }
+    }catch(e){
+      if(!signal.aborted)this.set({...this.applied,updating:false,error:message(e)})
+    }
+  }
+
+  async remove(){
+    const {result,stale}=this.get()
+    const ref=result?.ref??stale
+    this.detach()
+    const {signal}=this.task=new AbortController()
+    this.set({checking:true})
+    try{
+      await this.writes
+      signal.throwIfAborted()
+      if(ref)await deleteCloudFit(ref)
+      signal.throwIfAborted()
+      this.current=undefined
+      this.empty=false
+      this.applied=defaults()
+      this.set({...this.applied,stale:undefined,error:undefined})
+    }catch(e){
+      if(!signal.aborted)this.set({result,error:message(e)})
+    }finally{
+      if(!signal.aborted)this.set({checking:false})
+    }
+  }
+}

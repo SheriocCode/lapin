@@ -3,7 +3,9 @@ import { Scene, type Points } from 'three'
 import type { RenderItem, SharedMesh } from '@lapin/engine/protocol'
 import { mountPreview, useCloudOverlay } from './cloudOverlay'
 import { decodeCloud } from './viewer/cloud'
-import { targetFaces, SurfaceDistance, paintBands } from './surfaceDistance'
+import { targetFaces, SurfaceDistance } from './surfaceDistance'
+
+import { defaultDistanceRules, paintBands } from './distanceRules'
 
 const face={positions:new Float32Array([0,0,0,1,0,0,0,1,0]),indices:new Int32Array([0,1,2])}
 describe('point to actual model surface',()=>{
@@ -46,9 +48,16 @@ describe('point to actual model surface',()=>{
     const original=obj.geometry.getAttribute('scanColor')
     const bands=new Uint8Array([3])
     try {
-      useCloudOverlay.setState({fit:{cloud,bands:new Map([['preview',bands]])}})
+      useCloudOverlay.setState({fit:{cloud,bands:new Map([['preview',bands]]),rules:defaultDistanceRules(),order:new Map(),mismatch:()=>{},distances:new Map([['preview',Float32Array.of(100)]])}})
       expect(obj.geometry.getAttribute('scanColor').array).toEqual(paintBands(bands,4))
+      const fit=useCloudOverlay.getState().fit!
+      useCloudOverlay.setState({fit:{...fit,rules:{...fit.rules,colors:fit.rules.colors.map(()=>'#123456'),onlyAbove:true,threshold:100}}})
+      expect(obj.geometry.index?.count).toBe(0)
+      expect([...obj.geometry.getAttribute('scanColor').array]).toEqual([18,52,86,0])
+      useCloudOverlay.setState({fit:{...fit,rules:{...fit.rules,visible:[true,true,true,false,true]}}})
+      expect(obj.geometry.index?.count).toBe(0)
       useCloudOverlay.setState({fit:undefined})
+      expect(obj.geometry.index).toBeNull()
       expect(obj.geometry.getAttribute('scanColor')).toBe(original)
       expect([...cloud.xyz]).toEqual([0,0,1,1])
     } finally {

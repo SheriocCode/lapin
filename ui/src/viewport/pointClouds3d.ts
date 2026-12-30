@@ -25,7 +25,7 @@ export function fitBox(h: Pick<Hierarchy, 'box' | 'core'>): number[] {
   return h.core?.length === 6 && h.core.every(Number.isFinite) ? h.core : h.box;
 }
 
-export interface Tile { link: string; name: string; positions: Float32Array; colors: Int32Array; values: Int32Array }
+export interface Tile { order?: string; link: string; name: string; positions: Float32Array; colors: Int32Array; values: Int32Array }
 
 export type ColorMode = 'rgb' | 'intensity' | 'elevation' | 'classification';
 
@@ -39,7 +39,7 @@ export interface CloudSpec {
   colorMode: ColorMode;
   pointSize: number;
   /** Read-only survey overlays use the same octree and clipping as linked clouds. */
-  overlay?: { opacity: number; through: boolean; mono: boolean; tint?: (tile: string) => Uint8Array | undefined };
+  overlay?: { opacity: number; through: boolean; mono: boolean; tint?: (tile: string, order?: string) => { rgb: Uint8Array; index?: Uint32Array } | undefined };
   /** The ASPRS classes hidden (0–31; above 31 counts as 31). */
   hiddenClasses: readonly number[];
   /**
@@ -202,7 +202,7 @@ export function tileObject(t: Tile, mat: THREE.Material): THREE.Points {
   g.computeBoundingSphere();
   const o = new THREE.Points(g, mat);
   o.frustumCulled = false;
-  o.userData = { pointTile: t.name, pointCloud: t.link };
+  o.userData = { pointTile: t.name, pointOrder: t.order, pointCloud: t.link };
   // Picked and snapped through `pointsNear`, never by three's raycaster (a million points a click).
   o.raycast = () => undefined;
   return o;
@@ -213,12 +213,14 @@ type CachedTile = { object: THREE.Points; used: number; original?: THREE.BufferA
 
 function tintTile(tile: CachedTile, tint: NonNullable<CloudSpec['overlay']>['tint']) {
   const { geometry, userData } = tile.object;
-  const rgb = tint?.(userData.pointTile);
+  const paint = tint?.(userData.pointTile, userData.pointOrder);
+  const rgb = paint?.rgb;
   if (!rgb && !tile.original) return;
   const attr = geometry.getAttribute('rgb') as THREE.BufferAttribute;
   if (rgb && rgb.length !== attr.array.length) return;
   tile.original ??= attr;
   geometry.dispose();
+  geometry.setIndex(paint?.index ? new THREE.BufferAttribute(paint.index, 1) : null);
   geometry.setAttribute('rgb', rgb ? new THREE.BufferAttribute(rgb, 3, true) : tile.original);
   if (!rgb) tile.original = undefined;
 }
@@ -481,7 +483,8 @@ export class PointCloudLayer {
         if (tc + sphere.radius < 0 || dc > sphere.radius + reach(Math.max(tc + sphere.radius, 0))) continue;
         const pos = g.getAttribute('position').array as Float32Array;
         const cls = g.getAttribute('cls').array as Uint8Array;
-        for (let i = 0; i < cls.length; i++) {
+        for (let j = 0; j < (g.index?.count ?? cls.length); j++) {
+          const i = g.index ? g.index.getX(j) : j;
           const x = pos[3 * i] - o.x, y = pos[3 * i + 1] - o.y, z = pos[3 * i + 2] - o.z;
           const along = x * d.x + y * d.y + z * d.z;
           if (along <= 0) continue;

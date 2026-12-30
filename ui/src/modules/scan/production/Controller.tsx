@@ -168,12 +168,12 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
   const modelBar=state.engineering&&filename?<div className="model-file-bar" data-no-i18n>
     <button title="在工程树中定位" onClick={showTree}>{state.engineering.name} / {filename}</button>
     {dirty&&<small>未保存</small>}
-    {path&&managedModel(path,state.engineering.models)&&<SurveyCloud project={p??emptyDisplay} modelPath={path}/>}
+    {path&&managedModel(path,state.engineering.models)&&<SurveyCloud engineeringId={state.engineering?.id} project={p??emptyDisplay} modelPath={path}/>}
   </div>:null
   const taskBar=<div className="astra-bar" data-no-i18n>
     <button className="ls-survey-project" onClick={sources} title={state.engineering?"查看工程点云":"切换点云项目"}><FolderOpen size={15}/><span className="ls-ell">{p?.name??'选择点云'}</span></button>
     <span>{p?summaryOf(p):status}</span>
-    <SurveyCloud project={p??emptyDisplay}/>
+    <SurveyCloud engineeringId={state.engineering?.id} project={p??emptyDisplay}/>
   </div>
   const canRevise=sameModel&&!!state.directEnabled&&!offline&&!source.direct?.some(x=>!x.ended)
   const draftProps=sameModel?{p:source,draft:model,open:showCopy,refresh,goal:notes[path]??'',
@@ -187,7 +187,7 @@ function Desk({p,state,offline,refresh,children,initial,openProjects,visit,switc
   const selected=files.length>0
   return <AgentContext.Provider value={{
     cloudProperties,
-    bar:sameModel?<ModelBar key={path} p={source} draft={model} engineering={state.engineering?.name}/>:directView?taskBar:modelBar??<SurveyCloud project={p??emptyDisplay}/>,
+    bar:sameModel?<ModelBar key={path} p={source} draft={model} engineeringId={state.engineering?.id} engineering={state.engineering?.name}/>:directView?taskBar:modelBar??<SurveyCloud engineeringId={state.engineering?.id} project={p??emptyDisplay}/>,
     tree:<ProjectModels project={state.engineering} current={p} active={displayed} model={model}
       refresh={refresh} reference={chat&&!comparing?(name,id)=>{
         if(id)setFiles(before=>[...new Set([...before,id])])

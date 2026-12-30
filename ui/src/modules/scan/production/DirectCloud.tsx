@@ -14,7 +14,7 @@ import { sourcesOf } from './scanSources';
 import { AgentContext } from '../agentState';
 import { currentDirectCopy } from '../workCopy';
 import { colors } from './viewer/cloud';
-import { CloudFit } from './CloudFit';
+import { CloudFit, FitLegend } from './CloudFit';
 import { DetailBox } from './DetailBox';
 import { customLimit, densityLabels, densityStatus, type Density } from './cloudDensity';
 import { mountStream, readDisplay } from './scanStream';
@@ -75,23 +75,23 @@ export function DirectCloud3D({ camera, canvas, scene, invalidate }: Overlay3DPr
     return pickSample(root,camera.current,canvas.current.getBoundingClientRect(),x,y,
       useClip3d.getState().planes,api?.probe,style.through,Math.max(4,style.size/2))
   }
-  return <SamplePicker.Provider value={preview?pick:undefined}>{field}{preview&&'resources' in preview.cloud&&<DetailBox/>}</SamplePicker.Provider>;
+  return <SamplePicker.Provider value={preview?pick:undefined}>{field}{preview&&<FitLegend cloud={preview.cloud}/>}{preview&&'resources' in preview.cloud&&<DetailBox/>}</SamplePicker.Provider>;
 }
 
 DirectCloud3D.duringWalk = true;
 
-export function DirectCloud({ project:base }: { project: Project }) {
+export function DirectCloud({ project:base, engineeringId }: { project: Project; engineeringId?:string }) {
   const project=useDisplayProject(base);
   const path = useSession(s => s.doc?.path);
   const view = useUi(s => s.view);
   const copy = path && currentDirectCopy(path);
   if (view !== '3d' || !path || !copy || copy.project !== project.id || !visibleSources(project).length ||
       !project.direct?.some(d => d.id === copy.id && d.status === 'ready')) return null;
-  return <CloudControls key={path} path={path} input={project} id={copy.id} />;
+  return <CloudControls engineeringId={engineeringId} key={path} path={path} input={project} id={copy.id} />;
 }
 
 /** Use the same native renderer before the first model has been delivered. */
-export function SurveyCloud({ project:base,modelPath }: { project: Project;modelPath?:string }) {
+export function SurveyCloud({ project:base,modelPath,engineeringId }: { project: Project;modelPath?:string;engineeringId?:string }) {
   const project=useDisplayProject(base);
   const path = useSession(s => s.doc?.path);
   const empty = useSession(emptySurveyView);
@@ -99,20 +99,20 @@ export function SurveyCloud({ project:base,modelPath }: { project: Project;model
   if (view !== '3d' || !visibleSources(project).length) return null;
   const copy = path && currentDirectCopy(path);
   if (copy && copy.project === project.id && project.direct?.some(d => d.id === copy.id && d.status === 'ready'))
-    return <DirectCloud project={base}/>;
-  if (path&&path===modelPath) return <CloudControls key={path} path={path} input={project} />;
+    return <DirectCloud project={base} engineeringId={engineeringId}/>;
+  if (path&&path===modelPath) return <CloudControls engineeringId={engineeringId} key={path} path={path} input={project} />;
   if (!empty) return <small className="astra-cloud-warning" role="status" title="打开此项目的工作副本或新建空白工程后即可查看点云。">当前工程未关联此点云</small>;
   return <CloudControls key={project.id} path={null} input={project} />;
 }
 
-function CloudControls({ path, input, id }: { path: string | null; input: Project; id?: string }) {
+function CloudControls({ path, input, id, engineeringId }: { engineeringId?:string; path: string | null; input: Project; id?: string }) {
   const project = input.id;
   const layers = useCloudOverlay(s => s.layers);
   useCloudOverlay(s=>s.temporary)
   const placements = displayPlacements(input, id);
   const sources = visibleSources(input, layers);
   const indexing = sourcesOf(input).some(s => s.available && !s.scan && s.progress!=null && !s.error);
-  const key = sources.map(s => s.id + '/' + (s.previewId??s.revision??0) + '/' + !!s.tilesMissing + '/' + s.scan!.samples + '/' + (placements?.get(s.id)?.join(':') ?? '')).join(',');
+  const key = sources.length ? JSON.stringify(sources.map(s=>[s.id,s.previewId,s.revision,s.bytes,s.output,s.tilesMissing,s.scan,placements?.get(s.id)])) : '';
   const samples = Math.min(2_000_000, sources.reduce((n,s) => n+s.scan!.samples, 0));
   const scan = { samples, points: sources.reduce((n,s) => n+s.scan!.points, 0), hasColor: sources.some(s => s.scan!.hasColor) };
   const on = useCloudOverlay(s => s.visibility?.project === project ? s.visibility.on : !path);
@@ -176,7 +176,8 @@ function CloudControls({ path, input, id }: { path: string | null; input: Projec
     </button>
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
-    {path && on && loaded && loadedKey===key && <CloudFit key={key} cloud={loaded} total={scan.points} stations={sources.length} temporary={!!placements?.size}/>}
+    {path && on && loaded && loadedKey===key && <CloudFit key={JSON.stringify([engineeringId,project,path,key])} cloud={loaded} total={scan.points}
+      project={project} engineeringId={engineeringId} path={path} generation={key} sources={sources} placements={placements}/>}
     {settings && <CloudSettings input={input} placements={placements} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
   </div>;
 }
@@ -238,7 +239,7 @@ function CloudSettings({ input, placements, anchor, scan, close }: { input:Proje
     {(!!indexed||focus)&&<button className="ls-btn" onClick={()=>{
       useCloudOverlay.setState({focus:focus?undefined:'draw'}); close()
     }}>{focus?'取消框选细化':'框选细化'}</button>}
-    {painted?<strong>着色 · 贴合度（清除结果后恢复）</strong>:<label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
+    {painted?<strong>着色 · 贴合度（关闭着色后恢复）</strong>:<label>着色<select autoFocus value={style.color} onChange={e => change({color: e.target.value as Appearance['color']})}>
       {Object.entries(colors).map(([key, label]) => <option key={key} value={key} disabled={key === 'rgb' && !scan.hasColor}>{label}</option>)}
     </select></label>}
     <label>不透明度<input type="range" aria-label="不透明度" min="10" max="100" step="5" value={style.opacity * 100}

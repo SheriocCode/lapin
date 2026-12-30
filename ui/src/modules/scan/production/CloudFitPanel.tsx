@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import { placePopover } from '@lapin/shell/framePickerState'
-import { CloudFitColorRules, FitField, FitPercent, FitRange, type FitRules, type FitSummary } from './CloudFitColorRules'
+import { CloudFitColorRules, FitField, FitPercent, FitRange } from './CloudFitColorRules'
+import type { DistanceRules as FitRules, DistanceSummary as FitSummary } from './distanceRules'
 import './cloudFit.css'
 
 export type CloudFitPanelProps = {
@@ -17,6 +18,8 @@ export type CloudFitPanelProps = {
   result?: { target: string; summary: FitSummary; status: 'saved' | 'session' | 'stale' }
   /** Set with a new threshold or stops until the summary matches those rules. */
   updating?: boolean
+  stale?: boolean
+  checking?: boolean
   legendVisible: boolean
   onLegendVisibleChange: (visible: boolean) => void
   done?: number
@@ -124,6 +127,7 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
             panel.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next].focus()
           }}>{name}</button>)}
     </div>
+    <fieldset disabled={busy || p.checking} style={{border:0,padding:0,margin:0,minWidth:0}}>
     <div role="tabpanel" id={id + 'body0'} aria-labelledby={id + 0} hidden={tab !== 0}>
       <small>{p.stations} 份已显示点云 · {number(p.total)} 点{p.temporary && ' · 临时配准'}</small>
       <label>对照目标<select value={p.target} disabled={busy}
@@ -146,6 +150,7 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
           onChange={e => p.onLegendVisibleChange(e.target.checked)}/>在视口显示图例</label>
       </div>
     </div>
+    </fieldset>
     {p.error && <div role="alert">{p.error}</div>}
     {busy && <>
       <progress aria-label="计算进度" value={done} max={p.total || 1}/>
@@ -153,15 +158,15 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
     </>}
     <footer className="cf-actions">
       {busy ? <button onClick={p.onCancel}>取消计算</button>
-        : tab === 0 && <button className="cf-primary" disabled={!!reason} onClick={p.onCalculate}>
-          {result ? '重新计算' : '计算距离并着色'}
+        : tab === 0 && <button className="cf-primary" disabled={!!reason || updating || p.checking} onClick={p.onCalculate}>
+          {result || p.stale ? '重新计算' : '计算距离并着色'}
         </button>}
       {result && <>
-        <button disabled={result.status === 'stale' && !p.coloring} onClick={() => p.onColoringChange(!p.coloring)}>
+        <button disabled={busy || p.checking || result.status === 'stale' && !p.coloring} onClick={() => p.onColoringChange(!p.coloring)}>
           {p.coloring ? '关闭着色' : '开启着色'}
         </button>
-        <button className="cf-warning" disabled={busy} onClick={p.onDelete}>删除结果</button>
       </>}
+      {(result || p.stale) && <button className="cf-warning" disabled={busy || p.checking} onClick={p.onDelete}>删除结果</button>}
     </footer>
   </div>
 }

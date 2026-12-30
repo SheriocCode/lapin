@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import { FitRange, type FitRules } from './CloudFitColorRules'
+import { FitRange } from './CloudFitColorRules'
+import type { DistanceRules as FitRules } from './distanceRules'
 import './cloudFit.css'
 
 type Props = {

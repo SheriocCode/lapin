@@ -8,7 +8,7 @@ export type FitScope = { id:string; model:string }
 type Target = string[] | null
 type Entry = { token:string; input:string; points:number; target:Target; settings:unknown }
 type Layout = [string,number][]
-export type FitKey = FitScope & { target:Target; input:string; layout:Layout; points:number }
+export type FitKey = FitScope & { target:Target; input:string; layout:Layout; points:number; order:Map<string,string> }
 export type FitRef = FitScope & Pick<Entry,'token'|'input'>
 const block=262144
 const invalid='贴合度缓存与当前数据不符。'
@@ -49,7 +49,7 @@ async function geometry(parts:FaceSet[],signal:AbortSignal){
 // Pass world-space targetFaces().parts and null for whole model. Preview
 // sources must follow readLayers order and include active registration.
 export async function cloudFitKey(scope:FitScope,target:Target,parts:FaceSet[],cloud:Preview['cloud'],
-  sources:readonly {source:ScanSource;placement?:number[]}[],signal:AbortSignal):Promise<FitKey>{
+  sources:readonly {source:ScanSource;placement?:number[]}[],signal:AbortSignal,order=new Map<string,string>()):Promise<FitKey>{
   signal.throwIfAborted()
   const ids=target&&[...new Set(target)].sort()
   const faces=await geometry(parts,signal)
@@ -60,10 +60,21 @@ export async function cloudFitKey(scope:FitScope,target:Target,parts:FaceSet[],c
   })
   if(!stations.length||!faces.length||ids?.length===0)throw Error(invalid)
   if('resources' in cloud){
-    for await(const {xyz,ranges} of surveyBatches(cloud,signal)){
-      for(const {key,start,end} of ranges)layout.push([key,end-start])
-      coordinates.push(await sha(new Uint8Array(xyz.buffer as ArrayBuffer,xyz.byteOffset,xyz.byteLength)))
+    // Measurement captures these hashes from exactly the batches sent to the worker.
+    // On reopen collect them afresh. A remounted renderer checks every tile again.
+    if(!order.size){
+      for await(const {ranges} of surveyBatches(cloud,signal,order))if(!ranges.length)throw Error(invalid)
     }
+    for(const {source,tiles,missing} of cloud.resources.values()){
+      if(!tiles||missing)throw Error(invalid)
+      for(const [name,n] of tiles.index.nodes){
+        const key=source.id+'/'+name, digest=order.get(key)
+        if(!digest)throw Error(invalid)
+        layout.push([key,n])
+        coordinates.push(digest)
+      }
+    }
+    if(order.size!==layout.length)throw Error(invalid)
   }else{
     layout.push(['preview',cloud.count])
     coordinates.push(await jsonHash(cloud.sources??null))
@@ -77,7 +88,7 @@ export async function cloudFitKey(scope:FitScope,target:Target,parts:FaceSet[],c
   if(!points||new Set(layout.map(([key])=>key)).size!==layout.length)throw Error(invalid)
   const input=await jsonHash([scope.id,scope.model,ids,faces,stations,layout,coordinates])
   signal.throwIfAborted()
-  return {...scope,target:ids,input,layout,points}
+  return {...scope,target:ids,input,layout,points,order}
 }
 
 async function post(id:string,body:string|Uint8Array<ArrayBuffer>,signal?:AbortSignal,query=''){
