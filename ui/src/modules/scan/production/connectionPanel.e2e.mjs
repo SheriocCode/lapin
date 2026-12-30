@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join } from 'node:path'
+import process from 'node:process'
+import { URL } from 'node:url'
 import { withStudio } from '../../../../../studio/tests/browser.mjs'
 
 // Run in a fresh process after studio:build. The server and browser have isolated, synthetic data.
