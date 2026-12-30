@@ -12,7 +12,7 @@ import {command} from './nativeCommand.ts'
 
 const system='mep.createSystem'
 const secret='C:/private/fake-script.ps1'
-const bad={service:secret,name:'private-name'}
+const bad={service:'ColdWater',name:'private-name'}
 const good={...bad,service:'coldWater'}
 const edit=(args:object,command=system)=>({command,args:JSON.stringify(args)})
 const entry=catalogue.commands.find(item=>item.name===system)!
@@ -42,7 +42,7 @@ test('only a complete live definition and flat unambiguous arguments permit corr
   for(const args of [{},{service:null},good,{service:3},Object.create(bad)]){
     assert.equal(await gateWithBuilding().check(edit(args),args,async()=>assert.fail(),serial),undefined)
   }
-  for(const retry of [edit({}),edit({service:null}),edit({service:'gas'}),edit(bad),edit(good,'storey.update'),edit(good,system+' ')]){
+  for(const retry of [edit({}),edit({service:null}),edit({service:'gas'}),edit({...bad,service:'COLDWATER'}),edit(bad),edit(good,'storey.update'),edit(good,system+' ')]){
     const gate=gateWithBuilding()
     assert.ok(await gate.check(edit(bad),bad,async()=>current,serial) instanceof Problem)
     await assert.rejects(gate.check(retry,JSON.parse(retry.args),async()=>current,serial),Problem)
@@ -86,7 +86,7 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
   const snapshot=()=>command<Snapshot>(url,'doc.nodes',{})
   const history=()=>command<{undoCount:number}>(url,'doc.history',{})
   const original=globalThis.WebSocket
-  for(const scenario of ['first','after floor','abandon','queued','queued retry','cancel','disconnect','conflict','second refusal','batch','invalid second system','sent failure']){
+  for(const scenario of ['first','after floor','abandon','queued','queued retry','cancel','disconnect','conflict','second refusal','batch','secret','invalid second system','sent failure']){
     await t.test(scenario,async child=>{
       const id=randomUUID(),modelFile=id+'.lapin'
       const path=store.storage.project!.model(modelFile,true)
@@ -120,6 +120,11 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
           assert.deepEqual(results.map(r=>r.status),['rejected','rejected'])
           assert.ok(o.signal?.aborted)
           assert.deepEqual(ops,prefix)
+        }else if(scenario==='secret'){
+          await assert.rejects(execute({...bad,service:secret}),e=>e instanceof Problem&&!/private|重试/.test(e.message))
+          assert.ok(o.signal?.aborted)
+          await assert.rejects(execute(good))
+          assert.deepEqual(ops,[...prefix,'session.catalogue'])
         }else if(scenario==='batch'){
           // The second step depends on a model lookup that only the engine can reject.
           await assert.rejects(execute({steps:[{command:system,args:good},{command:'storey.update',args:{id:'missing'}}]},'edit.batch'),
@@ -131,6 +136,7 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
             assert.ok(e instanceof Problem)
             assert.equal(classifyAstraFailure(e),'service_rejected')
             assert.match(e.message,/未发送.*coldWater.*重试一次/)
+            assert.match(e.message,/lapin_catalogue.*ASCII.*不得更换服务/)
             assert.doesNotMatch(e.message,/private/)
             return true
           })

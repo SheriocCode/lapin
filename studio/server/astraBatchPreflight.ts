@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import catalogue from '../../engine/src/Platform/Lapin.Protocol/catalogue.json' with {type:'json'}
-import { batchProblem } from './astraFailure.ts'
-import { record,type Problem } from './policy.ts'
+import { batchProblem,markFailure } from './astraFailure.ts'
+import { record,Problem } from './policy.ts'
 
 type Args=Record<string,unknown>
 type Read=()=>Promise<unknown>
@@ -20,6 +20,14 @@ function matches(active:unknown,name:string){
 export function verified(active:unknown){
   return matches(active,system)&&service?.type==='str'&&service.default==='heating'&&values.includes('heating')&&
     values.length===11&&new Set(values).size===11&&values.every(value=>/^[a-z][a-zA-Z]{0,31}$/.test(value))
+}
+
+// Only compare against the verified catalogue. Never rewrite the submitted call.
+export function serviceSpelling(value:string){
+  if(!/^[A-Za-z]{1,32}$/.test(value)||values.includes(value))return
+  const lower=value.toLowerCase()
+  const candidates=values.filter(item=>item.toLowerCase()===lower)
+  if(candidates.length===1)return candidates[0]
 }
 
 function structural(step?:number,reason:'invalid_structure'|'nested_batch'='invalid_structure'){
@@ -113,10 +121,10 @@ export function batchPreflight(){
       if(!step)return
       const single=serial()
       const active=await catalogueOf()
-      if(!verified(active))return
+      if(!verified(active))throw markFailure(new Problem('无法核实机电系统目录，本批次未发送。'),'invalid_arguments')
       const error=batchProblem({stage:'preflight',reason:'service_rejected',step},'service_rejected',400)
       const before=candidate(call,step-1)
-      if(single&&serial()&&before&&!values.includes(before.value)&&matches(active,'edit.batch')&&
+      if(single&&serial()&&before&&serviceSpelling(before.value)&&matches(active,'edit.batch')&&
         (!before.floor||matches(active,'storey.update')))pending={error,index:step-1,before}
       throw error
     },
@@ -131,7 +139,7 @@ export function batchPreflight(){
       const state=pending
       if(!state||state.error!==error||!serial())return false
       const after=candidate(call,state.index)
-      if(!after||!values.includes(after.value)||!isDeepStrictEqual(after.args,state.before.args))return false
+      if(!after||after.value!==serviceSpelling(state.before.value)||!isDeepStrictEqual(after.args,state.before.args))return false
       const active=await catalogueOf()
       if(!verified(active)||!matches(active,'edit.batch')||after.floor&&!matches(active,'storey.update')||!serial())return false
       const building=checkedBuilding(await nodes(),after.floor)

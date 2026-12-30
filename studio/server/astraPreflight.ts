@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { batchPreflight,checkedBuilding,values,verified,type Target } from './astraBatchPreflight.ts'
+import { batchPreflight,checkedBuilding,serviceSpelling,values,verified,type Target } from './astraBatchPreflight.ts'
 import { batchDetail,batchProblem,markFailure } from './astraFailure.ts'
 import { Problem,record } from './policy.ts'
 
@@ -24,7 +24,7 @@ type Read=()=>Promise<unknown>
 
 export function astraPreflight(nodes?:Read){
   const batch=batchPreflight()
-  let pending:{building:string;index:number;error:Problem}|{building:string;direct:Args}|undefined
+  let pending:{building:string;index:number;error:Problem}|{building:string;direct:Args;spelling:string}|undefined
   let used=false
   let accepted:{building:string;service:string;index?:number}|undefined
   let target:Target|undefined
@@ -53,26 +53,28 @@ export function astraPreflight(nodes?:Read){
           pending=offer
           used=true
           const hint=batchProblem(batchDetail(offer.error)!,'service_rejected',400)
-          hint.message+=' 请用 lapin_catalogue 查询 mep.createSystem，核对委托后仅改该步 service，保持其他字段与顺序，单独用完整批次重试一次。无法确定请停止，本轮将回滚。'
+          hint.message+=' 请用 lapin_catalogue 查询 mep.createSystem，仅将该步 service 的 ASCII 字母大小写改为目录中的精确拼写，不得更换服务，保持其他字段与顺序，单独用完整批次重试一次。无法确定请停止，本轮将回滚。'
           return hint
         }
       }
-      const value=call.command===command&&Object.hasOwn(args,'service')?args.service:undefined
+      const value=name===command&&Object.hasOwn(args,'service')?args.service:undefined
       if(!previous&&(typeof value!=='string'||values.includes(value)))return
-      if(typeof value!=='string'||!value.trim()||!simple(call,args)||!serial()||used&&!previous)throw invalid()
+      if(call.command!==command||typeof value!=='string'||!simple(call,args)||!serial()||used&&!previous)throw invalid()
       if(!verified(await catalogueOf())||!serial())throw invalid()
+      const spelling=previous?.spelling??serviceSpelling(value)
+      if(!spelling||previous&&value!==spelling)throw invalid()
       const building=nodes&&checkedBuilding(await nodes())
       if(!building||!serial())throw invalid()
       if(previous){
-        if(previous.building!==building||!values.includes(value)||!isDeepStrictEqual({...args,service:null},previous.direct))throw invalid()
+        if(previous.building!==building||!isDeepStrictEqual({...args,service:null},previous.direct))throw invalid()
         accepted={building,service:value}
         return
       }
-      pending={building,direct:{...args,service:null}}
+      pending={building,spelling,direct:{...args,service:null}}
       used=true
       // Only this return path is recoverable. A throw, including an identical
       // editor error, always follows the normal abort path.
-      return markFailure(new Problem(`mep.createSystem 失败，未发送。service 区分大小写，可选 ${values.join('、')}。请用 lapin_catalogue 的 filter 填 mep.createSystem，核对委托后仅改 service，单独重试一次。无法确定请停止，本轮将回滚。`),'service_rejected')
+      return markFailure(new Problem(`mep.createSystem 失败，未发送。service 区分大小写，可选 ${values.join('、')}。请用 lapin_catalogue 的 filter 填 mep.createSystem，仅将 service 的 ASCII 字母大小写改为目录中的精确拼写，不得更换服务，单独重试一次。无法确定请停止，本轮将回滚。`),'service_rejected')
     },
     beforeSend(serial:()=>boolean){
       if(used&&!serial())throw invalid()
