@@ -75,6 +75,9 @@
   padding-block: 3px;
 }
 .cf-row:first-child { color: var(--ink-muted); font-size: 11px; }
+/* Keep the icon visible inside the 23–25 px columns with the desktop button theme. */
+.cf-panel .cf-row > button { padding-inline: 2px; min-height: 24px; }
+.cf-panel .cf-row > button svg { flex: none; }
 .cf-row [role=alert] { grid-row: 2; text-align: left; }
 .cf-color { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 3px; }
 .cf-panel .cf-color input { font: 12px var(--mono); padding: 2px; }

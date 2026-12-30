@@ -711,6 +711,12 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           const colors=fit.getByRole('tab',{name:'着色'})
           const analysis=fit.getByRole('tab',{name:'分析'})
           await colors.click()
+          const icons=await fit.locator('.cf-row > button svg').evaluateAll(nodes=>nodes.map(node=>{
+            const icon=node.getBoundingClientRect(),button=node.parentElement.getBoundingClientRect()
+            return icon.width>=13&&icon.height>=13&&icon.left>=button.left&&icon.right<=button.right
+          }))
+          assert.equal(icons.length,9)
+          assert.ok(icons.every(Boolean),'All five visibility and four remove icons must fit their buttons')
           await fit.getByLabel('在视口显示图例').check()
           // A panel overlapping the legend temporarily hides it on compact viewports.
           await fitButton.click()
@@ -730,6 +736,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await fit.getByLabel('显示第 4 档').click()
           await fit.getByLabel('仅看超差').check()
           await page.waitForFunction(n=>window.fitProbe.indices===n,changed[4],{timeout:5000})
+          await page.screenshot({path:'.artifacts/cloud-fit-colors.png'})
           await analysis.click()
           assert.deepEqual(await bins(),changed)
           const saved=await stats.innerText()
