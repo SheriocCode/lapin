@@ -562,6 +562,40 @@ public static partial class Runs
         return pts;
     }
 
+    // drawRun has optional ends. An explicit connect must describe exactly one destination.
+    static JsonObject ConnectionTarget(IModelView model, Entity run, JsonObject args)
+    {
+        static CommandException Invalid() => new("Specify one node and optional port or one run with at most one station or point.");
+        static string Identifier(JsonNode? value) =>
+            value is JsonValue v && v.TryGetValue<string>(out var id) && !string.IsNullOrWhiteSpace(id) ? id : throw Invalid();
+
+        // The graph evaluator supplies storeyId even for commands that do not place an object.
+        var nested = args.ContainsKey("to");
+        foreach (var (key, _) in args)
+            if (key is not ("runId" or "end" or "storeyId") && !(nested ? key == "to" : key is "nodeId" or "port"))
+                throw Invalid();
+
+        var target = nested ? args["to"] as JsonObject ?? throw Invalid() : args;
+        if (target.ContainsKey("nodeId"))
+        {
+            if (nested && target.Any(p => p.Key is not ("nodeId" or "port"))) throw Invalid();
+            var id = Identifier(target["nodeId"]);
+            if (target.ContainsKey("port"))
+            {
+                var port = Identifier(target["port"]);
+                var node = model.Get(id);
+                if (node == null || !Nodes.IsNode(node) || !Nodes.LocalPorts(model, node).Any(p =>
+                    p.Key == port && Roles.Takes(p, SettingOf(model, run).Service)))
+                    throw new CommandException("Choose a compatible node port.");
+            }
+            return target;
+        }
+
+        if (!nested || target.Any(p => p.Key is not ("runId" or "station" or "at"))) throw Invalid();
+        Identifier(target["runId"]);
+        return target;
+    }
+
     /// <summary>An end as a command names it: {nodeId, port?} or {runId, station? | at: [x, y]}.</summary>
     static void ConnectEnd(ICommandContext ctx, Entity run, string end, JsonNode? spec)
     {
@@ -710,10 +744,11 @@ public static partial class Runs
             // catalogue to: Or {runId, station} on another run in the same system. Numeric station measures metres along the target's plan polyline from its start, clamped to the range from zero to full length.
             // catalogue to: Zero and full length attach at the target's start and end respectively. An interior station makes a branch.
             // catalogue to: Without station, {runId, at: [x, y]} projects a plan point in metres onto the target. {runId} projects the source end.
-            var run = ctx.Model.Get((string?)a["runId"] ?? "") ?? throw new CommandException("Which run?");
+            // catalogue to: Choose exactly one target. Do not specify a target end. With to omitted, supply nodeId and optional port at the top level.
+            var run = ctx.Model.Get(Args.Str(a["runId"], "Source run") ?? "") ?? throw new CommandException("Which run?");
             if (!IsRun(run)) throw new CommandException("Not a run.");
             var end = a.ContainsKey("end") ? RequireEnd(Args.Str(a["end"], "Run end")) : "end";
-            ConnectEnd(ctx, run, end, a["to"] ?? a);
+            ConnectEnd(ctx, run, end, ConnectionTarget(ctx.Model, run, a));
             return null;
         });
 
