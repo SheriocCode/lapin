@@ -82,11 +82,12 @@ export class CodexClient {
     this.onExit = onExit
   }
 
-  async start(): Promise<void> {
+  private async initialize(path = findCodex(), probe = false): Promise<unknown> {
     if (this.child || this.closed) throw new Problem('不可重复启动 Codex 会话。', 409)
-    const path = findCodex()
     if (!path) throw new Problem('找不到 Codex CLI，请安装或设置 STUDIO_CODEX_BIN。', 503)
-    const child = this.child = childProcess.spawn(path, serverArgs(this.project), {
+    const args = serverArgs(this.project)
+    if (probe) args.push('-c', 'analytics.enabled=false', '-c', 'check_for_update_on_startup=false')
+    const child = this.child = childProcess.spawn(path, args, {
       cwd: this.cwd, env: environment(), windowsHide: true, stdio: 'pipe',
     })
     const failed = () => this.finish(new Problem('Codex 进程已断开，请检查本机安装和登录状态。', 503))
@@ -102,11 +103,45 @@ export class CodexClient {
       catch { this.finish(new Problem('无法处理 Codex 会话消息。', 502)) }
     })
     try {
-      await this.request('initialize', {
+      const info = await this.request('initialize', {
         clientInfo: { name: 'lapin_studio', title: 'Lapin Studio', version: '0.1.0' },
         capabilities: { experimentalApi: true, requestAttestation: false },
       })
       this.send({ method: 'initialized', params: {} })
+      return info
+    } catch (error) {
+      this.close()
+      throw error
+    }
+  }
+
+  // A separate client with no workspace, tools, config/read or thread lifecycle.
+  static async inspect(path: string, cwd: string, timeoutMs: number) {
+    const client = new CodexClient(cwd, () => {}, async () => { throw new Error() }, () => {})
+    const timer = setTimeout(() => client.finish(new Problem('Codex 检查超时。', 504)), timeoutMs)
+    try {
+      const info = await client.initialize(path, true)
+      if (!info || typeof info !== 'object' || !('userAgent' in info) ||
+          typeof info.userAgent !== 'string' || !info.userAgent.trim()) return
+      const account = await client.request<unknown>('account/read', { refreshToken: false })
+        .catch(error => {
+          // An RPC rejection cannot establish login state. A dropped or timed
+          // out transport still invalidates the service check itself.
+          if (client.closed) throw error
+          return undefined
+        })
+      return { userAgent: info.userAgent, account }
+    } finally {
+      clearTimeout(timer)
+      client.close()
+      const child = client.child
+      if (child?.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }
+  }
+
+  async start(): Promise<void> {
+    await this.initialize()
+    try {
       // Codex merges tables, so an empty mcp_servers would still start the user's
       // global servers. Disable each configured server in this thread only.
       const { config } = await this.request('config/read', { cwd: this.cwd, includeLayers: false })

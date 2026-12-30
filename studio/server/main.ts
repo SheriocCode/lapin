@@ -16,6 +16,7 @@ import { labFile, listLabs, runLab } from './labService.ts'
 import { checkInputs } from './scanPreparation.ts'
 import { saveInputs } from './scanInputs.ts'
 import { astraRuntime } from './directWorkspace.ts'
+import { createConnectionCheck } from './astraConnection.ts'
 import { DirectService, directContext, directCopy } from './direct.ts'
 import { recoverDirect, recoveryBusy } from './directRecovery.ts'
 import { checkpointDirect, markField, reviewBusy, reviewDirect, reviewState, reviewStation } from './directReview.ts'
@@ -119,6 +120,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
   const runner=new Runner(store)
   let fitCache:CloudFitCache|undefined
   const direct=new DirectService()
+  const checkConnection=createConnectionCheck()
   let inputCheck:AbortController|undefined
   const slabJobs=new Set<string>()
   const assets=new Map<string,string>()
@@ -261,6 +263,12 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
       return stream(res,asset)
     }
     insist(req.method==='POST' && req.headers['x-lapin-studio']==='1','请求无效',403)
+    if(key==='/api/astra/connection'){
+      insist(req.headers.origin===origin,'请从本机 Lapin 发起请求。',403)
+      const data=await body(req,128)
+      insist(typeof data.refresh==='boolean'&&Object.keys(data).length===1,'检查参数无效。')
+      return json(res,await checkConnection(data.refresh))
+    }
     if(key==='/api/engineering/cloud-fit'){
       const project=store.storage.project
       insist(project&&req.headers.origin===origin&&url.searchParams.get('id')===project.id,'当前工程已变化。',409)

@@ -6,7 +6,10 @@ import { home } from './native.ts'
 import { between, insist, Problem, record, string } from './policy.ts'
 import { CodexClient } from './codexClient.ts'
 
-export const codexModel=process.env.STUDIO_CODEX_MODEL || 'gpt-6.3-astra'
+const modelOverride=process.env.STUDIO_CODEX_MODEL
+export const codexModel=modelOverride || 'gpt-6.3-astra'
+export const codexModelSource=modelOverride ? 'override' : 'default'
+export const codexEffort='high'
 function deferred<T>(){
   let resolve!:(value:T)=>void, reject!:(error:Error)=>void
   const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no})
@@ -120,7 +123,7 @@ export async function runCodex(o:TurnOptions, Client=CodexClient) {
       client.request('thread/start',{...settings,...(!o.workspace?{environments:[]}:{}),dynamicTools:o.tools,ephemeral:!!o.ephemeral}))
     threadId=start.thread.id
     insist(threadId&&(!o.previous||o.previous===threadId)&&start.model===codexModel,'Codex 返回的会话或模型与请求不符。',502)
-    const result=await wait(client.request('turn/start',{threadId,...(!o.workspace?{environments:[]}:{}),input:turnInput(o.prompt,o.images),effort:'high'}))
+    const result=await wait(client.request('turn/start',{threadId,...(!o.workspace?{environments:[]}:{}),input:turnInput(o.prompt,o.images),effort:codexEffort}))
     turnId=result.turn.id
     o.control?.(async (message,images)=>{
       await client.request('turn/steer',{threadId,expectedTurnId:turnId,input:turnInput(message,images)})
