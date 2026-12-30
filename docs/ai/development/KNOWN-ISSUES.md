@@ -17,7 +17,7 @@
 | [BUG-011](#bug-011) | Windows 工程写入限制无法保证工程外拒读 | 本机执行环境与集成 | 高 | 合成复现，未解决。本次 B4 接受默认权限 |
 | [BUG-012](#bug-012) | Astra 创建机电系统失败后整轮回滚，缺少可定位原因 | 命令目录与实验记录 | 高 | 合成复现多种失败路径，真实触发条件未知 |
 | [BUG-013](#bug-013) | 机电系统接受负的默认尺寸，非法平面值处理不一致 | 引擎，影响待核 | 中 | 合成复现，未修改引擎 |
-| [BUG-014](#bug-014) | 失败步骤可能记录无关输入编号，原生错误原文可能传入助手及末帧 | 本地集成 | 高 | 合成复现，需在实测前修复 |
+| [BUG-014](#bug-014) | 失败步骤可能记录无关输入编号，原生错误原文可能传入助手及末帧 | 本地集成 | 高 | 脱敏修复已合入，待与自纠联合复核 |
 
 ## 记录规则
 
@@ -49,6 +49,8 @@ node --experimental-strip-types studio/tests/upstream/column-vertical-move.mjs
 | 已关联上一层、顶部偏移 2500 mm 的柱沿 +Z 移动 | 5500 | 5500 | 1 项通过 |
 
 例如第一项预期柱底和柱顶为 500、6000 mm，实测为 500、3500 mm。重开后把层高改为 4000 mm，5 个异常目标的柱高均随之变为 4000 mm。首轮结果为 3/8 通过，退出码 `1`。
+
+`b5e301dac` 用开发槽位 19 复测，8 项中仍为相同 5 项失败，重开后偏差保留。水平移动、水平复制和已关联柱的对照通过，退出码 `1`。继续等待上游修复。
 
 **定位**　[移动参数](../../../ui/src/viewport/moveIn3d.ts)将 Z 位移传给 `up`。[CoreModule.cs](../../../engine/src/Platform/Lapin.Platform/CoreModule.cs) 调用 [ElementRise.Lift / KeysOf](../../../engine/src/Platform/Lapin.Platform/Placement.cs)（`98fb94358c`）。它按[柱类声明](../../../engine/src/Modules/Structure/Lapin.Structure/StructureModule.cs)写入此前为空的 `topOffset`。[ColumnTop.Of / Height](../../../engine/src/Modules/Structure/Lapin.Structure/ColumnTop.cs)（`1f6a16d64`）据此推断柱顶关联上一层。操纵器和 Astra 共用这一引擎路径。
 
@@ -159,3 +161,5 @@ pnpm --filter ui exec vitest run src/i18n/phrasesInCode.test.ts
 ## BUG-014
 
 `117916272` 独立复核。在合成 `mep.createSystem` 中附带无关的标记编号，检查 [步骤](../../../studio/server/astraProcess.ts) 和重开记录。替身编辑器返回带标记的未知错误，检查 [原生编辑器错误](../../../studio/server/astraEditor.ts)、助手工具异常和 [末帧](../../../studio/server/astraStream.ts)。标记可分别进入步骤或异常，即使诊断类别为未知。需在各边界验证不再转发这些值，保留有效操作的构件定位、已知错误提示及回滚。合成标记仅用于验证传播路径，未证实真实资料泄露。
+
+`e2a4a4178` 将目标记录限定于成功编辑，`a06a4feec` 在原生回复边界只返回固定提示。合入 `b5e301dac` 后 13 项专项通过，覆盖合成标记、排队失败、重新打开和成功构件定位。与发送前校验联合验证后再决定关闭。
