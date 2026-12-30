@@ -62,9 +62,11 @@ export function CloudFit(props:Props){
         stopWatching=undefined
       }
     })
-    if(!compare&&!issues)void session.attach(ctx)
-    else session.detach()
     return session.detach
+  },[session])
+  useLayoutEffect(()=>{
+    if(!compare&&!issues)void session.refreshGeometry(ctx)
+    else session.detach()
   },[session,ctx,compare,issues])
   const painted=!!result&&coloring&&!checking&&!updating&&!reason
   useLayoutEffect(()=>()=>{

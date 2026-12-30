@@ -8,7 +8,7 @@ export type FitScope = { id:string; model:string }
 type Target = string[] | null
 type Entry = { token:string; input:string; points:number; target:Target; settings:unknown }
 type Layout = [string,number][]
-export type FitKey = FitScope & { target:Target; input:string; layout:Layout; points:number; order:Map<string,string> }
+export type FitKey = FitScope & { target:Target; input:string; layout:Layout; points:number; geometry:string; order:Map<string,string> }
 export type FitRef = FitScope & Pick<Entry,'token'|'input'>
 const block=262144
 const invalid='贴合度缓存与当前数据不符。'
@@ -21,7 +21,7 @@ const jsonHash=(value:unknown)=>sha(new TextEncoder().encode(JSON.stringify(valu
 
 // Hash exact typed-array views, including nonzero offsets. Group small meshes
 // into bounded buffers to avoid a WebCrypto round trip per triangle set.
-async function geometry(parts:FaceSet[],signal:AbortSignal){
+export async function fitGeometry(parts:FaceSet[],signal:AbortSignal){
   const buffer=new Uint8Array(1024*1024)
   const hashes:string[]=[]
   let used=0
@@ -52,7 +52,7 @@ export async function cloudFitKey(scope:FitScope,target:Target,parts:FaceSet[],c
   sources:readonly {source:ScanSource;placement?:number[]}[],signal:AbortSignal,order=new Map<string,string>()):Promise<FitKey>{
   signal.throwIfAborted()
   const ids=target&&[...new Set(target)].sort()
-  const faces=await geometry(parts,signal)
+  const faces=await fitGeometry(parts,signal)
   const layout:Layout=[], coordinates:string[]=[]
   const stations=('resources' in cloud?[...cloud.resources.values()]:sources).map(({source:s,placement})=>{
     if(placement&&!placement.every(Number.isFinite))throw Error(invalid)
@@ -88,7 +88,7 @@ export async function cloudFitKey(scope:FitScope,target:Target,parts:FaceSet[],c
   if(!points||new Set(layout.map(([key])=>key)).size!==layout.length)throw Error(invalid)
   const input=await jsonHash([scope.id,scope.model,ids,faces,stations,layout,coordinates])
   signal.throwIfAborted()
-  return {...scope,target:ids,input,layout,points,order}
+  return {...scope,target:ids,input,layout,points,geometry:faces.join(),order}
 }
 
 async function post(id:string,body:string|Uint8Array<ArrayBuffer>,signal?:AbortSignal,query=''){

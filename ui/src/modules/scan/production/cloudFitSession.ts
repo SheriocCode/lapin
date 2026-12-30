@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import { cloudFitKey, deleteCloudFit, lastCloudFit, loadCloudFit, saveCloudFit, updateCloudFit,
+import { cloudFitKey, fitGeometry, deleteCloudFit, lastCloudFit, loadCloudFit, saveCloudFit, updateCloudFit,
   type FitRef, type FitScope } from './cloudFitCache'
 import { defaultDistanceRules, validateDistanceRules, type DistanceRules, type DistanceSummary } from './distanceRules'
 import { measureCloud, rebinDistances, type Distances } from './measureCloud'
@@ -25,7 +25,7 @@ export function fitFaces(...args:Parameters<typeof targetFaces>){
 
 type Settings = { rules:DistanceRules; coloring:boolean; legendVisible:boolean; collapsed:boolean }
 type Result = {
-  target:Target; label:string; input:string; ref?:FitRef
+  target:Target; label:string; input:string; geometry:string; ref?:FitRef
   distances:Distances; order:Map<string,string>
   summary:DistanceSummary; bands:Map<string,Uint8Array>
 }
@@ -54,11 +54,23 @@ const sameBins=(a:DistanceRules,b:DistanceRules)=>a.threshold===b.threshold&&a.s
 const deleting=new Map<string,Promise<void>>()
 const modelKey=({id,model}:FitScope)=>JSON.stringify([id,model])
 
+// Only valid while the same stream stays mounted. Resource replacement and
+// registration edits must go through the full point-order check.
+function mountedStream({cloud,total}:FitContext){
+  if(!('resources' in cloud))return
+  const stamp=JSON.stringify([cloud.project,total,[...cloud.resources].map(([id,r])=>[
+    id,r.rev,r.source.id,r.source.previewId,r.source.revision,r.source.bytes,r.source.output,
+    r.placement,r.missing,r.tiles?.url,r.tiles?.index
+  ])])
+  return {resources:cloud.resources,stamp}
+}
+
 // One active working model. Keep CPU data across viewport lifetimes, never the scene or model meshes.
 export class CloudFitSession {
   readonly store=createStore<State>(()=>({...defaults(),mode:'all',checking:false,updating:false}))
   private set=this.store.setState
   private get=this.store.getState
+  private mounted?:ReturnType<typeof mountedStream>
   private attached?:FitContext
   private task?:AbortController
   private edit?:AbortController
@@ -73,6 +85,7 @@ export class CloudFitSession {
 
   detach=()=>{
     this.attached=undefined
+    this.mounted=undefined
     this.task?.abort()
     this.edit?.abort()
     this.set({...this.applied,result:undefined,checking:false,updating:false,done:undefined})
@@ -81,6 +94,33 @@ export class CloudFitSession {
   invalidate=()=>{
     this.detach()
     this.set({stale:this.current?.ref,error:expired})
+  }
+
+  // Only render/mesh changes inside a live viewport can use this fast path.
+  // An explicit attach, including turning coloring back on, always reads all blocks.
+  async refreshGeometry(ctx:FitContext){
+    const {result,updating,done}=this.get()
+    const old=this.attached, mounted=this.mounted
+    const sameStream=()=> {
+      if(!mounted||old?.cloud!==ctx.cloud||old.sources!==ctx.sources)return false
+      const next=mountedStream(ctx)
+      return next?.resources===mounted.resources&&next.stamp===mounted.stamp
+    }
+    if(!result||updating||done!==undefined||!sameStream())return this.attach(ctx)
+    this.task?.abort()
+    const {signal}=this.task=new AbortController()
+    this.attached=ctx
+    this.set({checking:true,result:undefined})
+    try{
+      const {parts,label}=ctx.faces(result.target)
+      const digest=(await fitGeometry(parts,signal)).join()
+      signal.throwIfAborted()
+      if(digest!==result.geometry||!sameStream())return this.attach(ctx)
+      this.current={...result,label}
+      this.set({result:this.current,checking:false})
+    }catch{
+      if(!signal.aborted)return this.attach(ctx)
+    }
   }
 
   async attach(ctx:FitContext){
@@ -105,6 +145,7 @@ export class CloudFitSession {
       signal.throwIfAborted()
       if(key.points!==ctx.total)throw Error(expired)
       if(previous&&previous.input===key.input){
+        this.mounted=mountedStream(ctx)
         this.current={...previous,label,order:key.order}
         this.set({result:this.current,stale:undefined})
         return
@@ -116,7 +157,8 @@ export class CloudFitSession {
       const bins=await rebinDistances(saved.distances,display.rules,signal)
       signal.throwIfAborted()
       this.applied=display
-      this.current={...bins,label,target,ref:saved.ref,input:key.input,distances:saved.distances,
+      this.mounted=mountedStream(ctx)
+      this.current={...bins,label,target,ref:saved.ref,input:key.input,geometry:key.geometry,distances:saved.distances,
         order:key.order}
       this.set({...display,result:this.current,stale:undefined})
     }catch(e){
@@ -160,7 +202,8 @@ export class CloudFitSession {
       signal.throwIfAborted()
       const ref=this.persistent?await saveCloudFit(key,measured.distances,display,signal):undefined
       signal.throwIfAborted()
-      this.current={...measured,label,target:key.target,ref,input:key.input,order}
+      this.mounted=mountedStream(ctx)
+      this.current={...measured,label,target:key.target,ref,input:key.input,geometry:key.geometry,order}
       this.applied=display
       this.set({...display,result:this.current,stale:undefined,original:key.target,mode:'original'})
     }catch(e){

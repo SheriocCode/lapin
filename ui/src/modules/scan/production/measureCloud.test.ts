@@ -84,11 +84,33 @@ it('preserves tile keys, offsets, and order across survey batches',async()=>{
   const result=session.store.getState().result!
   expect(session.store.getState().error).toBeUndefined()
   expect(offset).toBe(13)
+  const same={...ctx,faces:()=>({parts:structuredClone(parts),label:'renamed'})}
+  await session.refreshGeometry(same)
+  expect(session.store.getState().result?.label).toBe('renamed')
+  expect(session.store.getState().result?.distances).toBe(result.distances)
+  expect(offset).toBe(13)
+  if(!('resources' in cloud))throw Error('expected stream')
+  cloud.resources=new Map(cloud.resources)
+  await session.refreshGeometry(ctx)
+  expect(offset).toBe(26)
+  const station=cloud.resources.get('aa')!
+  station.placement=[1,0,0,0.2,0,1,0,0,0,0,1,0]
+  await session.refreshGeometry(same)
+  expect(offset).toBe(39)
+  expect(session.store.getState().result).toBeUndefined()
+  station.placement=undefined
+  await session.attach(ctx)
+  expect(offset).toBe(52)
+  const edited=structuredClone(parts)
+  edited[0].positions[0]=.01
+  await session.refreshGeometry({...ctx,faces:()=>({parts:edited,label:'edited'})})
+  expect(offset).toBe(65)
+  expect(session.store.getState().result).toBeUndefined()
   session.detach()
   const reloaded=await readDisplay('p',undefined,[source],signal,vi.fn())
   await session.attach({...ctx,cloud:reloaded})
   expect(session.store.getState().result?.distances).toBe(result.distances)
-  expect(offset).toBe(26)
+  expect(offset).toBe(78)
   expect(progress.mock.calls).toEqual([[12],[13]])
   expect([...result.distances.keys()]).toEqual(nodes.map(([name])=>'aa/'+name))
   expect([...result.distances.values()].map(d=>d[0])).toEqual(nodes.map((_,i)=>(i+1)*125))
