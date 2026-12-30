@@ -70,18 +70,43 @@ test('Astra desktop dock checks only on open or request and remembers actual tur
     assert.doesNotMatch(await dock.innerText(),/private|sk-secret/)
     assert.notEqual(await dialog.locator('dt:has-text("本会话最近成功") + dd').innerText(),'未确认')
     await page.keyboard.press('Escape')
+    // Locator.click scrolls clipped controls into view. Test the actual pointer target after resize.
+    async function clickVisible(control,{requireFullComposer=false}={}){
+      const point=await control.evaluate(async el=>{
+        const doc=el.ownerDocument,view=doc.defaultView
+        await new Promise(resolve=>view.requestAnimationFrame(()=>view.requestAnimationFrame(resolve)))
+        const rect=el.getBoundingClientRect()
+        const compose=el.closest('.astra-compose')
+        const box=compose.getBoundingClientRect()
+        const left=box.left+compose.clientLeft,top=box.top+compose.clientTop
+        const x=rect.left+rect.width/2,y=rect.top+rect.height/2
+        return {x,y,visible:rect.left>=Math.max(0,left)&&rect.top>=Math.max(0,top)&&
+          rect.right<=Math.min(view.innerWidth,left+compose.clientWidth)&&
+          rect.bottom<=Math.min(view.innerHeight,top+compose.clientHeight),
+          hit:el.contains(doc.elementFromPoint(x,y)),height:compose.clientHeight,
+          content:compose.scrollHeight,scroll:compose.scrollTop}
+      })
+      assert.ok(point.visible&&point.hit&&point.scroll===0,JSON.stringify(point))
+      if(requireFullComposer)assert.ok(point.content<=point.height,JSON.stringify(point))
+      await page.mouse.click(point.x,point.y)
+    }
+    const draft='停止测试，保留这段长草稿。'.repeat(60)
     const sizes=[[640,520],[480,720],[800,600],[1440,900]]
     for(const [width,height] of sizes){
-      await input.fill('停止测试')
+      await input.fill(draft)
       await button('发送').click()
       const pending=page.waitForRequest('**/api/direct/chat')
       await button('确认发送').click()
       await pending
       await page.setViewportSize({width,height})
-      await button('停止').click({timeout:5000})
+      await clickVisible(button('停止'),{requireFullComposer:true})
       await button('发送').waitFor()
-      assert.equal(await input.inputValue(),'停止测试')
-      await input.click()
+      assert.equal(await input.inputValue(),draft)
+      await clickVisible(input)
+      await page.keyboard.press('Control+Home')
+      assert.equal(await input.evaluate(el=>el.scrollTop),0)
+      await page.keyboard.press('Control+End')
+      assert.ok(await input.evaluate(el=>el.scrollTop>0))
       await page.keyboard.press('ControlOrMeta+a')
       await page.keyboard.insertText('可输入')
       assert.equal(await input.inputValue(),'可输入')
