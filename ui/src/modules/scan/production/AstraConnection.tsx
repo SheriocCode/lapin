@@ -1,0 +1,136 @@
+import { useId, useRef, useState } from 'react'
+import { RefreshCw, Settings, X } from 'lucide-react'
+import './astraConnection.css'
+
+export interface AstraConnectionInfo {
+  checkedAt: number
+  cli: 'found' | 'missing' | 'invalid'
+  source: 'auto' | 'override'
+  version?: string
+  service: 'ready' | 'failed' | 'timeout' | 'unknown'
+  auth: 'signed-in' | 'signed-out' | 'unknown'
+  method?: 'chatgpt' | 'apiKey' | 'other'
+  maskedAccount?: string
+  model: string
+  effort: string
+  engine: 'found' | 'missing' | 'unknown'
+}
+
+export interface AstraConnectionProps {
+  info?: AstraConnectionInfo | null
+  checking?: boolean
+  failed?: boolean
+  busy?: boolean
+  modelSource?: 'default' | 'override' | 'unknown'
+  lastTask?: { result: 'success' | 'failed' | 'stopped', at: number } | null
+  onRefresh: () => void
+}
+
+const unknown = '未确认'
+const efforts = new Map(Object.entries({
+  minimal:'最低', low:'低', medium:'中', high:'高', xhigh:'极高', none:'关闭',
+}))
+
+function time(at?: number) {
+  if (!at || at < 0 || !Number.isFinite(new Date(at).getTime())) return unknown
+  return new Date(at).toLocaleString('zh-CN', { hour12:false })
+}
+
+function account(info?: AstraConnectionInfo | null) {
+  if (info?.auth !== 'signed-in') return unknown
+  const value = info.maskedAccount ?? ''
+  // Only accept an already masked label. Never fall back to raw identity.
+  return /^[\w.-]{0,3}[*•…]+[\w.-]{0,3}(?:@[\w.*•…-]{1,40})?$/.test(value) ? value : unknown
+}
+
+function diagnostic(info: AstraConnectionProps['info'], checking?: boolean, failed?: boolean) {
+  if (checking) return ['正在检查本机', '请等待本机检查完成。']
+  if (failed) return ['本机检查失败', '请确认 Lapin 本机服务正在运行，然后重新检查。']
+  if (!info) return ['本机状态未确认', '重新检查以查看本机 Codex 状态。']
+  if (info.cli === 'missing') return ['未找到 Codex CLI', '请确认本机已安装 Codex CLI，并检查启动配置。']
+  if (info.cli === 'invalid') return ['CLI 验证失败', '请核对指定的程序和版本。']
+  if (info.service === 'timeout') return ['本机服务超时', '请稍后重新检查，若仍超时请核对 CLI 版本。']
+  if (info.service === 'failed') return ['本机服务启动失败', '请确认 CLI 支持 app-server 并允许本机启动。']
+  if (info.service !== 'ready' || info.cli !== 'found') return ['本机服务未确认', '请核对本机 CLI 后重新检查。']
+  if (info.auth === 'signed-out') return ['Codex 未登录', '请在 Lapin 外登录 Codex CLI，再重新检查。']
+  if (info.auth !== 'signed-in') return ['登录状态未确认', '请在 Codex CLI 中核对登录状态。']
+  if (info.engine === 'missing') return ['未找到建模引擎', '请检查 Lapin 引擎安装。建模任务可能受影响。']
+  return ['本机 Codex 已登录', '如任务失败，请核对账号额度、模型权限和网络。']
+}
+
+export function AstraConnection(props: AstraConnectionProps) {
+  const { checking, failed, busy, lastTask, modelSource, onRefresh } = props
+  const info = checking || failed ? null : props.info
+  const [status, advice] = diagnostic(info, checking, failed)
+  const model = info && /^(?:gpt-|o\d|codex-)[a-z0-9.-]{0,48}$/i.test(info.model) ? info.model : unknown
+  const effort = efforts.get(info?.effort ?? '') ?? unknown
+  const version = info?.version?.match(/^(?:codex-cli )?v?(\d{1,5}\.\d{1,5}\.\d{1,5})$/)?.[1]
+  const cli = info?.cli === 'found' ? info : null
+  const login = cli?.service === 'ready' ? cli : null
+  const method = login?.method && ({chatgpt:'ChatGPT',apiKey:'API 密钥',other:'其他'})[login.method]
+  const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [settings, setSettings] = useState(false)
+  const titleId = useId()
+  function open(full: boolean) {
+    setSettings(full)
+    dialog.current?.showModal()
+    heading.current?.focus()
+  }
+
+  return <div className="astra-connection">
+    <button type="button" aria-haspopup="dialog" onClick={()=>open(false)}>
+        <strong aria-live="polite">{busy && '任务中 · '}{status}</strong>
+      <span>{model} · 推理 {effort}</span>
+    </button>
+    <button type="button" aria-label="Astra 设置" aria-haspopup="dialog" onClick={()=>open(true)}>
+      <Settings size={16} aria-hidden/>
+    </button>
+    <dialog ref={dialog} aria-labelledby={titleId} onKeyDown={event=>event.stopPropagation()}>
+      <header>
+        <h2 id={titleId} ref={heading} tabIndex={-1}>{settings ? 'Astra 设置' : '连接详情'}</h2>
+        <button type="button" aria-label="关闭" onClick={()=>dialog.current?.close()}><X size={16} aria-hidden/></button>
+      </header>
+        <div className="astra-connection-body" key={String(settings)} tabIndex={0} role="region" aria-labelledby={titleId}>
+        {settings && <h3>连接与账号</h3>}
+        <strong role="status">{status}</strong>
+        <dl>
+          <dt>Codex CLI</dt><dd>{info ? ({found:'已找到',invalid:'验证失败',missing:'未找到'})[info.cli] : unknown}
+            {info && (info.source === 'override' ? ' · 手动指定' : ' · 自动查找')}</dd>
+          <dt>版本</dt><dd>{cli && version ? version : unknown}</dd>
+          <dt>app-server · stdio</dt><dd>{cli ? ({ready:'检查通过',failed:'失败',timeout:'超时',unknown})[cli.service] : unknown}</dd>
+          <dt>登录</dt><dd>{login?.auth === 'signed-in' ? '已登录 · '+(method ?? unknown) : login?.auth === 'signed-out' ? '未登录' : unknown}</dd>
+          <dt>账号</dt><dd>{account(login)}</dd>
+          <dt>建模引擎</dt><dd>{info ? ({found:'已找到',missing:'未找到',unknown})[info.engine] : unknown}</dd>
+          <dt>最近检查</dt><dd>{time(info?.checkedAt)}</dd>
+          <dt>本会话上次任务</dt><dd>{lastTask ? ({success:'成功',failed:'失败',stopped:'已停止'})[lastTask.result]+' · '+time(lastTask.at) : unknown}</dd>
+        </dl>
+        {busy && <p>任务进行中，结束后可重新检查。</p>}
+        <p>每轮任务单独启动并关闭本机服务。检查仅在本机进行，不发送工程资料，无法确认远端可用性。</p>
+        {settings && <>
+          <h3>模型与推理 · 只读</h3>
+          <dl>
+            <dt>模型</dt><dd>{model}</dd>
+            <dt>模型来源</dt><dd>{modelSource === 'override' ? '启动配置指定' : modelSource === 'default' ? 'Lapin 默认' : unknown}</dd>
+            <dt>推理强度</dt><dd>{effort}</dd>
+          </dl>
+          <h3>工程权限 · 按协作模式</h3>
+          <dl>
+            <dt>纯文字对话</dt><dd>仅讨论对话文字，不能查看工程或编辑模型。</dd>
+            <dt>工程分析</dt><dd>可读取工程资料，在共享工作区运行脚本、读写文件，未关联工作模型。</dd>
+            <dt>重建与编辑</dt><dd>还可读取视图、选择和未保存内容，按委托修改工作模型。由你保存和提交。</dd>
+          </dl>
+          <p>发送任务会使用账号额度。近期对话、引用和按需读取的工程内容可能发给 Codex。工作区文件会保留。</p>
+          <h3>诊断建议</h3>
+        </>}
+        <p>{advice}</p>
+      </div>
+      <footer>
+        <button type="button" disabled={checking || busy} onClick={onRefresh}>
+          <RefreshCw size={14} aria-hidden/>{checking ? '检查中…' : '重新检查'}
+        </button>
+        {!settings && <button type="button" onClick={()=>open(true)}>Astra 设置</button>}
+      </footer>
+    </dialog>
+  </div>
+}
