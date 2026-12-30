@@ -128,7 +128,7 @@ async function mockAstra(context,signedOut){
     checks.push({method:request.method(),header:request.headers()['x-lapin-studio'],body})
     if(body.refresh)signedOut=false
     await route.fulfill({json:{checkedAt:Date.now(),cli:'found',source:'override',version:body.refresh?'1.2.4':'1.2.3',
-      service:'ready',engine:'found',modelSource:'default',model:'gpt-test',effort:'high',
+      service:'ready',engine:'found',modelSource:'default',model:'gpt-6.3-astra',effort:'high',
       ...signedOut?{auth:'signed-out'}:{auth:'signed-in',method:'chatgpt',maskedAccount:'t***'}}})
   })
   // The in-page stream stubs handle turns and steering. Never forward a missed call.
@@ -142,7 +142,7 @@ async function mockAstra(context,signedOut){
 async function checkConnection(page,right,mode,checks,login=false){
   const status=right.locator('.astra-connection > button').first()
   await status.filter({hasText:login?'Codex 未登录':'本机 Codex 已登录'}).waitFor({timeout:10000})
-  assert.match(await status.innerText(),/gpt-test · 推理 高/)
+  assert.match(await status.innerText(),/gpt-6\.3-astra · 推理 高/)
   assert.deepEqual(checks.at(-1),{method:'POST',header:'1',body:{refresh:false}})
   const count=checks.length
   await status.click()
@@ -704,7 +704,11 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           const analysis=fit.getByRole('tab',{name:'分析'})
           await colors.click()
           await fit.getByLabel('在视口显示图例').check()
+          // A panel overlapping the legend temporarily hides it on compact viewports.
+          await fitButton.click()
           await legend.waitFor({timeout:5000})
+          await fitButton.click()
+          await colors.click()
           await fit.getByLabel('第 5 档颜色 HEX').fill('#123456')
           const checkPaint=async count=>page.waitForFunction(n=>window.fitProbe.colored===n,count,{timeout:5000})
           await checkPaint(initial[4])
@@ -750,8 +754,10 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           if(await cloudToggle.getAttribute('aria-pressed')!=='true')await cloudToggle.click()
           await page.locator('[data-direct-cloud="144000"]').first().waitFor({timeout:30000})
           await checkPaint(changed[4])
+          await legend.waitFor({timeout:5000})
           await fitButton.click()
           await stats.waitFor()
+          assert.equal(await fit.getByLabel('对照目标').inputValue(),'original')
           assert.equal(await stats.innerText(),saved)
           assert.deepEqual(await bins(),changed)
           const reopened=await page.evaluate(()=>window.fitProbe)
