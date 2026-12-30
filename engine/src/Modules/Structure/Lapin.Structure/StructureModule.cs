@@ -94,11 +94,14 @@ public sealed class StructureModule : ILapinModule
         MemberFrameCommands.Register(r);
 
         // ------------------------------------------------------------ columns
+        // catalogue description: Create a column type from a section or a library profile. Dimensions are in metres.
         r.Command("createColumnType", "New column type", (ctx, a) =>
         {
             // `mark` and `params` (issues #146, #147): the new type's mark and parameters, in the same step (every type below takes them).
             var given = NewTypeArgs.Read(a, IfcClass.ColumnType);
-            var cs = Section.FromArgs(ctx, a, out var cm);
+            // catalogue section: Required unless profile is supplied. Use a catalogue name (e.g. IPE 300) or an object with a case-sensitive string kind, e.g. rectangle (positive width and depth, kind optional) or circle (positive diameter).
+            // catalogue profile: Library profile object, copied into the project. Takes precedence over section.
+            var cs = Section.FromColumnArgs(ctx, a, out var cm);
             var type = Columns.CreateType(ctx, (string?)a["name"], cs, Json.Number(a["height"]), StructureTypes.MaterialOr((string?)a["material"], cm ?? (cs.IsProfile ? "Steel" : "Reinforced concrete")));
             // Its finish layers round the core (decision 719).
             if (ColumnLayers.Parse(ctx, a[ColumnLayers.Key]) is { Count: > 0 } layers)

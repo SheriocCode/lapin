@@ -296,11 +296,15 @@ public sealed record Section(string Kind, double Width, double Depth, double Web
     public static Section? Named(string name) =>
         Lapin.Platform.ProfileLibraries.BuiltInProfiles.Find(name) is { } p ? From(p.SectionJson(null)) : null;
 
-    public static Section? From(JsonNode? n)
+    public static Section? From(JsonNode? n) => From(n, false);
+
+    static Section? From(JsonNode? n, bool columnType)
     {
         if (n is JsonValue v && v.TryGetValue<string>(out var named)) return Named(named);
         if (n is not JsonObject o) return null;
         if ((string?)o["name"] is { } nm && o["width"] == null && o["rings"] == null && Named(nm) is { } c) return c;
+        if (columnType && o["kind"] is { } k && (k is not JsonValue value || !value.TryGetValue<string>(out _)))
+            throw Refusal.Invalid("A column section kind must be a string.");
         var kind = (string?)o["kind"] ?? "rectangle";
         if (kind == "H") kind = "I";
         if (kind == "Σ") kind = "SIGMA";
@@ -341,9 +345,20 @@ public sealed record Section(string Kind, double Width, double Depth, double Web
         return Parse(a["section"]);
     }
 
-    public static Section Parse(JsonNode? n)
+    internal static Section FromColumnArgs(ICommandContext ctx, JsonObject a, out string? material)
     {
-        var s = From(n) ?? throw new CommandException("A section is a rectangle (width, depth), a circle (diameter), a regular polygon (diameter, sides), a profile I, U, T, L (depth, width, web, flange), RHS, CHS, C, Z or Σ (depth, width, thickness, lip), or a catalogue name (IPE 300).");
+        // A library profile takes precedence, even when the unused section is malformed.
+        if (a["profile"] is JsonObject) return FromArgs(ctx, a, out material);
+        material = null;
+        try { return Parse(a["section"], true); }
+        catch (CommandException e) when (e.Code == null) { throw Refusal.Invalid(e.Message); }
+    }
+
+    public static Section Parse(JsonNode? n) => Parse(n, false);
+
+    static Section Parse(JsonNode? n, bool columnType)
+    {
+        var s = From(n, columnType) ?? throw new CommandException("A section is a rectangle (width, depth), a circle (diameter), a regular polygon (diameter, sides), a profile I, U, T, L (depth, width, web, flange), RHS, CHS, C, Z or Σ (depth, width, thickness, lip), or a catalogue name (IPE 300).");
         if (s.Kind is not ("rectangle" or "circle" or "polygon") && !s.IsProfile) throw new CommandException("A section is a rectangle, a circle, a regular polygon, or a profile I, U, T, L, RHS, CHS, C, Z or Σ.");
         if (s.Kind == "outline" && !(s.Outline().Count >= 3 && s.Area > 1e-10)) throw new CommandException("An outline section needs a closed outline enclosing an area.");
         if (!(s.Width > 0 && s.Depth > 0)) throw new CommandException("A section needs a positive size.");

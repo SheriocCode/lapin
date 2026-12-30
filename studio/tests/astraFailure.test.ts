@@ -52,6 +52,9 @@ test('editor failures survive inner cancellation, rollback and conversation reop
   const cases=[
     ['invalid_arguments','{'+secret,undefined],
     ['invalid_arguments','[]',undefined],
+    ['invalid_arguments','{'+secret,undefined,'structure.createColumnType'],
+    ['native_rejected','{}',secret,'structure.createColumnType','invalid-argument'],
+    ['unknown','{}',secret,'structure.createColumnType'],
     ['service_rejected','{"id":"SyntheticProbeTOKEN993"}',refusal],
     ['transaction_conflict','{}',conflict],
     ['native_rejected','{}','该操作需要在 Lapin 中手动执行。'],
@@ -60,7 +63,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
     ['editor_timeout','{}','timeout'],
     [undefined,'{}',undefined]
   ] as const
-  for(const [kind,args,error] of cases){
+  for(const [kind,args,error,command='mep.createSystem',code] of cases){
     const ops:string[]=[],frames:ProcessFrame[]=[]
     let pending=0,committed=0,rolledBack=0
     if(error==='timeout')t.mock.timers.enable({apis:['setTimeout']})
@@ -80,12 +83,12 @@ test('editor failures survive inner cancellation, rollback and conversation reop
       send(body:string){
         const {id,method,params}=JSON.parse(body)
         ops.push(params.op??method)
-        const fail=params.call?.command==='mep.createSystem'
+        const fail=params.call?.command===command
         if(fail&&error==='disconnect')return this.close()
         if(fail&&error==='timeout')return t.mock.timers.tick(90000)
         if(params.op==='execute'&&!(fail&&error))pending++
         if(method==='doc.commit'){committed=pending;pending=0}
-        this.onmessage({data:JSON.stringify({id,error:fail?error:undefined,result:{}})})
+        this.onmessage({data:JSON.stringify({id,error:fail?error:undefined,code:fail?code:undefined,result:{}})})
       }
     }
     globalThis.WebSocket=Socket as unknown as typeof WebSocket
@@ -93,8 +96,8 @@ test('editor failures survive inner cancellation, rollback and conversation reop
     const turn=projectTurn(store,p,data,new AbortController().signal,async o=>{
       await o.call('lapin_execute',{command:'storey.update',args:'{}'})
       try{
-        const create=o.call('lapin_execute',{command:'mep.createSystem',args})
-        if(kind==='service_rejected'){
+        const create=o.call('lapin_execute',{command,args})
+        if(kind==='service_rejected'||code==='invalid-argument'){
           const queued=o.call('lapin_execute',{command:'storey.update',args})
           await Promise.all([create,queued])
         }else await create
@@ -129,10 +132,10 @@ test('editor failures survive inner cancellation, rollback and conversation reop
     assert.ok(!JSON.stringify(rows).includes(secret))
     assert.ok(!JSON.stringify(rows).includes('SyntheticProbeTOKEN993'))
     rows.forEach(({trace},i)=>{
-      const [kind]=cases[i],step=trace!.steps[1]
+      const [kind,,,,code]=cases[i],step=trace!.steps[1]
       assert.equal(trace!.status,kind?'failed':'done')
       assert.ok(step.kind==='tool'&&step.status===(kind?'failed':'done')&&step.failureKind===kind)
-      if(kind==='service_rejected'){
+      if(kind==='service_rejected'||code==='invalid-argument'){
         const queued=trace!.steps[2]
         assert.ok(queued.kind==='tool'&&queued.status==='failed'&&queued.failureKind==='unknown')
       }
