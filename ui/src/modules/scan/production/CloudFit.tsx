@@ -15,14 +15,14 @@ import type { Placements } from './surveyPlacement'
 
 type Props={
   cloud:Preview['cloud']; total:number; sources:ScanSource[]; placements?:Placements
-  project:string; engineeringId?:string; path:string; generation:string
+  project:string; engineeringId?:string; path:string
 }
 
 let active:CloudFitSession|undefined
 let stopWatching:(()=>void)|undefined
 
 export function CloudFit(props:Props){
-  const {cloud,total,generation,engineeringId,project}=props
+  const {cloud,total,engineeringId}=props
   const [session]=useState(()=>{
     const scope=fitScope(props)
     return active&&active.scope.id===scope.id&&active.scope.model===scope.model&&active.persistent===!!engineeringId
@@ -44,14 +44,14 @@ export function CloudFit(props:Props){
   // The keyed parent remounts on source identity, registration or generation changes.
   const [sources]=useState(()=>props.sources.map(source=>({source,placement:props.placements?.get(source.id)})))
   const ctx=useMemo<FitContext>(()=>({
-    cloud,total,sources,generation:JSON.stringify([project,generation]),
+    cloud,total,sources,
     faces:ids=>{
       const {parts,count}=targetFaces(render,meshes,ids??undefined)
       const label=ids?.length===1?useSession.getState().nodes.get(ids[0])?.name||ids[0]:
         (ids?'所选':'整模')+' · '+count.toLocaleString('zh-CN')+' 个实体'
       return {parts,label}
     }
-  }),[cloud,total,sources,project,generation,render,meshes])
+  }),[cloud,total,sources,render,meshes])
   useLayoutEffect(()=>{
     active=session
     // Subscribe after module initialization. Reopening a document must recheck disk inputs.

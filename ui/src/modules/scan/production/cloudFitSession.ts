@@ -15,14 +15,14 @@ type Target = string[] | null
 type Settings = { rules:DistanceRules; coloring:boolean; legendVisible:boolean; collapsed:boolean }
 type Result = {
   target:Target; label:string; input:string; ref?:FitRef
-  distances:Distances; order:Map<string,string>; generation:string
+  distances:Distances; order:Map<string,string>
   summary:DistanceSummary; bands:Map<string,Uint8Array>
 }
 type State = Settings & {
   result?:Result; stale?:FitRef; checking:boolean; updating:boolean; done?:number; error?:string
 }
 export type FitContext = {
-  cloud:Preview['cloud']; total:number; generation:string
+  cloud:Preview['cloud']; total:number
   sources:{source:ScanSource;placement?:number[]}[]
   faces:(target:Target)=>{parts:FaceSet[];label:string}
 }
@@ -42,6 +42,7 @@ export class CloudFitSession {
   readonly store=createStore<State>(()=>({...defaults(),checking:false,updating:false}))
   private set=this.store.setState
   private get=this.store.getState
+  private attached?:FitContext
   private task?:AbortController
   private edit?:AbortController
   private writes=Promise.resolve()
@@ -52,6 +53,7 @@ export class CloudFitSession {
   constructor(readonly scope:FitScope, readonly persistent:boolean) {}
 
   detach=()=>{
+    this.attached=undefined
     this.task?.abort()
     this.edit?.abort()
     this.set({...this.applied,result:undefined,checking:false,updating:false,done:undefined})
@@ -60,12 +62,11 @@ export class CloudFitSession {
   invalidate=()=>{
     this.detach()
     this.set({stale:this.current?.ref,error:expired})
-    // A mismatching viewport tile must force a fresh stream verification.
-    if(this.current)this.current.generation=''
   }
 
   async attach(ctx:FitContext){
     this.detach()
+    this.attached=ctx
     const previous=this.current
     const {signal}=this.task=new AbortController()
     this.set({checking:true,error:undefined,stale:undefined})
@@ -79,12 +80,13 @@ export class CloudFitSession {
       const {target}=entry
       this.set({stale:ref})
       const {parts,label}=ctx.faces(target)
-      const reuse=previous?.generation===ctx.generation?previous.order:undefined
-      const key=await cloudFitKey(this.scope,target,parts,ctx.cloud,ctx.sources,signal,reuse)
+      // The index and source revision can be unchanged after the tile bytes change.
+      // Verify every block before publishing statistics, even when no tile is drawn.
+      const key=await cloudFitKey(this.scope,target,parts,ctx.cloud,ctx.sources,signal)
       signal.throwIfAborted()
       if(key.points!==ctx.total)throw Error(expired)
       if(previous&&previous.input===key.input){
-        this.current={...previous,label,generation:ctx.generation,order:key.order}
+        this.current={...previous,label,order:key.order}
         this.set({result:this.current,stale:undefined})
         return
       }
@@ -96,7 +98,7 @@ export class CloudFitSession {
       signal.throwIfAborted()
       this.applied=display
       this.current={...bins,label,target,ref:saved.ref,input:key.input,distances:saved.distances,
-        generation:ctx.generation,order:key.order}
+        order:key.order}
       this.set({...display,result:this.current,stale:undefined})
     }catch(e){
       if(!signal.aborted)this.set({error:(this.get().stale?'贴合度已过期或无法验证。':'')+message(e)})
@@ -111,6 +113,7 @@ export class CloudFitSession {
   }
 
   async calculate(ctx:FitContext,target:Target){
+    this.attached=ctx
     this.task?.abort()
     const {signal}=this.task=new AbortController()
     this.edit?.abort()
@@ -128,7 +131,7 @@ export class CloudFitSession {
       signal.throwIfAborted()
       const ref=this.persistent?await saveCloudFit(key,measured.distances,display,signal):undefined
       signal.throwIfAborted()
-      this.current={...measured,label,target:key.target,ref,input:key.input,order,generation:ctx.generation}
+      this.current={...measured,label,target:key.target,ref,input:key.input,order}
       this.applied=display
       this.set({...display,result:this.current,stale:undefined})
     }catch(e){
@@ -139,8 +142,16 @@ export class CloudFitSession {
   }
 
   async change(patch:Partial<Settings>){
-    const state=this.get()
+    let state=this.get()
     if(state.checking||state.done!==undefined)return
+    const ctx=this.attached
+    if(ctx&&'resources' in ctx.cloud&&patch.coloring&&!state.coloring&&state.result){
+      const pending=this.attach(ctx)
+      const verification=this.task
+      await pending
+      state=this.get()
+      if(this.task!==verification||!state.result)return
+    }
     const display=settings({...state,...patch})
     const {result}=state
     this.edit?.abort()
