@@ -28,7 +28,7 @@ test('Astra desktop dock checks only on open or request and remembers actual tur
       if(path.startsWith('/api/direct/')){
         if(path!=='/api/direct/chat')return route.abort()
         turns.push(request.postDataJSON())
-        if(turns.length===3)return // Leave the request pending until the user stops it.
+        if(turns.length>=3)return // Leave the request pending until the user stops it.
         return route.fulfill({contentType:'application/x-ndjson',
           body:JSON.stringify(turns.length===1?{done:true}:{error:'C:/private/sk-secret 额度不足'})+'\n'})
       }
@@ -70,13 +70,28 @@ test('Astra desktop dock checks only on open or request and remembers actual tur
     assert.doesNotMatch(await dock.innerText(),/private|sk-secret/)
     assert.notEqual(await dialog.locator('dt:has-text("本会话最近成功") + dd').innerText(),'未确认')
     await page.keyboard.press('Escape')
-    await input.fill('第三轮')
-    await button('发送').click()
-    const pending=page.waitForRequest('**/api/direct/chat')
-    await button('确认发送').click()
-    await pending
-    await button('停止').click()
-    await button('发送').waitFor()
+    const sizes=[[640,520],[480,720],[800,600],[1440,900]]
+    for(const [width,height] of sizes){
+      await input.fill('停止测试')
+      await button('发送').click()
+      const pending=page.waitForRequest('**/api/direct/chat')
+      await button('确认发送').click()
+      await pending
+      await page.setViewportSize({width,height})
+      await button('停止').click({timeout:5000})
+      await button('发送').waitFor()
+      assert.equal(await input.inputValue(),'停止测试')
+      await input.click()
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.insertText('可输入')
+      assert.equal(await input.inputValue(),'可输入')
+      await page.setViewportSize({width:1440,height:900})
+    }
+    // The dock must leave normal viewport controls interactive.
+    await page.getByTestId('view-zoom-menu').click()
+    await page.getByRole('menu').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('view-fit').click()
     await button('Astra 设置').click()
     await dialog.getByText(/^已停止 ·/).waitFor()
     assert.notEqual(await dialog.locator('dt:has-text("本会话最近成功") + dd').innerText(),'未确认')
@@ -95,6 +110,6 @@ test('Astra desktop dock checks only on open or request and remembers actual tur
     await page.keyboard.press('Escape')
     assert.ok(await button('重建模型').isEnabled())
     assert.deepEqual(checks,[{refresh:false},{refresh:true},{refresh:false},{refresh:true}])
-    assert.equal(turns.length,3)
+    assert.equal(turns.length,2+sizes.length)
   })
 })
