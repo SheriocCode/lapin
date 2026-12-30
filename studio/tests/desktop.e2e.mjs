@@ -118,6 +118,52 @@ async function returnHome(page,url,name){
   console.log('Start screen round trip',name||'standalone')
 }
 
+// The desktop service can start before CDP attaches. The missing executable below
+// isolates that interval too. Route every later check, including after navigation.
+async function mockAstra(context,signedOut){
+  const checks=[],unexpected=[]
+  await context.route('**/api/astra/connection',async route=>{
+    const request=route.request()
+    const body=request.postDataJSON()
+    checks.push({method:request.method(),header:request.headers()['x-lapin-studio'],body})
+    if(body.refresh)signedOut=false
+    await route.fulfill({json:{checkedAt:Date.now(),cli:'found',source:'override',version:body.refresh?'1.2.4':'1.2.3',
+      service:'ready',engine:'found',modelSource:'default',model:'gpt-test',effort:'high',
+      ...signedOut?{auth:'signed-out'}:{auth:'signed-in',method:'chatgpt',maskedAccount:'t***'}}})
+  })
+  // The in-page stream stubs handle turns and steering. Never forward a missed call.
+  await context.route(/\/api\/direct\/(turn|chat|start|steer)(\?|$)/,async route=>{
+    unexpected.push(new URL(route.request().url()).pathname)
+    await route.abort()
+  })
+  return {checks,unexpected}
+}
+
+async function checkConnection(page,right,mode,checks,login=false){
+  const status=right.locator('.astra-connection > button').first()
+  await status.filter({hasText:login?'Codex 未登录':'本机 Codex 已登录'}).waitFor({timeout:10000})
+  assert.match(await status.innerText(),/gpt-test · 推理 高/)
+  assert.deepEqual(checks.at(-1),{method:'POST',header:'1',body:{refresh:false}})
+  const count=checks.length
+  await status.click()
+  const dialog=right.getByRole('dialog')
+  await dialog.getByRole('heading',{name:'连接详情'}).waitFor()
+  await dialog.getByText('1.2.3',{exact:true}).waitFor()
+  await dialog.getByText(mode,{exact:true}).waitFor()
+  await dialog.getByRole('button',{name:'Astra 设置'}).click()
+  await dialog.getByText('工程权限 · 当前模式为'+mode,{exact:true}).waitFor()
+  assert.equal(await dialog.locator('[aria-current=true] dt').innerText(),mode)
+  await dialog.getByText('Lapin 默认',{exact:true}).waitFor()
+  assert.equal(checks.length,count)
+  await dialog.getByRole('button',{name:'重新检查'}).click()
+  await dialog.getByText('1.2.4',{exact:true}).waitFor()
+  await dialog.getByText('t***',{exact:true}).waitFor()
+  assert.deepEqual(checks.slice(count),[{method:'POST',header:'1',body:{refresh:true}}])
+  await page.screenshot({path:'.artifacts/astra-settings-'+(login?'analysis':'edit')+'.png'})
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state:'hidden'})
+}
+
 const archive=process.env.LAPIN_TEST_ARCHIVE
 const desktop=process.env.LAPIN_TEST_DESKTOP
 test('Tauri creates and reopens a project, sharing one engine and releasing its lock',
@@ -145,6 +191,9 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
     mkdirSync(settings,{recursive:true})
     writeFileSync(join(settings,'projects.txt'),'\ufeff'+projects+'\r\n')
   }else env.LAPIN_PROJECTS_ROOT=projects
+  env.STUDIO_CODEX_BIN=join(root,'absent-cli','codex.exe')
+  env.CODEX_HOME=join(root,'isolated-codex')
+  assert.equal(existsSync(env.STUDIO_CODEX_BIN),false)
   let wall
   const review=!!process.env.LAPIN_TEST_WORKSPACE
   for(const round of (review?[0,1,2,3,4,5,6,7]:[0,1])){
@@ -157,7 +206,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
     const child=spawn(exe,args,{cwd:root,windowsHide:true,env:{...env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port='+port}})
     const exit=once(child,'exit')
-    let browser,page
+    let browser,page,astra
     try {
       for(let i=0;i<100 && child.exitCode===null;i++){
         if(await fetch('http://127.0.0.1:'+port+'/json/version').then(r=>r.ok).catch(()=>false))break
@@ -166,6 +215,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
       assert.equal(child.exitCode,null)
       browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000})
       const context=browser.contexts()[0]
+      astra=await mockAstra(context,round===7)
       page=context.pages()[0] || await context.waitForEvent('page',{timeout:12000})
       const pageErrors=[]
       page.on('pageerror',e=>{
@@ -298,11 +348,21 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
         if(review)await sectionSlice(page,true)
         const right=page.locator('[data-agent-dock=right]')
         await right.getByRole('tab',{name:'Astra'}).click()
+        const input=right.getByLabel('发消息给 Astra')
+        await input.fill('建两面墙')
+        await right.getByText('请查看上方连接详情，修复后重新检查。',{exact:true}).waitFor({timeout:10000})
+        const send=right.getByRole('button',{name:'发送',exact:true})
+        assert.ok(await send.isDisabled())
+        await checkConnection(page,right,'工程分析',astra.checks,true)
+        assert.ok(await send.isEnabled())
         await right.getByRole('button',{name:'引用点云'}).click()
         await right.getByLabel('引用 room.xyz',{exact:true}).check()
         await right.getByRole('button',{name:'完成',exact:true}).click()
-        await right.getByLabel('发消息给 Astra').fill('建两面墙')
-        await right.getByText('重建模型',{exact:true}).click()
+        assert.equal(await input.inputValue(),'建两面墙')
+        await right.getByRole('button',{name:'Astra 设置'}).click()
+        await right.getByRole('dialog').getByText('工程权限 · 当前模式为重建模型',{exact:true}).waitFor()
+        await page.keyboard.press('Escape')
+        await right.getByRole('button',{name:'重建模型',exact:true}).click()
         // Use the actual initialization and document transition. Stub all provider calls.
         await page.evaluate(()=>{
           const original=window.fetch
@@ -318,11 +378,17 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
         await right.getByText('确认发送').click()
         await page.waitForFunction(()=>!!window.pendingTurn,null,{timeout:30000})
         const turn=await page.evaluate(()=>window.pendingTurn)
+        assert.equal(turn.confirm,true)
         assert.ok(turn.id&&Number.isInteger(turn.version))
         assert.deepEqual(turn.files,[turn.project])
         assert.equal(turn.text,'建两面墙')
         assert.ok(existsSync(join(projects,'首次建模','Models','首次建模.lapin')))
         await right.getByText('发送',{exact:true}).waitFor({timeout:6000})
+        await right.getByRole('button',{name:'Astra 设置'}).click()
+        const settings=right.getByRole('dialog')
+        await settings.getByText('工程权限 · 当前模式为模型编辑',{exact:true}).waitFor({timeout:5000})
+        await settings.getByText(/^成功 ·/).waitFor({timeout:5000})
+        await page.keyboard.press('Escape')
         if(review){
           const engineUrl=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_url'))
           const wallArgs={x1:0,y1:0,x2:10,y2:0,height:3}
@@ -557,6 +623,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await right.getByRole('tab',{name:'属性'}).click()
           assert.equal(await right.locator('[data-testid=assistant-panel]').count(),0)
           await right.getByRole('tab',{name:'Astra'}).click()
+          await checkConnection(page,right,'模型编辑',astra.checks)
           assert.equal(await right.getByLabel('协作方式').count(),0)
           assert.equal(await right.getByLabel('给 Codex 的指令').count(),0)
           const changes=page.locator('.project-changes')
@@ -715,6 +782,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await compose.fill('查看入口')
           await compose.press('Enter')
           await right.getByText('确认发送').waitFor({timeout:5000})
+          assert.equal(await page.evaluate(()=>!!window.pendingTurn),false)
           // Intercept the entire direct API locally. Never spend account quota in desktop tests.
           await page.evaluate(()=>{
             const original=window.fetch
@@ -748,6 +816,10 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           })
           await right.getByText('确认发送').click()
           await right.getByText('停止',{exact:true}).waitFor({timeout:5000})
+          assert.equal(await page.evaluate(()=>window.pendingTurn.confirm),true)
+          await right.getByRole('button',{name:'Astra 设置'}).click()
+          assert.ok(await right.getByRole('button',{name:'重新检查'}).isDisabled())
+          await page.keyboard.press('Escape')
           await right.getByText('正在读取模型构件').waitFor({timeout:5000})
           await right.getByText('正在核对',{exact:true}).waitFor({timeout:5000})
           const turn=await page.evaluate(()=>window.pendingTurn)
@@ -920,6 +992,9 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           await right.getByText('停止',{exact:true}).click({timeout:5000})
           await right.getByText('以上为部分输出').waitFor({timeout:5000})
           assert.equal(await page.evaluate(()=>{window.restoreFetch();return window.turnStopped}),true)
+          await right.getByRole('button',{name:'Astra 设置'}).click()
+          await right.getByRole('dialog').getByText(/^已停止 ·/).waitFor({timeout:5000})
+          await page.keyboard.press('Escape')
           assert.equal(await compose.inputValue(),'查看入口')
           const eye=panel.getByLabel('显示模型 桌面测试工程.lapin',{exact:true})
           await eye.click({timeout:5000})
@@ -968,7 +1043,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
           const all=right.getByLabel('引用全部可用点云')
           await all.check()
           assert.equal(await last.isChecked(),true)
-          assert.equal(await right.getByText('重建模型',{exact:true}).count(),0)
+          assert.equal(await right.getByRole('button',{name:'重建模型',exact:true}).count(),0)
           await right.getByText('发送',{exact:true}).click()
           await right.getByText(/共享工作区运行脚本并编辑当前模型/).waitFor({timeout:5000})
           await right.getByText('取消',{exact:true}).click()
@@ -1159,6 +1234,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
     } finally {
       await browser?.close().catch(()=>{})
       if(child.exitCode===null){child.kill();await exit}
+      if(astra)assert.deepEqual(astra.unexpected,[])
     }
   }
   if(root.startsWith(prefix))rmSync(root,{recursive:true,force:true,maxRetries:5})
