@@ -160,8 +160,6 @@ public sealed partial class StudioModule : ILapinModule, IGeometryFilter
         r.Command("repickPartRegions", "Re-pick regions", PartSketches.RepickRegions);
         r.Service<ICommandFollowUp>(new PartSketches.MasterFollow());
         r.Service<IProjectUpgrade>(new FamilyPartUpgrade());
-        // After it: every part's bodies of formula corners drawn from sketches of its own (audit S6), as the part editor edits them.
-        r.Service<IProjectUpgrade>(new PartSketchUpgrade());
         r.Service<IProjectUpgrade>(new PartEditorUpgrade());
         // A project saved before decision 4334 keeps its placed parts cut by the cut order, as it drew them.
         r.Service<IProjectUpgrade>(new PartCutsUpgrade());
