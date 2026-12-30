@@ -120,13 +120,16 @@ public static partial class Runs
             ?? throw new CommandException($"Every port of „{node.Name}” has a run on it already.");
     }
 
+    static string RequireEnd(string? end) => end is "start" or "end"
+        ? end : throw new CommandException("A run connects at its start or its end.");
+
     /// <summary>
     /// A run's end put on a node's port (the one named, else the first available, <see cref="PickPort"/>); an end already on
     /// something is moved there (a port changed: the same command), in one step.
     /// </summary>
     public static void Connect(ICommandContext ctx, Entity run, string end, Entity node, string? key)
     {
-        if (end is not ("start" or "end")) throw new CommandException("A run connects at its start or its end.");
+        RequireEnd(end);
         var setting = SettingOf(ctx.Model, run);
         var port = PickPort(ctx.Model, node, setting.Service, end, key, run.Id);
         if (!PortAvailable(ctx.Model, node, port, run.Id, end)) throw new CommandException($"Port „{port.Key}” of „{node.Name}” has a run on it already.");
@@ -137,6 +140,7 @@ public static partial class Runs
     /// <summary>A junction: the run's end on a station of another run of the same system (a tee there).</summary>
     public static void ConnectToRun(ICommandContext ctx, Entity run, string end, Entity trunk, double station)
     {
+        RequireEnd(end);
         if (trunk.Id == run.Id) throw new CommandException("A run cannot branch off itself.");
         if (trunk.Str("systemId") != run.Str("systemId")) throw new CommandException("A branch joins a run of its own system.");
         if (DependsOn(ctx.Model, trunk, run.Id)) throw new CommandException($"„{trunk.Name}” is already joined to „{run.Name}” through its ends: the runs would close a loop.");
@@ -169,6 +173,7 @@ public static partial class Runs
 
     public static void Disconnect(ICommandContext ctx, Entity run, string end)
     {
+        RequireEnd(end);
         if (Connection(ctx.Model, run.Id, end) is { } c) ctx.RemoveRelation(c.Id);
     }
 
@@ -707,7 +712,7 @@ public static partial class Runs
             // catalogue to: Without station, {runId, at: [x, y]} projects a plan point in metres onto the target. {runId} projects the source end.
             var run = ctx.Model.Get((string?)a["runId"] ?? "") ?? throw new CommandException("Which run?");
             if (!IsRun(run)) throw new CommandException("Not a run.");
-            var end = (string?)a["end"] ?? "end";
+            var end = a.ContainsKey("end") ? RequireEnd(Args.Str(a["end"], "Run end")) : "end";
             ConnectEnd(ctx, run, end, a["to"] ?? a);
             return null;
         });
@@ -718,7 +723,8 @@ public static partial class Runs
             // catalogue runId: Source run ID from mep.network.
             // catalogue end: Source end: start or end (default).
             var run = ctx.Model.Get((string?)a["runId"] ?? "") ?? throw new CommandException("Which run?");
-            Disconnect(ctx, run, (string?)a["end"] ?? "end");
+            var end = a.ContainsKey("end") ? RequireEnd(Args.Str(a["end"], "Run end")) : "end";
+            Disconnect(ctx, run, end);
             return null;
         });
 
