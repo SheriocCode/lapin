@@ -123,14 +123,34 @@ public static class Pipes
     public static (double Station, double Distance) Nearest(IReadOnlyList<Vec2> pts, Vec2 p)
     {
         double best = double.PositiveInfinity, at = 0, acc = 0;
+        Vec2 nearest = default;
         for (var i = 1; i < pts.Count; i++)
         {
             var a = pts[i - 1]; var d = pts[i] - a; var l2 = Vec2.Dot(d, d);
-            var t = l2 < 1e-18 ? 0 : Math.Clamp(Vec2.Dot(p - a, d) / l2, 0, 1);
-            var dist = (p - (a + d * t)).Length;
-            if (dist < best) { best = dist; at = acc + t * Math.Sqrt(l2); }
+            var t = l2 < 1e-18 ? 0 : Math.Clamp(Projection(p - a, d) / l2, 0, 1);
+            var candidate = a + d * t;
+            var delta = p - candidate;
+            var dist = double.Hypot(delta.X, delta.Y);
+            // Far from the run two distances can round to the same value. Compare
+            // sides of the perpendicular bisector, keeping the first on an exact tie.
+            if (i == 1 || dist < best || (dist == best &&
+                Projection(p - (candidate + nearest) * 0.5, candidate - nearest) > 0))
+            {
+                nearest = candidate;
+                best = dist;
+                at = acc + t * Math.Sqrt(l2);
+            }
             acc += Math.Sqrt(l2);
         }
         return (at, best);
+
+        static double Projection(Vec2 offset, Vec2 direction)
+        {
+            var dot = Vec2.Dot(offset, direction);
+            if (double.IsFinite(dot)) return dot;
+            // Avoid infinity minus infinity for large but finite query coordinates.
+            var scale = Math.Max(Math.Abs(offset.X), Math.Abs(offset.Y));
+            return Vec2.Dot(new(offset.X / scale, offset.Y / scale), direction) * scale;
+        }
     }
 }

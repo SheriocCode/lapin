@@ -137,6 +137,43 @@ public class MepConnectionTargetTests
         Assert.Equal(new RunEnd(null, null, second, expected), Runs.EndOf(f.Model, f.Model.Get(source)!, "end"));
     }
 
+    [Theory]
+    [InlineData(1e200, 0, 12)]
+    [InlineData(3, 1e200, 3)]
+    public void Distant_plan_point_does_not_replace_an_existing_branch_with_station_zero(double x, double y, double expected)
+    {
+        var trunk = f.Draw(system, MepFixture.Pts((0, 0), (12, 0)));
+        f.Run("mep.connect", Target(first));
+        var before = Snapshot(f);
+        var args = Target(trunk);
+        args["to"]!["at"] = new JsonArray(x, y);
+        f.Run("mep.connect", args);
+        Assert.Equal(new RunEnd(null, null, trunk, expected), Runs.EndOf(f.Model, f.Model.Get(source)!, "end"));
+        f.Session.Undo();
+        Assert.True(JsonNode.DeepEquals(before, Snapshot(f)));
+    }
+
+    [Theory]
+    [InlineData(1e200, 0, 12)]
+    [InlineData(9, 1e200, 9)]
+    [InlineData(9, 1e12, 9)]
+    public void Distant_point_can_project_to_a_later_segment(double x, double y, double expected)
+    {
+        var (station, distance) = Pipes.Nearest([new(0, 0), new(6, 0), new(12, 0)], new(x, y));
+        Assert.Equal(expected, station);
+        Assert.Equal(Math.Max(x, y), distance);
+    }
+
+    [Fact]
+    public void Projection_handles_overflowing_dot_products_and_keeps_the_first_exact_tie()
+    {
+        var diagonal = Pipes.Nearest([new(0, 0), new(12, 12)], new(1e308, -9e307));
+        Assert.Equal(Math.Sqrt(288), diagonal.Station);
+        Assert.True(double.IsFinite(diagonal.Distance));
+        var parallel = Pipes.Nearest([new(0, 0), new(12, 0), new(12, 2), new(0, 2)], new(3, 1));
+        Assert.Equal((3d, 1d), parallel);
+    }
+
     [Fact]
     public void Flat_node_with_automatic_or_named_port()
     {
