@@ -46,6 +46,17 @@ describe('AstraConnection', ()=>{
     expect(html).not.toContain('private')
   })
 
+  it.each(['gpt-5', 'gpt-6.3-astra'])('shows the safe model %s', model=>{
+    expect(render({info:{...info,model}})).toContain(model+' · 推理 高')
+  })
+
+  it.each(['gpt-synthetic-model','gpt-sk-synthetic-never-return','codex-private','o3-private',
+    'gpt-5-private','gpt-6.3-astra-private'])('hides unrecognized model %s in the summary', model=>{
+    const html = render({info:{...info,model},modelSource:'override'})
+    expect(html).not.toContain(model)
+    expect(html).toContain('未确认 · 推理 高')
+  })
+
   it.each([
     ['text','纯文字对话'], ['analysis','工程分析'], ['edit','模型编辑'], ['rebuild','重建模型'],
     ['unknown','未确认'], [undefined,'未确认'],

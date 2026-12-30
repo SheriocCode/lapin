@@ -133,9 +133,12 @@ test('model and source use the same startup setting even when the model is redac
   for (const [setting, model, modelSource] of [
     ['', 'gpt-6.3-astra', 'default'], ['gpt-5', 'gpt-5', 'override'],
     ['gpt-6.3-astra', 'gpt-6.3-astra', 'override'], ['private/path', 'unknown', 'override'],
+    ['gpt-sk-synthetic-never-return', 'unknown', 'override'], ['gpt-synthetic-model', 'unknown', 'override'],
   ]) {
     const output = childProcess.execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
       import { createConnectionCheck } from '${url.href}'
+      import { codexModel } from '${new URL('./codex.ts', url).href}'
+      if (codexModel !== (process.env.STUDIO_CODEX_MODEL || 'gpt-6.3-astra')) process.exit(1)
       process.env.STUDIO_CODEX_MODEL = 'gpt-changed'
       console.log(JSON.stringify(await createConnectionCheck()(false)))
     `], { encoding: 'utf8', windowsHide: true, env: { SYSTEMROOT: process.env.SYSTEMROOT,
