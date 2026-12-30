@@ -182,6 +182,8 @@ pnpm --filter ui exec vitest run src/i18n/phrasesInCode.test.ts
 
 独立复核 `e93c9929f`，首中末拒绝、写入后抛错、未知名、嵌套、排队及断线均未误提交。工具、末帧与重开记录一致，缺可信目录项时放弃定位。旧原生 `error` 仍会在 [CoreModule](../../../engine/src/Platform/Lapin.Platform/CoreModule.cs) 查不到第二步命令时包含所传名称。新增 `batchFailure` 和 Studio 出口均未带出该名称。保留原生错误合同，不能将原始帧当作脱敏内容转发。
 
+`051880f26` 增加批次发送前检查。本地 `preflight` 仅表示该次编辑没有发送，不能证明此前没有执行其他编辑。槽位 20 验证非法服务的本地拒绝与第二步楼层不存在的原生拒绝分别记录为 `preflight` 和 `step`。不能据分类单独授权纠正。
+
 ## BUG-016
 
 2026-12-30，`d176070a1`，槽位 19。在空模型同一建筑内通过 `edit.batch` 连续创建三个不同名称的 `coldWater` 系统。三个系统节点都存在，只有最后一个通过 `IfcRelServicesBuildings` 关联建筑。撤销重做、保存和新进程重开后结果一致。复现用例见[批处理事务测试](../../../studio/tests/astraBatchAtomicity.test.ts)中的直接成功对照。测试记录现状，关系数不能用作正确性标准。
