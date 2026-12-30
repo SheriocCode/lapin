@@ -593,6 +593,10 @@ public static partial class Runs
 
         if (!nested || target.Any(p => p.Key is not ("runId" or "station" or "at"))) throw Invalid();
         Identifier(target["runId"]);
+        if (target.ContainsKey("station") && (target.ContainsKey("at") || Json.Number(target["station"]) == null))
+            throw new CommandException("Specify a finite station without a point.");
+        if (target.ContainsKey("at") && Args.TryPoint(target["at"]) == null)
+            throw new CommandException("Specify a plan point with finite coordinates.");
         return target;
     }
 
@@ -745,6 +749,7 @@ public static partial class Runs
             // catalogue to: Zero and full length attach at the target's start and end respectively. An interior station makes a branch.
             // catalogue to: Without station, {runId, at: [x, y]} projects a plan point in metres onto the target. {runId} projects the source end.
             // catalogue to: Choose exactly one target. Do not specify a target end. With to omitted, supply nodeId and optional port at the top level.
+            // catalogue to: Supply at most one of station and at. Invalid values are rejected. Omit both for automatic projection.
             var run = ctx.Model.Get(Args.Str(a["runId"], "Source run") ?? "") ?? throw new CommandException("Which run?");
             if (!IsRun(run)) throw new CommandException("Not a run.");
             var end = a.ContainsKey("end") ? RequireEnd(Args.Str(a["end"], "Run end")) : "end";

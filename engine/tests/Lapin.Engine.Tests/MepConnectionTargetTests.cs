@@ -78,6 +78,16 @@ public class MepConnectionTargetTests
             Reject(args);
         }
         Reject(new() { ["runId"] = source, ["nodeId"] = node, ["to"] = null });
+
+        RejectTarget(new JsonObject { ["runId"] = second, ["station"] = 3, ["at"] = new JsonArray(3, 0) });
+        foreach (var bad in new JsonNode?[] { null, true, "PRIVATE", "NaN", "Infinity", "1e999", double.NaN, new JsonObject(), new JsonArray() })
+        {
+            RejectTarget(new JsonObject { ["runId"] = second, ["station"] = bad?.DeepClone() });
+            RejectTarget(new JsonObject { ["runId"] = second, ["at"] = bad?.DeepClone() });
+            RejectTarget(new JsonObject { ["runId"] = second, ["at"] = new JsonArray(1, bad?.DeepClone()) });
+        }
+        RejectTarget(new JsonObject { ["runId"] = second, ["at"] = new JsonArray(3) });
+
         f.Session.Undo();
         Assert.True(JsonNode.DeepEquals(original, Snapshot(f)));
         f.Session.Redo();
@@ -93,6 +103,7 @@ public class MepConnectionTargetTests
 
     [Theory]
     [InlineData("{}")]
+    [InlineData("{\"station\":\"bad\"}")]
     [InlineData("{\"station\":2}")]
     public void Batch_keeps_first_step_only_if_second_succeeds(string spec)
     {
