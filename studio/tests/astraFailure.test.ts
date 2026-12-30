@@ -52,7 +52,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
   const cases=[
     ['invalid_arguments','{'+secret,undefined],
     ['invalid_arguments','[]',undefined],
-    ['service_rejected','{}',refusal],
+    ['service_rejected','{"id":"SyntheticProbeTOKEN993"}',refusal],
     ['transaction_conflict','{}',conflict],
     ['native_rejected','{}','该操作需要在 Lapin 中手动执行。'],
     ['unknown','{}',refusal+secret],
@@ -95,7 +95,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
       try{
         const create=o.call('lapin_execute',{command:'mep.createSystem',args})
         if(kind==='service_rejected'){
-          const queued=o.call('lapin_execute',{command:'storey.update',args:'{}'})
+          const queued=o.call('lapin_execute',{command:'storey.update',args})
           await Promise.all([create,queued])
         }else await create
       }
@@ -126,6 +126,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
     const rows=db.load().projects[0].dialogue!
     assert.equal(rows.length,cases.length)
     assert.ok(!JSON.stringify(rows).includes(secret))
+    assert.ok(!JSON.stringify(rows).includes('SyntheticProbeTOKEN993'))
     rows.forEach(({trace},i)=>{
       const [kind]=cases[i],step=trace!.steps[1]
       assert.equal(trace!.status,kind?'failed':'done')

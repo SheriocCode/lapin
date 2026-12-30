@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import catalogue from '../../engine/src/Platform/Lapin.Protocol/catalogue.json' with {type:'json'}
 import { displayText,observeFiles } from './astraEvidence.ts'
 import { record } from './policy.ts'
 import { classifyAstraFailure } from './astraFailure.ts'
@@ -11,6 +12,19 @@ type Entry=WithoutIndex<AstraStep>
 export const toolLabels:Record<string,string>={
   lapin_cloud_view:'点云视口操作',lapin_files:'查看工程目录',lapin_nodes:'读取模型构件',lapin_catalogue:'查找建模命令',
   lapin_query:'查询模型',lapin_execute:'执行模型编辑'
+}
+
+// Some edits (e.g. element.rename) return no object. Only consider a single
+// input target when the native command actually declares that argument.
+const targeted=new Set(catalogue.commands.filter(c=>c.args?.some(a=>a.name==='id')).map(c=>c.name))
+function editTarget(command:unknown,args:unknown,result:unknown){
+  const returned=record(result)?result.id:result
+  if(typeof returned==='string')return returned
+  if(typeof command!=='string'||!targeted.has(command)||typeof args!=='string')return
+  try{
+    const input:unknown=JSON.parse(args)
+    if(record(input)&&input.ids===undefined)return input.id
+  }catch{/* No usable target. */}
 }
 
 // Keep the actual instruction readable when Windows prepends its shell path.
@@ -91,11 +105,9 @@ export function capture(root:string,draft:string|undefined,emit:ProcessSink){
     const method=edit?args.command:args.name
     const label=typeof method==='string'?displayText(method,120):toolLabels[name]??'Lapin'
     const update=(status:'running'|'done'|'failed',result?:unknown)=>{
-      let input:unknown
-      try{if(typeof args.args==='string')input=JSON.parse(args.args)}catch{/* invalid tool call */}
-      const target=(record(input)?input.id:undefined)??(status==='done'?(record(result)?result.id:result):undefined)
+      const target=edit&&status==='done'?editTarget(method,args.args,result):undefined
       put({kind:'tool',edit,label,status,...(status==='failed'?{failureKind:classifyAstraFailure(result)}:{}),
-        target:edit&&typeof target==='string'&&/^[\w$-]{1,96}$/.test(target)?target:undefined},key)
+        target:typeof target==='string'&&/^[\w$-]{1,96}$/.test(target)?target:undefined},key)
     }
     update('running')
     return update
