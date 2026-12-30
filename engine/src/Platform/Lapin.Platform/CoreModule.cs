@@ -564,26 +564,42 @@ public sealed class CoreModule : ILapinModule
             // catalogue steps: A step sees what the steps before it made; a batch cannot hold another batch.
             // catalogue label: The undo step's name ("Edit" when absent).
             // catalogue returns: the steps' results, in the order of the steps (null for a step that returns nothing)
-            var catalog = ctx.Services as ModuleCatalog ?? throw new CommandException("No commands to batch here.");
-            if (a["steps"] is not JsonArray steps || steps.Count == 0) throw new CommandException("A batch needs its steps.");
-            if (a["label"] is { } label && (label is not JsonValue lv || !lv.TryGetValue<string>(out _))) throw new CommandException("A batch's label is a text.");
-            var results = new JsonArray();
-            // How far it is (decision 3402): a script's batch of thousands of bars ran for minutes with nothing to show; the
-            // steps done of all, for the caller (a script's progress, the window's overlay), and stopped by cancel.long between steps.
-            var (progress, stop) = (ctx.Query.Progress, ctx.Query.Cancellation);
-            for (var i = 0; i < steps.Count; i++)
+            int? position = null;
+            string? command = null, reason = null;
+            try
             {
-                if (stop.IsCancellationRequested) throw new CommandException($"Cancelled after {i} of {steps.Count} steps: nothing was changed.");
-                var step = steps[i];
-                var name = (string?)step?["command"] ?? throw new CommandException("A step needs its command.");
-                if (name == "edit.batch") throw new CommandException("A batch cannot hold another batch.");
-                var entry = catalog.Command(name) ?? throw new CommandException($"Unknown command „{name}”.");
-                var stepArgs = step!["args"] as JsonObject ?? [];
-                var answered = ctx is CommandContext { AnsweredByRun: { } run } ? run(name, stepArgs) : null;
-                results.Add((answered ?? entry.Handler(ctx, stepArgs))?.DeepClone());
-                progress?.Invoke(BatchStage, i + 1, steps.Count);
+                var catalog = ctx.Services as ModuleCatalog ?? throw new CommandException("No commands to batch here.");
+                reason = "invalid_structure";
+                if (a["steps"] is not JsonArray steps || steps.Count == 0) throw new CommandException("A batch needs its steps.");
+                if (a["label"] is { } label && (label is not JsonValue lv || !lv.TryGetValue<string>(out _))) throw new CommandException("A batch's label is a text.");
+                var results = new JsonArray();
+                // How far it is (decision 3402): a script's batch of thousands of bars ran for minutes with nothing to show; the
+                // steps done of all, for the caller (a script's progress, the window's overlay), and stopped by cancel.long between steps.
+                var (progress, stop) = (ctx.Query.Progress, ctx.Query.Cancellation);
+                for (var i = 0; i < steps.Count; i++)
+                {
+                    reason = "cancelled";
+                    if (stop.IsCancellationRequested) throw new CommandException($"Cancelled after {i} of {steps.Count} steps: nothing was changed.");
+                    position = i + 1;
+                    reason = "invalid_structure";
+                    var step = steps[i];
+                    var name = (string?)step?["command"] ?? throw new CommandException("A step needs its command.");
+                    reason = "nested_batch";
+                    if (name == "edit.batch") throw new CommandException("A batch cannot hold another batch.");
+                    reason = string.IsNullOrWhiteSpace(name) ? "invalid_structure" : "unknown_command";
+                    var entry = catalog.Command(name) ?? throw new CommandException($"Unknown command „{name}”.");
+                    command = entry.Name;
+                    reason = null;
+                    var stepArgs = step!["args"] as JsonObject ?? [];
+                    var answered = ctx is CommandContext { AnsweredByRun: { } run } ? run(name, stepArgs) : null;
+                    results.Add((answered ?? entry.Handler(ctx, stepArgs))?.DeepClone());
+                    position = null;
+                    command = null;
+                    progress?.Invoke(BatchStage, i + 1, steps.Count);
+                }
+                return results;
             }
-            return results;
+            catch (Exception ex) when (BatchFailure.Record(ex, a, position, command, reason)) { throw; }
         });
 
         // Pinned where it is, or let go (decision 449): {ids, pinned}; a group's members with it. Any element, a reference too.

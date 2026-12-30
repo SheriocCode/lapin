@@ -553,6 +553,7 @@ public sealed record Reply(JsonNode? Id, object? Result, string? Error = null, I
     public IReadOnlyList<string>? FocusIds { get; init; }
     public string? Detail { get; init; }
     public string? Class { get; init; }
+    public BatchFailure? BatchFailure { get; init; }
 
     /// <summary>A failed call's reply: <paramref name="text"/> as its error, with the contract's fields when the refusal carries them.</summary>
     public static Reply Failed(JsonNode? id, Exception ex, string? text = null)
@@ -769,6 +770,7 @@ public sealed partial class EngineDispatcher(Session session, ProjectFiles files
     public async Task<(byte[] Reply, Diff? Diff)> HandleAsync(string text, Caller caller)
     {
         JsonNode? id = null;
+        BatchFailure? failure = null;
         try
         {
             var msg = JsonNode.Parse(text) as JsonObject ?? throw new CommandException("Bad message.");
@@ -788,7 +790,7 @@ public sealed partial class EngineDispatcher(Session session, ProjectFiles files
             session.Cancellation = stop.Token;
             try
             {
-                var (result, diff) = IsRemoteCall(method) ? await RemoteCall(method, p) : Dispatch(method, p);
+                var (result, diff) = IsRemoteCall(method) ? await RemoteCall(method, p) : Dispatch(method, p, ref failure);
                 // The file this Lapin has open now, said to the others on this computer (in-app report #282).
                 OpenProjects.Follow(session.Path);
                 if (result is Diff { Reset: true } snapshot)
@@ -810,19 +812,19 @@ public sealed partial class EngineDispatcher(Session session, ProjectFiles files
         // null Value throws, an engine bug, logged below.
         catch (Exception ex) when (ex is ModelException or JsonException or IOException or UnauthorizedAccessException or FormatException or InvalidDataException)
         {
-            return (BinaryFrame.Encode(Reply.Failed(id, ex), ContractsOnly), null);
+            return (BinaryFrame.Encode(Reply.Failed(id, ex) with { BatchFailure = failure }, ContractsOnly), null);
         }
         // A server out of reach (no network, a name that does not resolve, the browser's fetch refused) or a call that timed out.
         catch (Exception ex) when (ex is TaskCanceledException || Unreachable(ex))
         {
             var why = ex is TaskCanceledException ? "The server took too long to answer." : $"The server could not be reached: {ex.Message}";
-            return (BinaryFrame.Encode(new Reply(id, null, why), ContractsOnly), null);
+            return (BinaryFrame.Encode(Reply.Failed(id, ex, why) with { BatchFailure = failure }, ContractsOnly), null);
         }
         catch (Exception ex)
         {
             // An engine bug: answer the call (the interface must not hang) and leave a trace.
             Console.Error.WriteLine($"[engine] {ex}");
-            return (BinaryFrame.Encode(new Reply(id, null, $"Internal engine error: {ex.Message}")), null);
+            return (BinaryFrame.Encode(Reply.Failed(id, ex, $"Internal engine error: {ex.Message}") with { BatchFailure = failure }), null);
         }
     }
 
@@ -1062,7 +1064,7 @@ public sealed partial class EngineDispatcher(Session session, ProjectFiles files
         return path;
     }
 
-    (object? Result, Diff? Diff) Dispatch(string method, JsonObject p)
+    (object? Result, Diff? Diff) Dispatch(string method, JsonObject p, ref BatchFailure? failure)
     {
         // A script's step open: the project is not saved half way through it (a rollback would leave the file ahead of the model).
         if (method is "project.save" or "project.saveBytes" or "project.saveVersion" or "project.updateVersion") session.RefuseDuringStep(ownerToo: true);
@@ -1176,7 +1178,7 @@ public sealed partial class EngineDispatcher(Session session, ProjectFiles files
             case "doc.redo": return (null, session.Redo(session.Author, StepCount()));
             // The caller's own undo and redo steps by name, most recent first ({max}, default 100): {undo: [{label, at}], redo, undoCount, redoCount, limit}.
             case "doc.history": return (UndoHistory(), null);
-            case "project.astra": return AstraOperation(p);
+            case "project.astra": return AstraOperation(p, ref failure);
             case "project.changes": return (WorkingChanges(p), null);
             case "project.restoreElement": return (null, RestoreElement(p));
             // How many steps undo keeps (Preferences → General → Undo; 0: every one, the default): {limit} sets it; and the memory
