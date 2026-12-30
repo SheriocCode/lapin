@@ -108,10 +108,11 @@ test('editor failures survive inner cancellation, rollback and conversation reop
       return {answer:'ok',threadId:'synthetic'}
     },frame=>frames.push(frame))
     if(kind){
-      await assert.rejects(turn,e=>e instanceof Problem&&e.status===409&&e.message.startsWith('本轮未保留修改。')&&classifyAstraFailure(e)===kind)
+      await assert.rejects(turn,e=>e instanceof Problem&&e.status===409&&e.message.startsWith('本轮未保留修改。')&&!e.message.includes(secret)&&classifyAstraFailure(e)===kind)
       assert.ok(inner instanceof Problem)
       assert.equal(classifyAstraFailure(inner),'unknown')
       assert.equal(classifyAstraFailure(tool),kind)
+      if(tool instanceof Problem)assert.ok(!tool.message.includes(secret))
       assert.equal(p.dialogue!.at(-1)!.edits,0)
     }else assert.deepEqual(await turn,{writes:2})
     if(error==='timeout')t.mock.timers.reset()
