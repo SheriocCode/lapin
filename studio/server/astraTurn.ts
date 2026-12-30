@@ -158,7 +158,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
       if(!head||p.versions.at(-1)?.digest!==head.digest||p.versions.at(-1)?.number!==head.number)
         throw markFailure(new Problem('提交基准已变化，请重新核对。',409),'transaction_conflict')
     }
-    const preflight=astraPreflight()
+    const preflight=astraPreflight(session?.nodes)
     let outstanding=0
     const invoke=async(name:string,a:unknown,edited:(result:unknown)=>void,serial:()=>boolean)=>{
       stop.throwIfAborted()
@@ -229,13 +229,16 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
       const refusal=await preflight.check(a,args,session.catalogue,serial,command)
       stop.throwIfAborted()
       if(refusal)return refusal
+      preflight.beforeSend(serial)
       const result=await session.execute(question,command,args)
+      await preflight.afterEdit(result,serial)
       edited(result)
       writes++
       return encode({ok:true,result})
     }
     const call:TurnOptions['call']=(key,args)=>{
       const edit=key==='lapin_execute'
+      if(edit&&record(args))args={...args}
       // Capture overlap at enqueue time, before the previous write can settle.
       const queued=outstanding>0
       if(edit)outstanding++
@@ -246,7 +249,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
         try{
           const response=await invoke(key,args,result=>report('done',result),serial)
           if(response instanceof Problem){
-            log.notice('mep.createSystem 的 service 未通过发送前校验，本次编辑未发送。')
+            log.notice(batchDetail(response)?'edit.batch 的 service 未通过发送前校验，本批次未发送。':'mep.createSystem 的 service 未通过发送前校验，本次编辑未发送。')
             retry=response
             throw response
           }

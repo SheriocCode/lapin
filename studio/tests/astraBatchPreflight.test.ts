@@ -178,8 +178,8 @@ test('native socket: no send on rejection, same-turn system excluded, valid batc
               assert.equal(batchDetail(e)?.stage,'preflight')
               return true
             })
-            assert.ok(o.signal?.aborted)
-            await assert.rejects(o.call('lapin_execute',fixed))
+            assert.equal(o.signal?.aborted,scenario!=='enum')
+            if(scenario!=='enum')await assert.rejects(o.call('lapin_execute',fixed))
             assert.deepEqual(ops.slice(start).filter(op=>op==='begin'||op==='execute'),[])
           }
           reached=true
@@ -188,7 +188,7 @@ test('native socket: no send on rejection, same-turn system excluded, valid batc
         if(success)assert.deepEqual(await turn,{writes:1})
         else await assert.rejects(turn,e=>batchDetail(e)?.stage==='preflight')
         assert.ok(reached)
-        assert.deepEqual(ops.filter(op=>op!=='check'),success?['begin','execute','doc.commit']:prior?['begin','execute']:[])
+        assert.deepEqual(ops.filter(op=>op!=='check'&&op!=='nodes'),success?['begin','execute','doc.commit']:prior?['begin','execute']:[])
         assert.equal((await history()).undoCount,success?1:0)
         if(success){
           const edited=await snapshot()
