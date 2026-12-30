@@ -103,3 +103,7 @@
   .astra-cloud-options.cf-panel { padding: 8px; }
   .cf-row { gap: 2px; }
 }
+@media (max-height: 500px) {
+  .astra-cloud-options.cf-panel, .cf-panel [role=tabpanel]:not([hidden]) { row-gap: 4px; }
+  .cf-row { padding-block: 1px; }
+}

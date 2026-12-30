@@ -15,6 +15,10 @@ export type CloudFitPanelProps = {
   rules: FitRules
   onRulesChange: (rules: FitRules) => void
   result?: { target: string; summary: FitSummary; status: 'saved' | 'session' | 'stale' }
+  /** Set with a new threshold or stops until the summary matches those rules. */
+  updating?: boolean
+  legendVisible: boolean
+  onLegendVisibleChange: (visible: boolean) => void
   done?: number
   error?: string
   reason?: string
@@ -30,23 +34,27 @@ const number = (n: number) => n.toLocaleString('zh-CN')
 const usePanelLayout = typeof window === 'undefined' ? useEffect : useLayoutEffect
 const status = { saved: '已保存', session: '仅本次会话', stale: '已过期，请重算' }
 
-function Statistics({ result, rules }: { result: NonNullable<CloudFitPanelProps['result']>; rules: FitRules }) {
+function Statistics({ result, rules, updating }: {
+  result: NonNullable<CloudFitPanelProps['result']>
+  rules: FitRules
+  updating: boolean
+}) {
   const { summary: s } = result
   return <section aria-label="距离统计">
     <div className="cf-line"><span>已算范围</span><strong>{result.target}</strong></div>
     <div className="cf-line"><span>{number(s.count)} 点</span>
       <span role="status" className={result.status === 'stale' ? 'cf-warning' : ''}>{status[result.status]}</span>
     </div>
-    <div className="cf-line">
+    {updating ? <div role="status">阈值内占比与距离分布更新中…</div> : <div className="cf-line">
       <b><FitPercent count={s.within} total={s.count}/></b>
       <span>≤ {rules.threshold} mm · {number(s.within)} 点</span>
-    </div>
+    </div>}
     <div className="cf-stats">
       {([['中位数', s.median], ['P95', s.p95], ['平均值', s.mean]] as const).map(([name, n]) =>
         <div key={name}><small>{name}</small><div>{s.count ? n.toFixed(1) : '—'} mm</div></div>)}
     </div>
-    <small>距离分布（mm）</small>
-    {s.bins.map((n, i) => <div className="fit-band" key={i} title={number(n) + ' 点'}>
+    {!updating && <small>距离分布（mm）</small>}
+    {!updating && s.bins.map((n, i) => <div className="fit-band" key={i} title={number(n) + ' 点'}>
       <i style={{ background: rules.colors[i] }}/><span><FitRange stops={rules.stops} index={i}/></span>
       <div><div style={{ width: (s.count ? 100 * n / s.count : 0) + '%', background: rules.colors[i] }}/></div>
       <span><FitPercent count={n} total={s.count}/></span>
@@ -57,6 +65,7 @@ function Statistics({ result, rules }: { result: NonNullable<CloudFitPanelProps[
 // Mount in a body portal while open. The trigger remains in the viewport toolbar.
 export function CloudFitPanel(p: CloudFitPanelProps) {
   const { anchor, rules, result, done, onClose } = p
+  const updating = !!p.updating || (!!result && result.summary.bins.length !== rules.colors.length)
   const busy = done !== undefined
   const reason = p.reason || (p.target === 'selected' && !p.selectedCount ? '请在三维中选择构件。'
     : !p.total ? '没有可计算的点。' : '')
@@ -123,14 +132,19 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
       </select></label>
       <label className="cf-limit">距离阈值（mm）<FitField label="距离阈值（mm）" value={rules.threshold}
         onValid={s => p.onRulesChange({ ...rules, threshold: Number(s) })}/></label>
-      {result && <Statistics result={result} rules={rules}/>}
+      {result && <Statistics result={result} rules={rules} updating={updating}/>}
       <details><summary>统计说明</summary>
         <small>统计已显示点云的全部索引点到最近目标表面的无符号距离。缩放、剖切、模型显隐和分档显隐不改变统计范围。家具、杂物和目标以外的点也计入，比例不能判断模型完整性。阈值和分段可独立修改。</small>
       </details>
       {!busy && reason && <small>{reason}</small>}
     </div>
     <div role="tabpanel" id={id + 'body1'} aria-labelledby={id + 1} hidden={tab !== 1}>
-      <CloudFitColorRules rules={rules} onRulesChange={p.onRulesChange} summary={result?.summary}/>
+      {result && <div className="cf-line"><span>已算范围</span><strong>{result.target}</strong></div>}
+      <CloudFitColorRules rules={rules} onRulesChange={p.onRulesChange} summary={result?.summary} updating={updating}/>
+      <div className="cf-actions">
+        <label><input type="checkbox" checked={p.legendVisible}
+          onChange={e => p.onLegendVisibleChange(e.target.checked)}/>在视口显示图例</label>
+      </div>
     </div>
     {p.error && <div role="alert">{p.error}</div>}
     {busy && <>

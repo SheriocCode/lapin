@@ -21,6 +21,7 @@ export type FitSummary = {
 type Props = {
   rules: FitRules
   summary?: FitSummary
+  updating?: boolean
   onRulesChange: (next: FitRules) => void
 }
 
@@ -72,7 +73,7 @@ function preset(name: string, threshold: number): FitRules {
   return { threshold, stops, colors, visible: colors.map(() => true), onlyAbove: false }
 }
 
-export function CloudFitColorRules({ rules, summary, onRulesChange }: Props) {
+export function CloudFitColorRules({ rules, summary, updating, onRulesChange }: Props) {
   const { stops, colors, visible, threshold } = rules
   const [custom, setCustom] = useState(false)
   const names = ['engineering', 'check', 'highlight']
@@ -85,6 +86,7 @@ export function CloudFitColorRules({ rules, summary, onRulesChange }: Props) {
   const replace = <T,>(list: T[], index: number, value: T) => list.map((v, i) => i === index ? value : v)
   const last = stops.at(-1) ?? 0
   const next = last + Math.max(1, last || threshold)
+  const full = stops.length >= 255 // Uint8 band IDs include the final unbounded interval.
   return <>
     <label>着色预设<select value={custom ? 'custom' : current ?? 'custom'} onChange={e => {
       const name = e.target.value
@@ -113,7 +115,7 @@ export function CloudFitColorRules({ rules, summary, onRulesChange }: Props) {
             <input aria-label={name + '色块'} type="color" value={color} onChange={e => changeColor(e.target.value)}/>
             <FitField label={name + '颜色 HEX'} value={color} onValid={changeColor}/>
           </div>
-          <span><FitPercent count={summary?.bins[i]} total={summary?.count}/></span>
+          <span>{updating ? '更新中' : <FitPercent count={summary?.bins[i]} total={summary?.count}/>}</span>
           {i < stops.length && <button aria-label={'删除' + name} disabled={stops.length === 1}
             onClick={() => update({
               stops: stops.filter((_, j) => j !== i),
@@ -123,8 +125,9 @@ export function CloudFitColorRules({ rules, summary, onRulesChange }: Props) {
         </div>
       })}
     </div>
+    {full && <small role="status">已达 256 档上限，请先删除分段再添加。</small>}
     <div className="cf-actions">
-      <button disabled={!Number.isFinite(next)} onClick={() => update({
+      <button disabled={full || !Number.isFinite(next)} onClick={() => update({
         stops: [...stops, next], colors: [...colors, '#AC3A86'], visible: [...visible, true],
       })}><Plus size={13}/>添加分段</button>
       <button onClick={() => { setCustom(false); onRulesChange(preset('engineering', threshold)) }}>恢复默认</button>

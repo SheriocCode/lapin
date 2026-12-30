@@ -11,6 +11,7 @@ const rules = {
 const props: CloudFitPanelProps = {
   anchor: createRef(), total: 144000, stations: 2, selectedCount: 0, target: 'selected',
   rules, coloring: true,
+  legendVisible: true, onLegendVisibleChange: vi.fn(),
   result: {
     target: '整模 · 2 个实体', status: 'saved',
     summary: { count: 1000, within: 55, bins: [20, 80, 900], mean: 200, median: 160, p95: 400 },
@@ -22,6 +23,41 @@ const render = (patch: Partial<CloudFitPanelProps> = {}) =>
   renderToStaticMarkup(<CloudFitPanel {...props} {...patch}/>)
 
 describe('CloudFitPanel', () => {
+  it.each([254, 255])('limits addition at 255 upper bounds (%i configured)', count => {
+    const html = render({ result: undefined, rules: {
+      ...rules, stops: Array.from({ length: count }, (_, i) => i + 1),
+      colors: Array(count + 1).fill('#123456'), visible: Array(count + 1).fill(true),
+    } })
+    const add = html.match(/<button[^>]*>[^]*?<\/button>/g)?.find(button => button.includes('添加分段'))
+    expect(add).toBeDefined()
+    expect(add?.includes('disabled')).toBe(count === 255)
+    expect(html.includes('已达 256 档上限')).toBe(count === 255)
+  })
+
+  it('allows the legend to be restored independently of coloring', () => {
+    const checkbox = /<input[^>]*checked=""[^>]*\/>在视口显示图例/
+    expect(render()).toMatch(checkbox)
+    const hidden = render({ legendVisible: false })
+    expect(hidden).not.toMatch(checkbox)
+    expect(hidden).toContain('在视口显示图例')
+    expect(hidden).toContain('关闭着色')
+  })
+
+  it('keeps measured scope and invariant statistics while replacing same-length bins', () => {
+    const html = render({ updating: true, rules: { ...rules, threshold: 35, stops: [20, 40] } })
+    expect(html).toContain('阈值内占比与距离分布更新中')
+    expect(html).toContain('整模 · 2 个实体')
+    expect(html).toContain('160.0 mm')
+    expect(html).toContain('第 1 档上限')
+    expect(html).not.toMatch(/5\.5%|8\.0%|55 点|fit-band/)
+  })
+
+  it('suppresses mismatched bin counts even without an explicit update flag', () => {
+    const html = render({ rules: { ...rules, stops: [10], colors: rules.colors.slice(1), visible: [true, true] } })
+    expect(html).toContain('更新中')
+    expect(html).not.toMatch(/8\.0%|fit-band/)
+  })
+
   it('distinguishes current selection from the measured target, count and independent threshold', () => {
     const html = render()
     for (const text of ['144,000 点', '请在三维中选择构件', '整模 · 2 个实体', '1,000 点',
