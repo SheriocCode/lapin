@@ -30,6 +30,36 @@ public sealed class ColumnPersistenceTests : IDisposable
 
     static Fixture F() => new(new ArchitectureModule(), new DraftingModule(), new StructureModule());
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"section":7}""")]
+    [InlineData("""{"section":{"kind":7,"width":0.4,"depth":0.5}}""")]
+    [InlineData("""{"section":{"kind":{},"width":0.4,"depth":0.5}}""")]
+    [InlineData("""{"section":{"kind":"Rectangle","width":0.4,"depth":0.5}}""")]
+    [InlineData("""{"section":{"width":0.4}}""")]
+    [InlineData("""{"section":{"width":0,"depth":0.5}}""")]
+    [InlineData("""{"section":{"kind":"I","width":0.2,"depth":0.3,"web":-0.01,"flange":0.02}}""")]
+    public void InvalidColumnSectionIsAnArgumentRefusal(string json)
+    {
+        var f = F();
+        var before = f.Model.OfClass(IfcClass.ColumnType).Select(t => t.Id).ToArray();
+        var error = Assert.Throws<CommandException>(() => f.Run("structure.createColumnType", JsonNode.Parse(json)!.AsObject()));
+        Assert.Equal(Refusal.InvalidArgument, error.Code);
+        Assert.Equal(before, f.Model.OfClass(IfcClass.ColumnType).Select(t => t.Id));
+    }
+
+    [Theory]
+    [InlineData("""{"width":"0.4","depth":0.5}""", 0.4, 0.5)]
+    [InlineData("""{"name":"IPE 300","kind":7}""", 0.15, 0.3)]
+    public void ColumnSectionKeepsDefaultsAndNamedPrecedence(string json, double width, double depth)
+    {
+        var f = F();
+        var id = (string)f.Run("structure.createColumnType", new JsonObject { ["section"] = JsonNode.Parse(json) })!["id"]!;
+        var section = Section.From(f.Model.Get(id)!.Attrs["section"])!;
+        Assert.Equal(width, section.Width, 6);
+        Assert.Equal(depth, section.Depth, 6);
+    }
+
     /// <summary>Every column: its id, attributes, storey and type, in a form two models compare by.</summary>
     static SortedDictionary<string, string> Columns(IModelView m) => new(m.OfClass(IfcClass.Column).ToDictionary(c => c.Id,
         c => $"{c.Name}|{Canonical(c.Attrs)}|{Spatial.StoreyOf(m, c.Id)?.Id}|{m.RelatingOf(c.Id, IfcClass.RelDefinesByType)?.Id}"), StringComparer.Ordinal);
