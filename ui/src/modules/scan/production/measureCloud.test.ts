@@ -171,6 +171,8 @@ function previewContext(){
 it('round-trips the measured selection and display through a closed SQLite project without more surface queries',async()=>{
   const home=mkdtempSync(join(tmpdir(),'fit-test-'))
   let db=new CloudFitCache(home,scopeId.id)
+  let mode='delay'
+  const writes:string[]=[]
   const query=vi.spyOn(MeshBVH.prototype,'closestPointToPoint')
   const fetch=vi.fn(async(url:string,init:RequestInit)=>{
     const params=new URL(url,'http://localhost').searchParams
@@ -179,7 +181,12 @@ it('round-trips the measured selection and display through a closed SQLite proje
       db.put(params.get('token')!,Number(params.get('n')),init.body as Uint8Array,params.get('hash')!)
       return Response.json({})
     }
-    const reply=await db.request(JSON.parse(init.body))
+    const body=JSON.parse(init.body)
+    if(body.action==='delete'&&mode==='reject')throw Error('write rejected')
+    const reply=await db.request(body)
+    if(body.action==='delete'&&mode==='lost')throw Error('lost response')
+    if(body.action==='delete'||body.action==='settings')await new Promise(resolve=>setTimeout(resolve,25))
+    writes.push(body.action)
     return reply instanceof Uint8Array?new Response(Uint8Array.from(reply)):Response.json(reply)
   })
   vi.stubGlobal('fetch',fetch)
@@ -226,9 +233,46 @@ it('round-trips the measured selection and display through a closed SQLite proje
     const other=new CloudFitSession({...scopeId,model:'Models/other.lapin'},true)
     await other.attach(ctx)
     expect(other.store.getState().result).toBeUndefined()
+    mode='reject'
     await reopened.remove()
-    await new CloudFitSession(scopeId,true).attach(ctx)
+    expect(reopened.store.getState().error).toContain('write rejected')
+    expect(reopened.store.getState().result?.summary.within).toBe(1)
+    mode='delay'
+    const removing=reopened.remove()
+    await new Promise(resolve=>setTimeout(resolve,5))
     expect(db.request({action:'last',model:scopeId.model})).toBeNull()
+    reopened.detach()
+    await Promise.all([removing,reopened.attach(ctx)])
+    expect(reopened.store.getState().result).toBeUndefined()
+    db.close()
+    db=new CloudFitCache(home,scopeId.id)
+    const again=new CloudFitSession(scopeId,true)
+    await again.attach(ctx)
+    expect(again.store.getState().result).toBeUndefined()
+
+    await again.calculate(ctx,null)
+    writes.length=0
+    const saving=again.change({legendVisible:false})
+    const deleting=again.remove()
+    again.detach()
+    const fresh=new CloudFitSession(scopeId,true)
+    await fresh.attach(ctx)
+    expect(fresh.store.getState().result).toBeUndefined()
+    expect(writes).toEqual(['settings','delete','last'])
+    await Promise.all([saving,deleting])
+    await again.calculate(ctx,null)
+    writes.length=0
+    const clear=again.remove()
+    const recalculating=again.calculate(ctx,['new'])
+    await Promise.all([clear,recalculating])
+    expect(writes).toEqual(['delete','begin','finish'])
+    expect(again.store.getState()).toMatchObject({checking:false,result:{target:['new']}})
+    mode='lost'
+    await again.remove()
+    expect(again.store.getState().error).toContain('lost response')
+    expect(again.store.getState().result).toBeUndefined()
+    await again.attach(ctx)
+    expect(again.store.getState().result).toBeUndefined()
   }finally{
     db.close()
     rmSync(home,{recursive:true,force:true})

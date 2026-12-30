@@ -37,6 +37,11 @@ const message=(e:unknown)=>e instanceof Error?e.message:'贴合度分析失败�
 const expired='点云、配准或目标几何已变化，贴合度已过期，请重新计算。'
 const sameBins=(a:DistanceRules,b:DistanceRules)=>a.threshold===b.threshold&&a.stops.join()===b.stops.join()
 
+// A document can close and reopen while a delete is still behind a settings write.
+// Keep only the pending barrier, never a scene or a distance array.
+const deleting=new Map<string,Promise<void>>()
+const modelKey=({id,model}:FitScope)=>JSON.stringify([id,model])
+
 // One active working model. Keep CPU data across viewport lifetimes, never the scene or model meshes.
 export class CloudFitSession {
   readonly store=createStore<State>(()=>({...defaults(),checking:false,updating:false}))
@@ -50,7 +55,9 @@ export class CloudFitSession {
   private current?:Result
   private applied=defaults()
 
-  constructor(readonly scope:FitScope, readonly persistent:boolean) {}
+  constructor(readonly scope:FitScope, readonly persistent:boolean) {
+    if(persistent)this.writes=deleting.get(modelKey(scope))??this.writes
+  }
 
   detach=()=>{
     this.attached=undefined
@@ -67,12 +74,12 @@ export class CloudFitSession {
   async attach(ctx:FitContext){
     this.detach()
     this.attached=ctx
-    const previous=this.current
     const {signal}=this.task=new AbortController()
     this.set({checking:true,error:undefined,stale:undefined})
     try{
       await this.writes
       signal.throwIfAborted()
+      const previous=this.current
       const entry=previous??(this.persistent&&!this.empty?await lastCloudFit(this.scope,signal):null)
       signal.throwIfAborted()
       if(!entry){this.empty=true;return}
@@ -117,7 +124,7 @@ export class CloudFitSession {
     this.task?.abort()
     const {signal}=this.task=new AbortController()
     this.edit?.abort()
-    this.set({done:0,error:undefined})
+    this.set({done:0,checking:false,updating:false,error:undefined})
     try{
       const {parts,label}=ctx.faces(target)
       const order=new Map<string,string>()
@@ -183,23 +190,46 @@ export class CloudFitSession {
 
   async remove(){
     const {result,stale}=this.get()
+    if(!result&&!stale)return
     const ref=result?.ref??stale
+    const ctx=this.attached
+    // Retire the CPU copy immediately. The queued delete belongs to the model,
+    // so a view change can cancel UI work but cannot abandon the write.
+    this.current=undefined
+    this.empty=true
+    this.applied=defaults()
     this.detach()
     const {signal}=this.task=new AbortController()
-    this.set({checking:true})
-    try{
-      await this.writes
-      signal.throwIfAborted()
+    const deletion=this.writes.then(async()=>{
       if(ref)await deleteCloudFit(ref)
-      signal.throwIfAborted()
-      this.current=undefined
+    })
+    this.writes=deletion.catch(()=>{
+      // The request may have committed before a response was lost. Only a
+      // fresh read can tell whether the previous result is still available.
       this.empty=false
-      this.applied=defaults()
-      this.set({...this.applied,stale:undefined,error:undefined})
-    }catch(e){
-      if(!signal.aborted)this.set({result,error:message(e)})
-    }finally{
+    })
+    if(ref){
+      const key=modelKey(ref), barrier=this.writes
+      deleting.set(key,barrier)
+      void barrier.then(()=>{if(deleting.get(key)===barrier)deleting.delete(key)})
+    }
+    this.set({checking:true,stale:undefined,error:undefined})
+    try{
+      await deletion
       if(!signal.aborted)this.set({checking:false})
+    }catch(e){
+      const error='无法确认删除贴合度结果。'+message(e)
+      if(signal.aborted){
+        if(this.get().checking)this.set({error})
+        return
+      }
+      if(ctx){
+        const pending=this.attach(ctx)
+        const recovery=this.task
+        await pending
+        if(this.task!==recovery||recovery?.signal.aborted)return
+      }
+      this.set({checking:false,error})
     }
   }
 }
