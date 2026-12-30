@@ -65,7 +65,7 @@ public class StoreyDeleteAndArgsTests
         f.Run("view.setStoreys", new JsonObject { ["id"] = plan, ["mode"] = "some", ["ids"] = new JsonArray(l2) });
         f.Run("element.delete", new JsonObject { ["id"] = l2 });
 
-        f.Run("view.setStoreys", new JsonObject { ["id"] = "3d", ["cut"] = 1.2 });
+        f.Run("view.setStoreys", new JsonObject { ["id"] = "3d", ["unplaced"] = false });
         f.Run("view.setStoreys", new JsonObject { ["id"] = plan, ["halftone"] = true });
         // Neither keeps the storey gone.
         Assert.DoesNotContain(f.Model.Entities, e => e.Attrs.ToJsonString().Contains("\"storeys\"") && e.Attrs["storeys"] is JsonObject o && o["ids"] is JsonArray ids && ids.Any(n => (string?)n == l2));

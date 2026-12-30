@@ -86,6 +86,21 @@ public class SectionCapTests
         var box = f.Model.Get(view)!.Attrs["sectionBox"]!.AsObject();
         Assert.Equal(1.2, (double)box["max"]![2]!, 9);
         Assert.Equal(0.5, (double)box["rot"]!, 9);
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.lapin");
+        try
+        {
+            f.Run("view.setStoreys", new JsonObject { ["id"] = view, ["mode"] = "active" });
+            PackageFiles.Create().Save(f.Session, path);
+            var reopened = new Fixture();
+            PackageFiles.Create().Open(reopened.Session, path);
+            var saved = reopened.Model.Get(view)!;
+            Assert.True(JsonNode.DeepEquals(box, saved.Attrs["sectionBox"]));
+            Assert.Equal("active", Views.Storeys3d.Of(saved).Mode);
+            Assert.False(saved.Attrs["storeys"]!.AsObject().ContainsKey("cut"));
+            f.Session.Undo();
+            Assert.True(JsonNode.DeepEquals(box, f.Model.Get(view)!.Attrs["sectionBox"]));
+        }
+        finally { File.Delete(path); }
         f.Session.Undo();
         Assert.Null(f.Model.Get(view)!.Attrs["sectionBox"]);
         f.Run("view.setSectionBox", new JsonObject { ["id"] = view, ["box"] = new JsonObject { ["min"] = new JsonArray(0, 0, 0), ["max"] = new JsonArray(5, 4, 1.2) } });

@@ -596,13 +596,12 @@ public static class Views
     /// the active storey and those below it ("below", a building cut at a
     /// level). The active storey is the interface's, so the view follows it.
     /// <see cref="Unplaced"/>: what stands on no storey (the site, the terrain,
-    /// links) shows too. <see cref="Cut"/>: the model cut above the highest
-    /// storey shown, that far over its level (1.20 m: like a plan), or not cut.
+    /// links) shows too. Spatial cuts belong to the section box.
     /// A saved 3D view keeps it in <c>storeys</c>; {3D} in the project's <c>view3d</c>.
     /// </summary>
-    public sealed record Storeys3d(string Mode, IReadOnlySet<string> Storeys, bool Unplaced, double? Cut)
+    public sealed record Storeys3d(string Mode, IReadOnlySet<string> Storeys, bool Unplaced)
     {
-        public static readonly Storeys3d All = new("all", new HashSet<string>(), true, null);
+        public static readonly Storeys3d All = new("all", new HashSet<string>(), true);
         public static readonly string[] Modes = ["all", "some", "active", "below"];
 
         public static Storeys3d Of(Entity view)
@@ -611,15 +610,14 @@ public static class Views
             var mode = (string?)o["mode"] is { } md && Modes.Contains(md) ? md : "all";
             var ids = (o["ids"] as JsonArray)?.Select(x => (string?)x).OfType<string>().ToHashSet() ?? [];
             var unplaced = !(o["unplaced"] is JsonValue uv && uv.TryGetValue<bool>(out var u) && !u);
-            return new Storeys3d(mode, ids, unplaced, Json.Number(o["cut"]));
+            return new Storeys3d(mode, ids, unplaced);
         }
 
-        public bool IsDefault => Mode == "all" && Unplaced && Cut == null;
+        public bool IsDefault => Mode == "all" && Unplaced;
 
         public JsonObject ToJson()
         {
             var o = new JsonObject { ["mode"] = Mode, ["ids"] = new JsonArray(Storeys.Order(StringComparer.Ordinal).Select(x => (JsonNode)x).ToArray()), ["unplaced"] = Unplaced };
-            if (Cut is { } c) o["cut"] = c;
             return o;
         }
     }
@@ -639,7 +637,7 @@ public static class Views
         return kept.Where(id => m.Get(id) is { Class: IfcClass.BuildingStorey }).ToHashSet();
     }
 
-    /// <summary>A 3D view's storeys shown set: {id ("3d" or a saved 3D view), mode?, ids?, unplaced?, cut? (metres; null: no cut)}.</summary>
+    /// <summary>A 3D view's storeys shown set: {id ("3d" or a saved 3D view), mode?, ids?, unplaced?}.</summary>
     static void SetStoreys3d(ICommandContext ctx, JsonObject a, Entity view, Action<JsonObject> write)
     {
         var old = Storeys3d.Of(view);
@@ -648,9 +646,7 @@ public static class Views
         var ids = GivenOrKept(ctx.Model, a, old.Storeys);
         if (mode == "some" && ids.Count == 0) throw new CommandException("Tick at least one storey.");
         var unplaced = a["unplaced"] is JsonValue uv && uv.TryGetValue<bool>(out var u) ? u : old.Unplaced;
-        var cut = a.ContainsKey("cut") ? Json.Number(a["cut"]) : old.Cut;
-        if (cut is { } c && (!(c >= -5 && c <= 50))) throw new CommandException("The cut is between −5 and 50 m above the storey's level.");
-        var next = new Storeys3d(mode, ids, unplaced, cut);
+        var next = new Storeys3d(mode, ids, unplaced);
         var attrs = view.CloneAttrs();
         if (next.IsDefault) attrs.Remove("storeys"); else attrs["storeys"] = next.ToJson();
         // {3D}'s settings live on the project, without a kind; a saved view keeps its own.
@@ -2706,7 +2702,7 @@ public static class Views
         });
 
         // What a plan shows of the other storeys: {id, mode: home|some|all, ids?: [storey ids], halftone?}; the plan's own storey is always shown.
-        // A 3D view's ({3D}'s, id "3d", or a saved one's): {id, mode: all|some|active|below, ids?, unplaced?, cut?} (Storeys3d).
+        // A 3D view's ({3D}'s, id "3d", or a saved one's): {id, mode: all|some|active|below, ids?, unplaced?} (Storeys3d).
         r.Command("view.setStoreys", "Storeys shown", (ctx, a) =>
         {
             var vid = (string?)a["id"] ?? "";
