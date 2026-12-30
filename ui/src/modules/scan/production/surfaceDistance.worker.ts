@@ -1,15 +1,22 @@
+import { DistanceBinner } from './distanceRules'
 import { SurfaceDistance, type DistanceRequest, type DistanceReply } from './surfaceDistance'
 
-let task: SurfaceDistance
+let surface:SurfaceDistance | undefined
+let binner:DistanceBinner
 const reply=(value:DistanceReply,transfer:Transferable[]=[])=>self.postMessage(value,{transfer})
 self.onmessage=({data}:MessageEvent<DistanceRequest>)=>{
   try {
-    if (data==='finish') reply({summary:task.summary()})
-    else if ('parts' in data) {
-      task=new SurfaceDistance(data.parts,data.limit)
+    if (data==='finish') reply({summary:binner.summary()})
+    else if ('rules' in data) {
+      binner=new DistanceBinner(data.rules,data.total,data.stats)
+      surface=data.parts ? new SurfaceDistance(data.parts) : undefined
       reply({ready:true})
+    } else if ('xyz' in data) {
+      const distances=surface!.measure(data.xyz,data.stride)
+      const bands=binner.add(distances)
+      reply({bands,distances},[bands.buffer,distances.buffer])
     } else {
-      const bands=task.measure(data.xyz,data.stride)
+      const bands=binner.add(data.distances)
       reply({bands},[bands.buffer])
     }
   } catch(e) {

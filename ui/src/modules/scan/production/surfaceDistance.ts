@@ -1,6 +1,7 @@
+import { defaultDistanceRules, type DistanceRules, type DistanceSummary, type DistanceStats } from './distanceRules'
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
-import { inWorld } from '@lapin/engine/instances'
+import { placedPoints } from '@lapin/engine/instances'
 import type { RenderItem, SharedMesh } from '@lapin/engine/protocol'
 
 export type FaceSet = Pick<RenderItem, 'positions' | 'indices'>
@@ -14,10 +15,12 @@ export function targetFaces(render: ReadonlyMap<string,RenderItem>, meshes: Read
   let count = 0
   for (const [id, item] of render) {
     if ((targets && !targets.has(id)) || skip.has(item.type)) continue
-    const placed = inWorld(item, meshes)
+    const instance=item.instance
+    const mesh=instance && meshes.get(instance.mesh)
+    if (instance && !mesh) throw Error('目标实例缺少网格。')
     const before = parts.length
-    for (const {positions, indices} of placed.parts?.length ? placed.parts : [placed]) {
-      if (indices.length) parts.push({positions, indices})
+    for (const {positions,indices} of mesh?.parts ?? (item.parts?.length ? item.parts : [item])) {
+      if (indices.length) parts.push({positions:instance ? placedPoints(positions,instance.matrix) : positions, indices})
     }
     if (parts.length > before) count++
   }
@@ -25,17 +28,9 @@ export function targetFaces(render: ReadonlyMap<string,RenderItem>, meshes: Read
   return {parts, count}
 }
 
-export const palette = [0x26b9a5, 0x93d451, 0xffd048, 0xff8838, 0xf04255]
-export function paintBands(bands: Uint8Array, stride: 3 | 4) {
-  const rgb = new Uint8Array(bands.length * stride)
-  for (let i=0; i<bands.length; i++) {
-    const c = palette[bands[i]]
-    rgb[stride*i] = c >> 16
-    rgb[stride*i+1] = c >> 8
-    rgb[stride*i+2] = c
-  }
-  return rgb
-}
+// Temporary exports for CloudFit and the viewport until they consume rules directly.
+export { paintBands, type DistanceSummary } from './distanceRules'
+export const palette=defaultDistanceRules().colors.map(hex=>parseInt(hex.slice(1),16))
 
 // BVH construction can reorder indices. Only the worker's private copy may change.
 function surface(parts: FaceSet[]) {
@@ -65,50 +60,28 @@ function surface(parts: FaceSet[]) {
 
 export class SurfaceDistance {
   private readonly tree: MeshBVH
-  private readonly bins = [0,0,0,0,0]
-  // Nearest-rank percentiles to 0.1 mm. Keep a histogram, never the full scan.
-  private readonly histogram = new Map<number,number>()
-  private sum=0
-  private count=0
-
-  constructor(parts: FaceSet[], private readonly limit: number) {
-    if (!Number.isFinite(limit) || limit<=0) throw Error('请输入大于零的距离阈值。')
+  constructor(parts: FaceSet[]) {
     this.tree=surface(parts)
   }
 
   measure(xyz: Float32Array, stride: 3 | 4) {
     if (xyz.length%stride) throw Error('点云记录不完整。')
-    const out=new Uint8Array(xyz.length/stride)
+    const out=new Float32Array(xyz.length/stride)
     const point=new Vector3(), hit={point:new Vector3(), distance:0, faceIndex:0}
-    const t=this.limit
     for (let i=0; i<out.length; i++) {
       point.fromArray(xyz,i*stride)
       if (!Number.isFinite(point.x+point.y+point.z) || !this.tree.closestPointToPoint(point,hit) || !Number.isFinite(hit.distance))
         throw Error('无法计算点到表面的距离。')
-      const d=hit.distance*1000
-      const band=d<=t/2?0:d<=t?1:d<=2*t?2:d<=5*t?3:4
-      out[i]=band
-      this.bins[band]++
-      this.sum+=d
-      const key=Math.round(d*10)
-      this.histogram.set(key,(this.histogram.get(key)??0)+1)
+      out[i]=hit.distance*1000
+      if (!Number.isFinite(out[i])) throw Error('距离超出可存储范围。')
     }
-    this.count+=out.length
     return out
-  }
-
-  summary() {
-    if (!this.count) throw Error('没有可计算的测点。')
-    const keys=Array.from(this.histogram.keys()).sort((a,b)=>a-b)
-    const percentile=(q:number)=>{
-      let rank=Math.ceil(this.count*q)
-      for (const k of keys) if ((rank-=this.histogram.get(k)!)<=0) return k/10
-      throw Error('距离统计不完整。')
-    }
-    return {count:this.count,bins:this.bins,mean:this.sum/this.count,median:percentile(.5),p95:percentile(.95)}
   }
 }
 
-export type DistanceSummary = ReturnType<SurfaceDistance['summary']>
-export type DistanceRequest = {parts:FaceSet[]; limit:number} | {xyz:Float32Array; stride:3|4} | 'finish'
-export type DistanceReply = {error:string} | {ready:true} | {bands:Uint8Array} | {summary:DistanceSummary}
+export type DistanceRequest =
+  | {rules:DistanceRules; total:number; parts?:FaceSet[]; stats?:DistanceStats}
+  | {xyz:Float32Array; stride:3|4}
+  | {distances:Float32Array}
+  | 'finish'
+export type DistanceReply = {error:string} | {ready:true} | {bands:Uint8Array; distances?:Float32Array} | {summary:DistanceSummary}
