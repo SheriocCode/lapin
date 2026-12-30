@@ -1,5 +1,5 @@
 import { activeEditorUrl } from '../editor/bridge.ts'
-import { classifyAstraFailure,editorFailure } from './astraFailure.ts'
+import { nativeFailure,editorFailure } from './astraFailure.ts'
 import { Problem, insist } from './policy.ts'
 
 // One socket per turn. The native step is owned by this connection. On loss
@@ -30,7 +30,7 @@ export async function connectAstra(path:string,version:number,signal:AbortSignal
             const b=Buffer.from(data)
             const msg=JSON.parse(b.toString('ascii',0,4)==='LPF1'?b.toString('utf8',8,8+b.readUInt32LE(4)):b.toString('utf8'))
             if(msg.event||msg.id!==key)return
-            if(msg.error)reject(editorFailure(String(msg.error),409,classifyAstraFailure(msg.error,{method,params,code:msg.code})))
+            if(msg.error)reject(nativeFailure(msg.error,{method,params,code:msg.code}))
             else resolve(msg.result)
           }catch{reject(new Problem('编辑器返回数据异常。'))}
         }

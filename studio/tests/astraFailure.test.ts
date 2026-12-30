@@ -52,7 +52,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
   const cases=[
     ['invalid_arguments','{'+secret,undefined],
     ['invalid_arguments','[]',undefined],
-    ['service_rejected','{}',refusal],
+    ['service_rejected','{"id":"SyntheticProbeTOKEN993"}',refusal],
     ['transaction_conflict','{}',conflict],
     ['native_rejected','{}','该操作需要在 Lapin 中手动执行。'],
     ['unknown','{}',refusal+secret],
@@ -95,7 +95,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
       try{
         const create=o.call('lapin_execute',{command:'mep.createSystem',args})
         if(kind==='service_rejected'){
-          const queued=o.call('lapin_execute',{command:'storey.update',args:'{}'})
+          const queued=o.call('lapin_execute',{command:'storey.update',args})
           await Promise.all([create,queued])
         }else await create
       }
@@ -108,10 +108,11 @@ test('editor failures survive inner cancellation, rollback and conversation reop
       return {answer:'ok',threadId:'synthetic'}
     },frame=>frames.push(frame))
     if(kind){
-      await assert.rejects(turn,e=>e instanceof Problem&&e.status===409&&e.message.startsWith('本轮未保留修改。')&&classifyAstraFailure(e)===kind)
+      await assert.rejects(turn,e=>e instanceof Problem&&e.status===409&&e.message.startsWith('本轮未保留修改。')&&!e.message.includes(secret)&&classifyAstraFailure(e)===kind)
       assert.ok(inner instanceof Problem)
       assert.equal(classifyAstraFailure(inner),'unknown')
       assert.equal(classifyAstraFailure(tool),kind)
+      if(tool instanceof Problem)assert.ok(!tool.message.includes(secret))
       assert.equal(p.dialogue!.at(-1)!.edits,0)
     }else assert.deepEqual(await turn,{writes:2})
     if(error==='timeout')t.mock.timers.reset()
@@ -126,6 +127,7 @@ test('editor failures survive inner cancellation, rollback and conversation reop
     const rows=db.load().projects[0].dialogue!
     assert.equal(rows.length,cases.length)
     assert.ok(!JSON.stringify(rows).includes(secret))
+    assert.ok(!JSON.stringify(rows).includes('SyntheticProbeTOKEN993'))
     rows.forEach(({trace},i)=>{
       const [kind]=cases[i],step=trace!.steps[1]
       assert.equal(trace!.status,kind?'failed':'done')

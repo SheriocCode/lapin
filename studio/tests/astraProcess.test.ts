@@ -10,6 +10,26 @@ import { createProjectDirectory,ProjectDirectory } from '../server/projectDirect
 import { Store,digestFile } from '../server/store.ts'
 import { projectTurn,steerAstra } from '../server/astraTurn.ts'
 
+test('only completed edits locate returned objects or actual single targets',t=>{
+  const root=mkdtempSync(join(tmpdir(),'lapin-target-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const log=capture(root,undefined,()=>{})
+  const edit=(command:string,id:string)=>log.tool('lapin_execute',{command,args:JSON.stringify({id})})
+  const probe='SyntheticProbeTOKEN993'
+  const fail=edit('mep.createSystem',probe)
+  const running=JSON.stringify(log.steps)
+  fail('failed',new Error(probe))
+  edit('mep.createSystem',probe)('done',{id:'system1'})
+  edit('mep.createSystem',probe)('done',null)
+  edit('element.rename','wall1')('done',null)
+  edit('storey.update','level1')('done',{})
+  edit('element.rename',probe)
+  const {steps}=log.finish('failed')
+  assert.ok(!running.includes(probe))
+  assert.ok(!JSON.stringify(steps).includes(probe))
+  assert.deepEqual(steps.map(s=>s.kind==='tool'&&s.target),[undefined,'system1',undefined,'wall1','level1',undefined])
+})
+
 test('failed tools never use thrown values as targets or diagnostic text',t=>{
   const root=mkdtempSync(join(tmpdir(),'lapin-failure-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
