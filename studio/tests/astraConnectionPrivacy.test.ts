@@ -15,7 +15,7 @@ const original = process.env
 const root = fs.mkdtempSync(join(tmpdir(), 'astra-private-'))
 const binary = join(root, process.platform === 'win32' ? 'codex.exe' : 'codex')
 const project = join(root, 'private-project')
-const model = 'synthetic-model'
+const model = 'gpt-synthetic-model'
 const secret = 'sk-synthetic-never-return'
 process.env = {
   NODE_TEST_CONTEXT: original.NODE_TEST_CONTEXT, PATH: '', HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
@@ -30,30 +30,26 @@ after(() => {
 })
 type Mode = 'chatgpt' | 'apiKey' | 'logout' | 'unknown' | 'timeout' | 'broken' | 'bad-version'
 const script = String.raw`
-  const [mode, log, secret, kind] = process.argv.slice(1)
+  const [mode, log, secret] = process.argv.slice(1)
   const error = {code:-32000,message:'raw-diagnostic /private/config ' + secret}
   console.error(error.message)
-  if (kind === 'version') {
-    console.log(mode === 'bad-version' ? error.message : 'codex-cli 0.123.4')
-  } else {
-    require('node:readline').createInterface({input:process.stdin}).on('line', line => {
-      require('node:fs').appendFileSync(log, line+'\n')
-      const {method,id} = JSON.parse(line)
-      const send = result => console.log(JSON.stringify({id,result}))
-      const fail = () => console.log(JSON.stringify({id,error}))
-      if (method === 'initialize') {
-        if (mode === 'timeout') return
-        if (mode === 'broken') return fail()
-        send({userAgent:'test',codexHome:'/private/config'})
-      } else if (method === 'config/read') send({config:{mcp_servers:{}}})
-      else if (method === 'account/read') {
-        if (mode === 'unknown') return fail()
-        const account = mode === 'logout' ? null : mode === 'apiKey' ? {type:'apiKey'} :
-          {type:'chatgpt',email:'confidential@example.invalid',planType:'plus'}
-        setTimeout(() => send({account,requiresOpenaiAuth:true}), 100)
-      } else if (method !== 'initialized') fail()
-    })
-  }
+  require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+    require('node:fs').appendFileSync(log, line+'\n')
+    const {method,id} = JSON.parse(line)
+    const send = result => console.log(JSON.stringify({id,result}))
+    const fail = () => console.log(JSON.stringify({id,error}))
+    if (method === 'initialize') {
+      if (mode === 'timeout') return
+      if (mode === 'broken') return fail()
+      const userAgent = mode === 'bad-version' ? 'unknown/0.123.4 ' + error.message : 'lapin_studio/0.123.4 (private)'
+      send({userAgent,codexHome:'/private/config'})
+    } else if (method === 'account/read') {
+      if (mode === 'unknown') return fail()
+      const account = mode === 'logout' ? null : mode === 'apiKey' ? {type:'apiKey'} :
+        {type:'chatgpt',email:'confidential@example.invalid',planType:'plus'}
+      setTimeout(() => send({account,requiresOpenaiAuth:true}), 100)
+    } else if (method !== 'initialized') fail()
+  })
 `
 
 // Both spawn and execFile (including promisified imports) use this launch boundary.
@@ -68,7 +64,7 @@ function fixture(t:TestContext, mode:Mode) {
   const forbidden:string[] = []
   for (const key of ['error','warn','log','info','debug'] as const) {
     t.mock.method(console,key,(...values:unknown[])=>{
-      if (/raw-diagnostic|sk-synthetic|private-project|astra-private-|confidential@|fake-session/i.test(format(...values)))
+      if (/raw-diagnostic|sk-synthetic|private-project|astra-private-|confidential|example\.invalid|\(private\)|fake-session/i.test(format(...values)))
         forbidden.push('private console output')
     })
   }
@@ -76,12 +72,10 @@ function fixture(t:TestContext, mode:Mode) {
   const launch = proto.spawn
   t.mock.method(proto,'spawn',function(this:ChildProcess, options:Launch) {
     launches.push({...options})
-    const kind = options.args[1] === 'app-server' ? 'server' : 'version'
-    if (options.file !== binary || (kind === 'version' && !['--version','-V'].includes(options.args[1])))
-      throw new Error('unexpected subprocess')
+    if (options.file !== binary || options.args[1] !== 'app-server') throw new Error('unexpected subprocess')
     children.add(this)
     this.once('close',()=>children.delete(this))
-    return launch.call(this,{...options,file:process.execPath,args:[process.execPath,'-e',script,mode,log,secret,kind]})
+    return launch.call(this,{...options,file:process.execPath,args:[process.execPath,'-e',script,mode,log,secret]})
   })
   for (const [api,names] of [[fs,['readFileSync','readFile','openSync','open','createReadStream','readdirSync']],
     [fs.promises,['readFile','open','readdir']]] as const) {
@@ -111,11 +105,10 @@ function fixture(t:TestContext, mode:Mode) {
     for (const {file,args,cwd,envPairs} of launches) {
       assert.equal(file,binary)
       assert.doesNotMatch(JSON.stringify([args,cwd,envPairs]),/private-project|sk-synthetic|CODEX_THREAD_ID|STUDIO_API_KEY/i)
-      if (args[1]==='app-server') assert.deepEqual(args.slice(1,4),['app-server','--listen','stdio://'])
-      else assert.ok(args.length===2 && ['--version','-V'].includes(args[1]))
+      assert.deepEqual(args.slice(1,4),['app-server','--listen','stdio://'])
     }
     for (const frame of frames()) {
-      assert.ok(['initialize','initialized','config/read','account/read'].includes(frame.method),frame.method)
+      assert.ok(['initialize','initialized','account/read'].includes(frame.method),frame.method)
       assert.doesNotMatch(JSON.stringify(frame),/private-project|sk-synthetic/i)
       if (frame.method==='account/read') assert.equal(frame.params.refreshToken,false)
     }
@@ -128,16 +121,15 @@ test('fixture independently exercises version, stdio, private read guard and pro
   assert.throws(()=>fs.readFileSync(join(root,'auth.json')),/private read/)
   assert.equal(f.forbidden.pop(),'readFileSync')
   const env={PATH:''}
-  const version=await promisify(execFile)(binary,['--version'],{env})
-  assert.equal(version.stdout.trim(),'codex-cli 0.123.4')
   const child=spawn(binary,['app-server','--listen','stdio://'],{env})
   const closed=once(child,'close')
   let out=''
   child.stdout.on('data',data=>{out+=data})
   child.stdin.end('{"id":1,"method":"initialize"}\n{"id":2,"method":"account/read","params":{"refreshToken":false}}\n')
   await closed
+  assert.equal(JSON.parse(out.split('\n')[0]).result.userAgent,'lapin_studio/0.123.4 (private)')
   assert.match(out,/confidential@example.invalid/)
-  assert.equal(f.launches.length,2)
+  assert.equal(f.launches.length,1)
   assert.equal(f.frames().length,2)
   await f.verify()
 })
@@ -178,7 +170,7 @@ async function desktop(t:TestContext,mode:Mode) {
     const response=await fetch(base+session+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
       headers:{Origin:from,'X-Lapin-Studio':header,'Content-Type':'application/json'},body:JSON.stringify({refresh})})
     const body=await response.text()
-    assert.doesNotMatch(body,/raw-diagnostic|sk-synthetic|private-project|astra-private-|confidential@|[\\/]|fake-session/i)
+    assert.doesNotMatch(body,/raw-diagnostic|sk-synthetic|private-project|astra-private-|confidential|example\.invalid|\(private\)|[\\/]|fake-session/i)
     return {status:response.status,body}
   }
   async function check(refresh=true) {
@@ -186,18 +178,15 @@ async function desktop(t:TestContext,mode:Mode) {
     const {status,body}=await post(refresh)
     assert.equal(status,200,endpoint)
     const info=JSON.parse(body)
-    const keys=['checkedAt','cli','source','version','service','auth','method','maskedAccount','model','effort','engine']
+    const keys=['checkedAt','cli','source','version','service','auth','method','maskedAccount','model','modelSource','effort','engine']
     for (const key of Object.keys(info)) assert.ok(keys.includes(key),key)
     assert.ok(Number.isSafeInteger(info.checkedAt) && info.checkedAt<=Date.now() && info.checkedAt>=before)
     assert.equal(info.model,model)
     assert.equal(info.effort,'high')
     assert.ok(['found','missing','unknown'].includes(info.engine))
     assert.equal(info.source,process.env.STUDIO_CODEX_BIN?'override':'auto')
-    if (info.version!==undefined) assert.match(info.version,/^(?:codex-cli )?0\.123\.4$/)
-    if (info.maskedAccount!==undefined) {
-      assert.equal(info.method,'chatgpt')
-      assert.match(info.maskedAccount,/[*…•]/)
-    }
+    assert.equal(info.maskedAccount,info.method==='chatgpt'?'c***':undefined)
+    assert.equal(info.modelSource,'override')
     return info
   }
   return {...f,post,check}
@@ -218,20 +207,9 @@ for (const mode of ['chatgpt','apiKey','logout','unknown','broken','timeout','ba
     const f=await desktop(t,mode)
     const info=await f.check(mode!=='chatgpt')
     await f.verify()
-    assert.equal(f.launches.filter(x=>x.args[1]!=='app-server').length,1)
-    if (mode==='bad-version') {
-      assert.equal(info.version,undefined)
-      assert.ok(['found','invalid'].includes(info.cli))
-      if (info.cli==='invalid') {
-        assert.equal(info.auth,'unknown')
-        assert.notEqual(info.service,'ready')
-        return
-      }
-    } else {
-      assert.equal(info.cli,'found')
-      assert.ok(info.version)
-    }
-    assert.equal(f.launches.filter(x=>x.args[1]==='app-server').length,1)
+    assert.equal(f.launches.length,1)
+    assert.equal(info.cli,'found')
+    assert.equal(info.version,['bad-version','timeout','broken'].includes(mode)?undefined:'0.123.4')
     const methods=f.frames().map(x=>x.method)
     assert.equal(methods[0],'initialize')
     if (mode==='timeout'||mode==='broken') {
@@ -239,13 +217,11 @@ for (const mode of ['chatgpt','apiKey','logout','unknown','broken','timeout','ba
       assert.equal(info.service,mode==='timeout'?'timeout':'failed')
       assert.equal(info.auth,'unknown')
     } else {
-      assert.equal(methods[1],'initialized')
-      assert.equal(methods.filter(x=>x==='account/read').length,1)
+      assert.deepEqual(methods,['initialize','initialized','account/read'])
       assert.equal(info.service,'ready')
       assert.equal(info.auth,mode==='logout'?'signed-out':mode==='unknown'?'unknown':'signed-in')
     }
     assert.equal(info.method,info.auth==='signed-in'?(mode==='apiKey'?'apiKey':'chatgpt'):undefined)
-    if (info.method!=='chatgpt') assert.equal(info.maskedAccount,undefined)
   })
 }
 
@@ -262,6 +238,27 @@ for (const cli of ['missing','invalid']) test('no CLI launch for '+cli,async t=>
   assert.equal(info.maskedAccount,undefined)
   assert.equal(f.launches.length,0)
   await f.verify()
+})
+
+// codexModel is captured at import. Use a fresh module graph with no CLI on PATH.
+for (const source of ['default','override']) test('model privacy for '+source+' configuration',async()=>{
+  const env={...process.env}
+  delete env.STUDIO_CODEX_BIN
+  delete env.STUDIO_CODEX_MODEL
+  if (source==='override') env.STUDIO_CODEX_MODEL='gpt-/private/'+secret
+  const entry=new URL('../server/astraConnection.ts',import.meta.url)
+  const code=`
+    import { createConnectionCheck } from ${JSON.stringify(entry.href)}
+    console.log(JSON.stringify(await createConnectionCheck()(true)))
+  `
+  const {stdout,stderr}=await promisify(execFile)(process.execPath,
+    ['--experimental-strip-types','--input-type=module','-e',code],{cwd:root,env,windowsHide:true,timeout:10000})
+  assert.doesNotMatch(stdout+stderr,/sk-synthetic|private-project|astra-private-|gpt-\\?\/private/i)
+  const info=JSON.parse(stdout)
+  assert.equal(info.cli,'missing')
+  assert.equal(info.modelSource,source)
+  if (source==='override') assert.equal(info.model,'unknown')
+  else assert.match(info.model,/^(gpt-|codex-|o[1-9])[a-z0-9.-]+$/)
 })
 
 test('concurrent refreshes share one probe while a separate synthetic turn stays active',async t=>{
@@ -291,8 +288,8 @@ test('concurrent refreshes share one probe while a separate synthetic turn stays
     for (const result of results) assert.deepEqual(result,results[0])
     assert.equal(results[0].auth,'signed-in')
     await f.verify()
-    assert.equal(f.launches.length,2)
-    assert.equal(f.frames().filter(x=>x.method==='account/read').length,1)
+    assert.equal(f.launches.length,1)
+    assert.deepEqual(f.frames().map(x=>x.method),['initialize','initialized','account/read'])
     assert.equal(codexBusy(),true)
     assert.equal(closed,false)
   } finally {
