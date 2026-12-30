@@ -114,7 +114,8 @@
 .astra-log small,.astra-chat .astra-compose small {color:var(--ink-muted);font-size:11px}
 .astra-log article small {margin-left:auto}
 .astra-user {white-space:pre-wrap;background:var(--wash);border:1px solid var(--rule);padding:9px 12px;border-radius:10px;margin-left:12%;width:fit-content;max-width:88%;margin-inline-start:auto}
-.astra-chat .astra-compose {margin:10px;max-height:48%;overflow:auto;flex:none}
+/* Fit both action rows and the editor on short docks while leaving room for the log. */
+.astra-chat .astra-compose {margin:10px;max-height:clamp(48%, 164px, 70%);overflow:auto;flex:none}
 .astra-chat .astra-compose textarea {min-height:72px;max-height:150px}
 .astra-chat .astra-compose .ls-line {flex-wrap:wrap}
 
