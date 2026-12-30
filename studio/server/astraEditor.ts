@@ -1,4 +1,5 @@
 import { activeEditorUrl } from '../editor/bridge.ts'
+import { classifyAstraFailure,editorFailure } from './astraFailure.ts'
 import { Problem, insist } from './policy.ts'
 
 // One socket per turn. The native step is owned by this connection. On loss
@@ -14,14 +15,14 @@ export async function connectAstra(path:string,version:number,signal:AbortSignal
   let rejectPending:((e:Error)=>void)|undefined
   function close(){if(!committing)ws.close()}
   signal.addEventListener('abort',close,{once:true})
-  ws.onclose=ws.onerror=()=>rejectPending?.(new Problem('编辑器已断开，请核对当前模型。',409))
+  ws.onclose=ws.onerror=()=>rejectPending?.(editorFailure('编辑器已断开，请核对当前模型。',409,'editor_connection'))
   async function call<T=unknown>(method:string,params:object={}){
     insist(!rejectPending,'上一条原生命令尚未完成。')
     let timer:NodeJS.Timeout|undefined
     try{
       return await new Promise<T>((resolve,reject)=>{
         rejectPending=reject
-        timer=setTimeout(()=>{reject(new Problem('原生编辑器响应超时。',504));ws.close()},90000)
+        timer=setTimeout(()=>{reject(editorFailure('原生编辑器响应超时。',504,'editor_timeout'));ws.close()},90000)
         const key=++id
         const send=()=>ws.send(JSON.stringify({id:key,method,params}))
         ws.onmessage=({data})=>{
@@ -29,13 +30,13 @@ export async function connectAstra(path:string,version:number,signal:AbortSignal
             const b=Buffer.from(data)
             const msg=JSON.parse(b.toString('ascii',0,4)==='LPF1'?b.toString('utf8',8,8+b.readUInt32LE(4)):b.toString('utf8'))
             if(msg.event||msg.id!==key)return
-            if(msg.error)reject(new Problem(String(msg.error),409))
+            if(msg.error)reject(editorFailure(String(msg.error),409,classifyAstraFailure(msg.error,{method,params,code:msg.code})))
             else resolve(msg.result)
           }catch{reject(new Problem('编辑器返回数据异常。'))}
         }
         if(ws.readyState===WebSocket.CONNECTING)ws.onopen=send
         else if(ws.readyState===WebSocket.OPEN)send()
-        else reject(new Problem('编辑器已断开。',409))
+        else reject(editorFailure('编辑器已断开。',409,'editor_connection'))
       })
     }finally{clearTimeout(timer);rejectPending=undefined}
   }

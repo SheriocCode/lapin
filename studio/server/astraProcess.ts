@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { displayText,observeFiles } from './astraEvidence.ts'
 import { record } from './policy.ts'
+import { classifyAstraFailure } from './astraFailure.ts'
 import type { CloudUsage, AstraStep, AstraMessage, AstraFocus, AstraTarget } from '../../ui/src/modules/scan/production/types.ts'
 
 export type ProcessFrame={cloudView:import('../../ui/src/modules/scan/production/types.ts').CloudViewRequest}|{step:AstraStep}|{traceId:string;ready:boolean}
@@ -92,8 +93,9 @@ export function capture(root:string,draft:string|undefined,emit:ProcessSink){
     const update=(status:'running'|'done'|'failed',result?:unknown)=>{
       let input:unknown
       try{if(typeof args.args==='string')input=JSON.parse(args.args)}catch{/* invalid tool call */}
-      const target=(record(input)?input.id:undefined)??(record(result)?result.id:result)
-      put({kind:'tool',edit,label,status,target:edit&&typeof target==='string'&&/^[\w$-]{1,96}$/.test(target)?target:undefined},key)
+      const target=(record(input)?input.id:undefined)??(status==='done'?(record(result)?result.id:result):undefined)
+      put({kind:'tool',edit,label,status,...(status==='failed'?{failureKind:classifyAstraFailure(result)}:{}),
+        target:edit&&typeof target==='string'&&/^[\w$-]{1,96}$/.test(target)?target:undefined},key)
     }
     update('running')
     return update
