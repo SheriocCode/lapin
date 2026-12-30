@@ -226,7 +226,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
       if(a.command==='version.restore'){verifyHead();restoringCommit=true}
       insist(name==='lapin_execute','未知工具。')
       const command=toolName(a.command)
-      const refusal=await preflight.check(a,args,session.catalogue,serial)
+      const refusal=await preflight.check(a,args,session.catalogue,serial,command)
       stop.throwIfAborted()
       if(refusal)return refusal
       const result=await session.execute(question,command,args)

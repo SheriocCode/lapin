@@ -268,6 +268,7 @@ export const batchReasons={
 }
 export type AstraBatchFailure=
   |{stage:'arguments'|'begin'|'unknown'}
+  |{stage:'preflight';reason:'invalid_structure'|'nested_batch'|'service_rejected';step?:number}
   |{stage:'batch';reason:keyof typeof batchReasons}
   |{stage:'step';reason:keyof typeof batchReasons;step:number;command?:string}
 
@@ -276,6 +277,11 @@ export function batchFailureText(detail:AstraBatchFailure,kind:AstraFailure){
     kind==='transaction_conflict'?'编辑会话冲突':kind==='native_rejected'?'原生操作被拒绝':'原因未知'
   switch(detail.stage){
     case 'arguments':return '批处理参数解析失败。'
+    case 'preflight':{
+      const where=detail.step?'第 '+detail.step+' 步':''
+      const why=detail.reason==='service_rejected'?'mep.createSystem 的 service 不在当前目录中，区分大小写':batchReasons[detail.reason]
+      return `批处理${where}发送前检查失败，${why}。本批次未发送。`
+    }
     case 'begin':return `批处理事务开始失败，${cause}。`
     case 'unknown':return `批处理失败，位置未知，${cause}。`
     case 'batch':return `批处理整体失败，${batchReasons[detail.reason]}。`

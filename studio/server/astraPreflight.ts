@@ -1,20 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
-import catalogue from '../../engine/src/Platform/Lapin.Protocol/catalogue.json' with {type:'json'}
+import { batchPreflight,values,verified } from './astraBatchPreflight.ts'
 import { markFailure } from './astraFailure.ts'
-import { Problem,record } from './policy.ts'
+import { Problem } from './policy.ts'
 
 const command='mep.createSystem'
-const definitions=catalogue.commands.filter(item=>item.name===command)
-const service:{type?:string;values?:string[];default?:string}|undefined=definitions[0]?.args.find(arg=>arg.name==='service')
-const values=service?.values??[]
-
-function verified(active:unknown){
-  if(!record(active)||active.format!==catalogue.format||!Array.isArray(active.commands))return false
-  const entries=active.commands.filter(item=>record(item)&&item.name===command)
-  return definitions.length===1&&entries.length===1&&isDeepStrictEqual(entries[0],definitions[0])&&
-    service?.type==='str'&&service.default==='heating'&&values.includes('heating')&&
-    values.length===11&&new Set(values).size===11&&values.every(value=>/^[a-z][a-zA-Z]{0,31}$/.test(value))
-}
 
 function invalid(){
   return markFailure(new Problem('无法确认机电系统参数，请重新核对命令目录。'),'invalid_arguments')
@@ -31,10 +20,14 @@ function simple(call:Record<string,unknown>,args:Record<string,unknown>){
 }
 
 export function astraPreflight(){
+  const batch=batchPreflight()
   let pending:Record<string,unknown>|undefined
   let used=false
   return {
-    async check(call:Record<string,unknown>,args:Record<string,unknown>,catalogueOf:()=>Promise<unknown>,serial:()=>boolean){
+    recheckBatch:batch.recheck,
+    async check(call:Record<string,unknown>,args:Record<string,unknown>,catalogueOf:()=>Promise<unknown>,serial:()=>boolean,name=call.command){
+      batch.clear()
+      if(!pending&&name==='edit.batch')return batch.check(call,args,catalogueOf,serial)
       const value=call.command===command&&Object.hasOwn(args,'service')?args.service:undefined
       if(!pending&&(typeof value!=='string'||values.includes(value)))return
       if(typeof value!=='string'||!value.trim()||!simple(call,args)||!serial()||used&&!pending)throw invalid()
