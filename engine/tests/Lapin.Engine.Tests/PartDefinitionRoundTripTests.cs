@@ -225,6 +225,49 @@ public sealed class PartDefinitionRoundTripTests
 
     [Theory]
     [InlineData(null)]
+    [InlineData(false)]
+    public void Reopened_corners_can_be_constrained_undone_redone_and_edited(bool? constrain)
+    {
+        var f = F();
+        var type = Create(f, constrain);
+        var id = (string)f.Run("studio.placePart", new JsonObject { ["typeId"] = type, ["storeyId"] = f.Storey, ["at"] = J(0, 0) })!["id"]!;
+
+        Fixture Reopen(Fixture source)
+        {
+            var before = Capture(source, type, [id]);
+            var raw = LapinPackage.Read(new MemoryStream(Save(source)));
+            var opened = F();
+            opened.Session.Load(raw.Entities, raw.Relations, null, raw.Classes);
+            Assert.True(JsonNode.DeepEquals(before, Capture(opened, type, [id])));
+            return opened;
+        }
+
+        var opened = Reopen(f);
+        Assert.Equal("W", (string?)Def(opened, type)["bodies"]![0]!["points"]![1]![0]);
+        var corners = Capture(opened, type, [id]);
+        opened.Run("studio.constrainPart", new JsonObject { ["id"] = id });
+        var constrained = Capture(opened, type, [id]);
+        Assert.Equal(2, Def(opened, type)["sketches"]!.AsArray().Count);
+        CheckDimensions(opened, type, [id], 0.6, 0.02);
+        opened.Session.Undo();
+        Assert.True(JsonNode.DeepEquals(corners, Capture(opened, type, [id])));
+        opened.Session.Redo();
+        Assert.True(JsonNode.DeepEquals(constrained, Capture(opened, type, [id])));
+
+        // Halve one corner's x coordinate to make the board a trapezoid.
+        var sketch = Def(opened, type)["sketches"]![0]!;
+        var width = sketch["constraints"]!.AsArray().First(c => (string?)c!["formula"] == "W")!;
+        opened.Run("studio.partSketchUpdateConstraint", new JsonObject
+        {
+            ["partId"] = type, ["sketchId"] = (string)sketch["id"]!, ["id"] = (string)width["id"]!, ["formula"] = "W / 2",
+        });
+        var edited = Reopen(opened);
+        var volume = edited.Session.Quantities(id).SelectMany(q => q.Quantities).Single(q => q.Name == "NetVolume");
+        Assert.Equal(0.75 * 0.6 * 0.3 * 0.02, volume.Value, 9);
+    }
+
+    [Theory]
+    [InlineData(null)]
     [InlineData(true)]
     [InlineData(false)]
     public void Invalid_default_cannot_create_or_replace_a_part(bool? constrain)

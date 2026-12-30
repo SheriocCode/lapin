@@ -296,8 +296,12 @@ public static class Parts
         catch (CommandException) { return def; }
     }
 
-    /// <summary>Whether a command asked for the corners as sketches (<c>constrain: true</c>, as the interface makes every part).</summary>
-    static bool Constrains(JsonObject a) => a["constrain"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    /// <summary>Keep formula corners editable as corners unless the command requests sketches.</summary>
+    static JsonObject CommandDefinition(JsonNode? source, JsonObject args)
+    {
+        var def = Check(source);
+        return args["constrain"] is JsonValue v && v.TryGetValue<bool>(out var b) && b ? Sketched(def) : def;
+    }
 
     /// <summary>
     /// Drafted closed outlines made a part (a plan's lying, a section's or an elevation's standing): their corners from the lowest
@@ -563,8 +567,7 @@ public static class Parts
         PartBodies.Use(ctx.Services);
         // catalogue def: The part's definition: {params, bodies, sketches?, features?, sizes?, ifcClass?, description?}. A body drawn by its own corners is {name?, plane: "xy" | "xz" | "yz", points: [[x, y]…], holes?: [[[x, y]…]…], depth, offset?, mode?, op?, material?, when?}; a corner [x, y, bulge] bends the side to the next corner into an arc (the bulge: tan of a quarter of its turn, positive anticlockwise; 1 a half circle; two corners of bulge 1 a circle). A hole touching or crossing its outline is taken out of it (a notch). A body's key that no body reads is refused, naming the nearest known one.
         PartKeys.Refuse(a["def"], null);
-        var def = Check(a["def"]);
-        if (Constrains(a)) def = Sketched(def);
+        var def = CommandDefinition(a["def"], a);
         var e = new Entity(ctx.NewId(), TypeClass, ((string?)a["name"])?.Trim() is { Length: > 0 } n ? n : fallbackName, new JsonObject { ["def"] = def });
         ctx.Add(e);
         return new JsonObject { ["id"] = e.Id };
@@ -575,7 +578,7 @@ public static class Parts
     {
         var attrs = e.CloneAttrs();
         PartBodies.Use(ctx.Services);
-        if (a["def"] != null) attrs["def"] = Check(a["def"]);
+        if (a["def"] != null) attrs["def"] = CommandDefinition(a["def"], a);
         var name = ((string?)a["name"])?.Trim() is { Length: > 0 } n ? n : null;
         ctx.Replace(e.With(name: name, attrs: attrs));
         // The class it is written as follows on the placed parts that had the part's (one given another by hand keeps it).
@@ -679,8 +682,7 @@ public static class Parts
         var standing = view.Str("kind") is "section" or "elevation";
         var def = FromOutlines(outlines, standing, Json.Number(a["depth"]) ?? 0.5, a["parameterize"] is not JsonValue pv || !pv.TryGetValue<bool>(out var p) || p);
         if ((string?)a["ifcClass"] is { Length: > 3 } cls) def["ifcClass"] = cls;
-        def = Check(def);
-        if (Constrains(a)) def = Sketched(def);
+        def = CommandDefinition(def, a);
         var part = new Entity(ctx.NewId(), TypeClass, ((string?)a["name"])?.Trim() is { Length: > 0 } n ? n : fallbackName, new JsonObject { ["def"] = def });
         ctx.Add(part);
         return new JsonObject { ["id"] = part.Id, ["def"] = def.DeepClone() };
@@ -1245,30 +1247,6 @@ public sealed class FamilyPartUpgrade : IProjectUpgrade
         foreach (var (family, ids) in typed)
             rs.Add(new Relation(GlobalId.FromGuid(new Guid(Md5.HashData(Encoding.UTF8.GetBytes("lapin-family-part:" + family)))), IfcClass.RelDefinesByType, family, ids));
         return (es, rs);
-    }
-}
-
-/// <summary>
-/// Saved parts (and the families they were) made editable in the part editor (audit S6): every body of formula corners drawn from a
-/// sketch of the part's own, its corners driving distanceX and distanceY dimensions with their formulas (<see cref="Parts.Sketched"/>):
-/// the same bodies, volumes, parameters, ids and placed parts. A part whose defaults do not build is left as it was.
-/// </summary>
-public sealed class PartSketchUpgrade : IProjectUpgrade
-{
-    public (IReadOnlyList<Entity> Entities, IReadOnlyList<Relation> Relations) Upgrade(IReadOnlyList<Entity> entities, IReadOnlyList<Relation> relations)
-    {
-        if (!entities.Any(e => e.Class == Parts.TypeClass && Parts.DefOf(e) is { } d && (d["bodies"] as JsonArray ?? []).OfType<JsonObject>().Any(b => b["sketch"] == null && b["points"] is JsonArray)))
-            return (entities, relations);
-        var es = entities.Select(e =>
-        {
-            if (e.Class != Parts.TypeClass || Parts.DefOf(e) is not { } def) return e;
-            var made = Parts.Sketched(def);
-            if (ReferenceEquals(made, def)) return e;
-            var attrs = e.CloneAttrs();
-            attrs["def"] = made;
-            return e.With(attrs: attrs);
-        }).ToList();
-        return (es, relations);
     }
 }
 

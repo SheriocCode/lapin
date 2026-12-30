@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Lapin.Architecture;
@@ -219,7 +220,7 @@ public sealed class PartMemberTests
     }
 
     [Fact]
-    public void A_saved_part_of_formula_corners_opens_drawn_from_sketches_with_the_same_ids_values_and_volumes()
+    public void Reopened_formula_corners_become_sketches_on_request_with_the_same_ids_values_and_volumes()
     {
         var f = F();
         var bracket = new JsonObject
@@ -227,7 +228,6 @@ public sealed class PartMemberTests
             ["params"] = J(new JsonObject { ["key"] = "W", ["default"] = 0.4 }, new JsonObject { ["key"] = "H", ["default"] = 0.3 }, new JsonObject { ["key"] = "T", ["default"] = 0.02 }),
             ["bodies"] = J(new JsonObject { ["name"] = "Angle", ["plane"] = "xz", ["points"] = J(J(0, 0), J("W", 0), J("W", "T"), J("T", "T"), J("T", "H"), J(0, "H")), ["depth"] = 0.1 }),
         };
-        // Made of formula corners (as the families' commands made them), as a project saved by the build before this one holds them.
         var family = (string)f.Run("studio.createPart", new JsonObject { ["name"] = "Bracket", ["def"] = bracket })!["id"]!;
         var a = (string)f.Run("studio.placePart", new JsonObject { ["typeId"] = family, ["storeyId"] = f.Storey, ["at"] = J(1, 2), ["rotation"] = 30 })!["id"]!;
         var b = (string)f.Run("studio.placePart", new JsonObject { ["typeId"] = family, ["storeyId"] = f.Storey, ["at"] = J(3, 2), ["values"] = new JsonObject { ["W"] = 0.6 } })!["id"]!;
@@ -238,6 +238,23 @@ public sealed class PartMemberTests
         var g = F();
         var content = LapinPackage.Read(new MemoryStream(ms.ToArray()));
         g.Session.Load(content.Entities, content.Relations, null, content.Classes);
+        var original = Parts.DefOf(f.Model.Get(family))!;
+        var reopened = Parts.DefOf(g.Model.Get(family))!;
+        Assert.True(JsonNode.DeepEquals(original, reopened));
+        Assert.NotNull(reopened["bodies"]![0]!["points"]);
+        foreach (var id in new[] { a, b })
+        {
+            Assert.Equal(family, Parts.TypeOf(g.Model, g.Model.Get(id)!)!.Id);
+            Assert.True(JsonNode.DeepEquals(f.Model.Get(id)!.Attrs["values"], g.Model.Get(id)!.Attrs["values"]));
+            Assert.Equal(Vol(f, id), Vol(g, id));
+        }
+        JsonNode? Graph() => JsonSerializer.SerializeToNode(new { g.Model.Entities, g.Model.Relations });
+        var before = Graph();
+        var corners = g.Session.Query("studio.partTree", new JsonObject { ["id"] = a })!;
+        Assert.Equal("body:1", (string?)corners["sketches"]![0]!["id"]);
+        Assert.True(JsonNode.DeepEquals(before, Graph()));
+
+        g.Run("studio.constrainPart", new JsonObject { ["id"] = a });
         var def = Parts.DefOf(g.Model.Get(family))!;
         var body = def["bodies"]![0]!.AsObject();
         Assert.Null(body["points"]);
