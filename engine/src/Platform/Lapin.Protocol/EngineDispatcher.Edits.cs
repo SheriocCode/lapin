@@ -15,7 +15,7 @@ public sealed partial class EngineDispatcher
 
     // All Astra calls arrive on a single local editor connection. The first write
     // checks the same revision as the read, then acquires the engine's script step.
-    (object? Result, Diff? Change) AstraOperation(JsonObject p)
+    (object? Result, Diff? Change) AstraOperation(JsonObject p, ref BatchFailure? failure)
     {
         var op = (string?)p["op"];
         var own = session.OwnsStep(session.Connection);
@@ -46,15 +46,32 @@ public sealed partial class EngineDispatcher
         var method = op == "query" ? "doc.query" : op == "execute" && own ? "doc.execute" : null;
         if (method == null) throw new CommandException("Astra 编辑会话已结束。");
         var call = p["call"] as JsonObject ?? throw new CommandException("缺少原生命令。");
-        if (AllowedRemote(method, call, "editor") is { } refused) throw new CommandException(refused);
-        if (HostOnlyByModule(method, call, session.Catalog) || ExtensionCommand(method, call, session.Catalog))
-            throw new CommandException("该操作需要在 Lapin 中手动执行。");
-        var query = method == "doc.query";
-        var name = (string?)call[query ? "name" : "command"] ?? throw new CommandException("缺少命令名。");
-        var args = CommandCatalogue.Coerce(session, name, call["args"] as JsonObject ?? [], query: query);
-        if (query) return (session.Query(name, args)?.DeepClone(), null);
-        var diff = session.Execute(name, args, out var result);
-        return (result?.DeepClone(), diff);
+        JsonObject? args = null;
+        try
+        {
+            if (AllowedRemote(method, call, "editor") is { } refused) throw new CommandException(refused);
+            if (HostOnlyByModule(method, call, session.Catalog) || ExtensionCommand(method, call, session.Catalog))
+                throw new CommandException("该操作需要在 Lapin 中手动执行。");
+            var query = method == "doc.query";
+            var name = (string?)call[query ? "name" : "command"] ?? throw new CommandException("缺少命令名。");
+            args = CommandCatalogue.Coerce(session, name, call["args"] as JsonObject ?? [], query: query);
+            if (query) return (session.Query(name, args)?.DeepClone(), null);
+            var diff = session.Execute(name, args, out var result);
+            return (result?.DeepClone(), diff);
+        }
+        catch (Exception ex) when (op == "execute" && call["command"] is JsonValue v &&
+            v.TryGetValue<string>(out var command) && command == "edit.batch")
+        {
+            // Permission checks and coercion can fail before a single step has run.
+            failure = (args == null ? null : BatchFailure.From(ex, args)) ?? new("batch", ex switch
+            {
+                OperationCanceledException => "cancelled",
+                CommandException => "command_rejected",
+                InvalidOperationException or InvalidCastException when args == null => "invalid_structure",
+                _ => "exception",
+            });
+            throw;
+        }
     }
 
     Baseline ReadBaseline(JsonObject p, bool verify = false)
