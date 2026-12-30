@@ -6,7 +6,7 @@ import test from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
 import catalogue from '../../engine/src/Platform/Lapin.Protocol/catalogue.json' with {type:'json'}
 import {astraPreflight} from '../server/astraPreflight.ts'
-import {classifyAstraFailure} from '../server/astraFailure.ts'
+import {batchDetail,classifyAstraFailure} from '../server/astraFailure.ts'
 import {Problem} from '../server/policy.ts'
 import {command} from './nativeCommand.ts'
 
@@ -120,7 +120,9 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
           assert.ok(o.signal?.aborted)
           assert.deepEqual(ops,prefix)
         }else if(scenario==='batch'){
-          await assert.rejects(execute({steps:[{command:system,args:good},{command:system,args:bad}]},'edit.batch'))
+          // The second step depends on a model lookup that only the engine can reject.
+          await assert.rejects(execute({steps:[{command:system,args:good},{command:'storey.update',args:{id:'missing'}}]},'edit.batch'),
+            e=>{assert.deepEqual(batchDetail(e),{stage:'step',step:2,command:'storey.update',reason:'command_rejected'});return true})
           assert.ok(o.signal?.aborted)
           assert.deepEqual(ops,[...prefix,'execute'])
         }else{
