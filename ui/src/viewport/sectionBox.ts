@@ -22,7 +22,10 @@ export type Triple = [number, number, number];
 export interface SectionBox { min: Triple; max: Triple; rot?: number }
 
 /** The box the 3D view is cut by (null: none), and whether its 3D frame and handles are hidden while keeping the cut. */
-export const useSectionBox = create<{ box: SectionBox | null; hidden: boolean }>(() => ({ box: null, hidden: false }));
+export const useSectionBox = create<{
+  box: SectionBox | null; hidden: boolean; dragging: boolean;
+  axis: 0 | 1 | 2; step: number | null;
+}>(() => ({ box: null, hidden: false, dragging: false, axis: 2, step: null }));
 
 /** Toggle hiding the section box frame and handles without disabling the cut. */
 export function toggleSectionBoxHidden(): void {

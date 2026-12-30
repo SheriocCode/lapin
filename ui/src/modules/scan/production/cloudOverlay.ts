@@ -161,6 +161,8 @@ export function mountPreview(scene: Scene, cloud: Cloud, ratio: number, invalida
   object.raycast = () => undefined;
   object.material.depthWrite = false;
   scene.add(object);
+  object.geometry.computeBoundingBox();
+  scene.userData.surveyExtent = object.geometry.boundingBox;
   // Only an unbound survey can provide Fit extents. The model always wins.
   const [x, y, z, x1, y1, z1] = cloud.dense;
   const bounds = standalone && new Box3(new Vector3(x, y, z), new Vector3(x1, y1, z1));
@@ -189,6 +191,7 @@ export function mountPreview(scene: Scene, cloud: Cloud, ratio: number, invalida
   });
   return () => {
     stop();
+    if (scene.userData.surveyExtent === object.geometry.boundingBox) delete scene.userData.surveyExtent;
     if (bounds && scene.userData.lapinSurveyFit === bounds) delete scene.userData.lapinSurveyFit;
     scene.remove(object);
     points.dispose();

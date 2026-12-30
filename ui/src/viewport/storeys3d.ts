@@ -6,12 +6,10 @@
  * saved 3D view keeps it; "active" and "below" follow the active storey as it
  * changes. An element belongs to a storey by its containment (or its
  * aggregate's); what stands on no storey (the site, the terrain, links) shows
- * unless the setting says not. Optionally the model is cut above the highest
- * storey shown, that far over its level (1.20 m: as a plan cuts).
+ * unless the setting says not.
  */
 
 import type { NodeDto } from '../engine/protocol';
-import { lengthText } from '../engine/unitsStore';
 
 export type Storeys3dMode = 'all' | 'some' | 'active' | 'below';
 
@@ -20,11 +18,9 @@ export interface Storeys3d {
   ids: string[];
   /** What stands on no storey is shown. */
   unplaced: boolean;
-  /** The model cut this far above the highest storey shown's level; null: not cut. */
-  cut: number | null;
 }
 
-export const ALL_STOREYS: Storeys3d = { mode: 'all', ids: [], unplaced: true, cut: null };
+export const ALL_STOREYS: Storeys3d = { mode: 'all', ids: [], unplaced: true };
 
 const MODES: readonly Storeys3dMode[] = ['all', 'some', 'active', 'below'];
 
@@ -36,11 +32,10 @@ export function storeys3dOf(props: Record<string, unknown> | undefined): Storeys
     mode: MODES.includes(s.mode as Storeys3dMode) ? s.mode as Storeys3dMode : 'all',
     ids: Array.isArray(s.ids) ? s.ids.filter((x): x is string => typeof x === 'string') : [],
     unplaced: s.unplaced !== false,
-    cut: typeof s.cut === 'number' && Number.isFinite(s.cut) ? s.cut : null,
   };
 }
 
-export const isAll = (s: Storeys3d) => s.mode === 'all' && s.unplaced && s.cut === null;
+export const isAll = (s: Storeys3d) => s.mode === 'all' && s.unplaced;
 
 /** The props a 3D view keeps its setting in: a saved view's own, {3D}'s on the project. */
 export function view3dProps(nodes: Map<string, NodeDto>, viewId: string | null): Record<string, unknown> | undefined {
@@ -102,26 +97,16 @@ export function hiddenByStoreys(nodes: Map<string, NodeDto>, ids: Iterable<strin
   return hidden;
 }
 
-/** Where the model is cut (a height, metres): the cut above the highest storey shown's level; null: not cut. */
-export function cutZ(s: Storeys3d, storeys: NodeDto[], activeId: string | null): number | null {
-  if (s.cut === null) return null;
-  const shown = shownStoreys(s, storeys, activeId);
-  const list = shown ? storeys.filter((st) => shown.has(st.id)) : storeys;
-  if (!list.length) return null;
-  return Math.max(...list.map(elevation)) + s.cut;
-}
-
-/** What the 3D view's chip says when not everything is shown ("Ground floor" "only", "cut at 1.20 m"); null: everything is. */
-export function chipText(s: Storeys3d, storeys: NodeDto[], activeId: string | null): { name: string | null; text: string; cut: string | null } | null {
+/** What the 3D view's chip says when not everything is shown ("Ground floor" "only"); null: everything is. */
+export function chipText(s: Storeys3d, storeys: NodeDto[], activeId: string | null): { name: string | null; text: string } | null {
   if (isAll(s)) return null;
   const active = storeys.find((st) => st.id === activeId);
   const shown = shownStoreys(s, storeys, activeId);
-  const cut = s.cut !== null ? `cut at ${lengthText(s.cut)}` : null;
-  if (s.mode === 'active') return { name: active?.name ?? null, text: 'only', cut };
-  if (s.mode === 'below') return { name: active?.name ?? null, text: 'and below', cut };
+  if (s.mode === 'active') return { name: active?.name ?? null, text: 'only' };
+  if (s.mode === 'below') return { name: active?.name ?? null, text: 'and below' };
   if (s.mode === 'some' && shown) {
-    if (shown.size === 1) return { name: storeys.find((st) => shown.has(st.id))?.name ?? null, text: 'only', cut };
-    return { name: null, text: `${shown.size} of ${storeys.length} storeys`, cut };
+    if (shown.size === 1) return { name: storeys.find((st) => shown.has(st.id))?.name ?? null, text: 'only' };
+    return { name: null, text: `${shown.size} of ${storeys.length} storeys` };
   }
-  return { name: null, text: s.unplaced ? 'All storeys' : 'Without what is on no storey', cut };
+  return { name: null, text: s.unplaced ? 'All storeys' : 'Without what is on no storey' };
 }

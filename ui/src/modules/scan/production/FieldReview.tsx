@@ -1,3 +1,4 @@
+import { useClip3d } from '@lapin/viewport/section3d'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, MapPin, Scan, MessageSquarePlus, Scissors, X } from 'lucide-react'
@@ -67,7 +68,9 @@ export function Pin({point,n,active,open,label='现场意见'}:{label?:string;po
   useCameraWhile(true)
   const [ready,mounted]=useState(false)
   useEffect(()=>{mounted(true)},[])
-  const screen=ready&&useCamera.getState().api?.screenOf?.(vec(point))
+  const shown=useClip3d(s=>s.planes.every(({normal:[x,y,z],constant})=>
+    x*point[0]+y*point[1]+z*point[2]+constant>=0))
+  const screen=ready&&shown&&useCamera.getState().api?.screenOf?.(vec(point))
   const rect=layer.current?.getBoundingClientRect()
   return <span ref={layer} className="field-pin-layer">
     {screen&&rect&&<button className="field-pin" aria-label={label+' '+n} aria-pressed={active}

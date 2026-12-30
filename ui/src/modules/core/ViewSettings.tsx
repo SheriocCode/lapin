@@ -31,6 +31,7 @@ import { VIEW_LEVEL_MODES, viewDatumChoice, viewDatumPatch } from '../../shell/l
 import { storeys } from '../../engine/model';
 import type { NodeDto } from '../../engine/protocol';
 import { PlanStoreysEditor } from './PlanStoreys';
+import { SectionProperties } from '../../viewport/SectionControls';
 import { Storeys3DEditor } from './Storeys3D';
 import { view3dNode } from '../../viewport/storeys3d';
 import { SitePlanFields } from './SitePlans';
@@ -278,6 +279,7 @@ function ViewSettingsEditor({ view }: { view: NodeDto }) {
         <>
           <p className="eyebrow">Storeys shown</p>
           <Storeys3DEditor viewId={view.id} />
+          <SectionProperties viewId={view.id} />
         </>
       )}
     </div>
@@ -387,4 +389,3 @@ export function ViewStylesDialog() {
     </div>
   );
 }
-

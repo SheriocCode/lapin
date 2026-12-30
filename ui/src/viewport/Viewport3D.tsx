@@ -25,7 +25,7 @@ import { viewSheetItems } from '../shell/browserFind';
 import type { CapItem, NodeDto, RenderItem, SharedMesh } from '../engine/protocol';
 import { activeStorey, engine, engineInBrowser, execute, query, useSession } from '../engine/session';
 import { num, storeys as storeysOf } from '../engine/model';
-import { chipText, cutZ, settingOf, view3dProps } from './storeys3d';
+import { chipText, settingOf, view3dProps } from './storeys3d';
 import { ALIGN3D_TOOL } from './cad/align3dModel';
 import { ALIGN_PLANE_LOOK, alignWallOffer, type WallPlane } from './cad/align3dLines';
 import { showAllStoreys3d } from './storeys3dActions';
@@ -112,8 +112,9 @@ import { GHOST_RENDER_ORDER, ghostLineMaterial, litLineColour } from './ghostLin
 import { faceArrow } from './faceArrow';
 import { REBAR_GROUP, useRebar3d } from './rebar3d';
 import { useVoids3d, VOIDS_GROUP } from './voids3d';
-import { boxPlanes, modelBounds, planesKey, toggleSectionBoxHidden, useSectionBox, type SectionBox } from './sectionBox';
-import { alignSectionBox, commitBox, cutAtPlan, fitSectionBox, fitSectionBoxToSelection, toggleSectionBox } from './sectionBoxTools';
+import { boxPlanes, modelBounds, planesKey, useSectionBox, type SectionBox } from './sectionBox';
+import { SectionControls } from './SectionControls';
+import { toggleSectionBox } from './sectionBoxTools';
 import { useDrawing, type DrawingDto } from './drawing';
 import { CAP_HEIGHT } from './drawingText';
 import { CUT_LAYERS, cssColor, dashSegments, drawingPoint, penPixels, evenOddShapes, onCut, sectionPieces, sectionPlanes, sectionPose, textFont, textQuad, useClip3d, useSection3d, type ClipPlane, type DrawingText, type ViewFrameDto } from './section3d';
@@ -549,7 +550,7 @@ function itemBox(item: RenderItem): number[] | null {
   return b;
 }
 
-/** Whether a section box, a section or the storeys' cut takes an element away wholly (decision 498: nothing of it to select). */
+/** Whether a section box, or a section takes an element away wholly (decision 498: nothing of it to select). */
 function clipped(item: RenderItem, planes: readonly THREE.Plane[]): boolean {
   if (!planes.length) return false;
   const b = itemBox(item);
@@ -910,14 +911,10 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   /** The section the camera was last turned to, so it turns once per showing, not on every edit. */
   const framedSection = useRef<string | null>(null);
   const elevationRef = useRef(0);
-  /** The clipping planes: a section's shown in 3D, and the cut above the storeys shown; the renderer takes both. */
-  const sectionClip = useRef<THREE.Plane[]>([]);
-  const storeyClip = useRef<THREE.Plane[]>([]);
   /** The joints the seams took away, drawn again where their neighbours are hidden (joints3d.ts, GitHub #263). */
   const joints = useRef<JointLayer | null>(null);
   const jointsDirty = useRef<() => void>(() => undefined);
-  const applyClip = () => {
-    const all = [...sectionClip.current, ...storeyClip.current];
+  const applyClip = (all: THREE.Plane[]) => {
     if (rendererRef.current) rendererRef.current.clippingPlanes = all;
     // A neighbour the cut takes away wholly is hidden too.
     jointsDirty.current();
@@ -1275,6 +1272,15 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         if (v.z > 1 || v.z < -1) return null;
         const r = renderer.domElement.getBoundingClientRect();
         return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+      },
+      sectionExtent: () => {
+        const bounds = new THREE.Box3();
+        for (const { object } of live.values()) if (object.visible) bounds.expandByObject(object);
+        layer.expand(bounds, useLooks.getState().looks);
+        const linked = cloudLayer.current?.box(true);
+        if (linked) bounds.union(linked);
+        if (s.userData.surveyExtent) bounds.union(s.userData.surveyExtent);
+        return bounds.isEmpty() ? null : bounds;
       },
       boxOf: (ids) => {
         const box = new THREE.Box3();
@@ -2173,8 +2179,13 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       // far element come or gone casts its shadow as it did meanwhile) and drawn again on the still frame.
       if (levelShadows) { levelShadows = false; if (fxMoving) shadowsOwed = true; else shadowsStale = true; }
       if (shadowsOwed && !camMoving) { shadowsOwed = false; shadowsStale = true; }
-      s.userData.lapinSurveyUpdate?.(cam, lodCamera(), qualityRef.current, renderer.getPixelRatio(), camMoving);
-      clouds.update(cam, lodCamera(), qualityRef.current, engineInBrowser); splats.update(cam, renderer, qualityRef.current, engineInBrowser); fitShadow(fxMoving); placeLights();
+      s.userData.lapinSurveyUpdate?.(cam, lodCamera(), qualityRef.current, renderer.getPixelRatio(), camMoving || useSectionBox.getState().dragging);
+      const cuts = renderer.clippingPlanes;
+      clouds.update(cam, lodCamera(), qualityRef.current, engineInBrowser, cuts?.length ? {
+        intersects: b => cuts.every(({ normal: n, constant }) =>
+          n.x * (n.x < 0 ? b.min.x : b.max.x) + n.y * (n.y < 0 ? b.min.y : b.max.y) + n.z * (n.z < 0 ? b.min.z : b.max.z) + constant >= 0),
+      } : undefined);
+      splats.update(cam, renderer, qualityRef.current, engineInBrowser); fitShadow(fxMoving); placeLights();
       // A few faces of the rooms' probes, before the frame that reads them (not while the path tracer draws).
       const eye = (cam as THREE.PerspectiveCamera).isPerspectiveCamera ? cam.position : controls.target;
       const tracing = useRenderMode.getState().on;
@@ -2313,7 +2324,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     // A click (not a drag): the element under it, and the point on the active storey's plane.
     const ray = new THREE.Raycaster();
     // What the ray meets first among the elements shown (decision 498: not those hidden, nor their hidden layers, nor what a
-    // section box, a section or the storeys' cut takes away).
+    // section box, or a section takes away).
     // withLinked: the links held apart too (a click's; their merged batches are not ray-cast while the pointer only moves).
     const pickAt = (keep: (h: THREE.Intersection) => boolean = () => true, withLinked = false) => {
       const meshes: THREE.Object3D[] = [];
@@ -2326,7 +2337,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       // The openings' voids pick as their openings (View → Opening voids, decision 289), while no tool is on.
       const voids = s.getObjectByName(VOIDS_GROUP);
       if (voids && !useUi.getState().tool) for (const c of voids.children) if (c.userData.openingVoid) meshes.push(c);
-      // The caps where a section box, a section or the storeys' cut closes an element pick as that element (forum topic 639):
+      // The caps where a section box, or a section closes an element pick as that element (forum topic 639):
       // one group per cut element, kept by element, so this is the cut elements' own meshes, never a search of the model.
       for (const g of caps.current.values()) if (g.visible) meshes.push(g);
       const planes = renderer.clippingPlanes ?? [];
@@ -2864,7 +2875,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     setNavMade((n) => n + 1);
     // Walking (walk.ts): the orbit controls off, the perspective camera at the eye, turned by a drag, moved by keys and the wheel;
     // a body (walkPhysics.ts) against the shown elements' triangles, built on the walk's first step and again when the model changes;
-    // clipped by the planes the renderer cuts by (the storeys' cut, a section, the section box) and closed by their caps, so what is
+    // clipped by the planes the renderer cuts by (a section, the section box) and closed by their caps, so what is
     // cut away stops nobody.
     let walk: {
       pos: THREE.Vector3; yaw: number; pitch: number; back: CameraPose; lens: { ortho: boolean; zoom: number; fov: number; near: number }; station: WalkStart['station']; keys: Set<string>; run: boolean; jump: boolean; loop: number; last: number; drag: { pointerId: number; x: number; y: number; moved: boolean } | null;
@@ -3928,7 +3939,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   useEffect(() => { if (walkStart) walkApi.current.start(walkStart); else walkApi.current.stop(); }, [walkStart]);
   useEffect(() => walkApi.current.changed(), [render, looks, layers]);
 
-  // The storeys the 3D view shows: where they are cut (capped with the section's caps below).
+  // The storeys the 3D view shows: visibility only.
   const nodes = useSession((st) => st.nodes);
 
   // An imported DXF's drawing on its view's plane (decision 382): asked of the engine again only when what it is made of changes.
@@ -3988,7 +3999,6 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   const storeySetting = settingOf(nodes, view3dId);
   const storeyList = storeysOf({ nodes, relations: useSession.getState().relations });
   const activeId = storey?.id ?? null;
-  const cut = cutZ(storeySetting, storeyList, activeId);
   const storeysChip = chipText(storeySetting, storeyList, activeId);
   const layerSetting = layers3dOf(nodes, view3dId);
   const layersText = layersChip(layerSetting);
@@ -4001,17 +4011,15 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   const capStyle = useSection3d((st) => st.caps);
   const box = useSectionBox((st) => st.box);
   const windowRole = useUi((st) => st.windowRole);
-  const boxHidden = useSectionBox((st) => st.hidden);
-  useEffect(() => { remember3d(keyRef.current, { box }); }, [box]);
+  const draggingBox = useSectionBox((st) => st.dragging);
+  useEffect(() => { if (!draggingBox) remember3d(keyRef.current, { box }); }, [box, draggingBox]);
   const shown = sectionId && sectionDrawing?.frame && sectionDrawing.kind === 'section' ? sectionDrawing : null;
   // What cuts the model: the section shown (its plane, and its depth) and the section box's faces.
   const planes: ClipPlane[] = [...(shown ? sectionPlanes(shown.frame!, shown.depth) : []), ...(box ? boxPlanes(box) : [])];
   const clipKey = planesKey(planes);
   // Closed by caps in their materials; with the drawing's hatches instead, the section's own drawing closes its cut
   // and the box's faces are capped as a sheet draws a cut, at the section's scale (1:50 without one).
-  // The cut above the storeys shown is capped too, so a storey seen alone reads as its plan cuts it.
-  const storeyCap: ClipPlane[] = cut === null ? [] : [{ normal: [0, 0, -1], constant: cut }];
-  const capPlanes = [...(capStyle === 'drawing' ? (box ? boxPlanes(box) : []) : planes), ...storeyCap];
+  const capPlanes = capStyle === 'drawing' ? (box ? boxPlanes(box) : []) : planes;
   const capScale = shown?.scale ?? 50;
   const capKey = `${planesKey(capPlanes)}|${capStyle}|${capScale}|${layers}`;
   useEffect(() => {
@@ -4032,23 +4040,26 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       traceDirty.current();
       invalidate.current();
     };
-    if (!capPlanes.length) { put([]); return; }
+    if (draggingBox || !capPlanes.length) {
+      if (caps.current.size) put([]);
+      return;
+    }
     // Asked a moment after the last change (a face dragged asks once it rests), the newest answer kept.
     const timer = setTimeout(() => {
       void engine.call<CapItem[]>('view.caps', { planes: capPlanes, style: capStyle, scale: capScale, layers, fine: fineBodies.fine, maquette: fineBodies.maquette }).then((items) => { if (!stale) put(items ?? []); }).catch(() => undefined);
     }, 60);
     return () => { stale = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- capKey stands for capPlanes
-  }, [capKey, render, fineBodies.on, fineBodies.version, fineBodies.fine, fineBodies.maquette]);
+  }, [capKey, draggingBox, render, fineBodies.on, fineBodies.version, fineBodies.fine, fineBodies.maquette]);
   useEffect(() => {
     const s = scene.current, renderer = rendererRef.current;
     if (!s || !renderer) return;
     const old = s.getObjectByName('section-overlay');
     if (old) { s.remove(old); dispose(old); }
-    sectionClip.current = planes.map((p) => new THREE.Plane(new THREE.Vector3(...p.normal), p.constant));
+    const clipping = planes.map((p) => new THREE.Plane(new THREE.Vector3(...p.normal), p.constant));
     const d = sectionId ? sectionDrawing : null;
     if (d?.frame && d.kind === 'section') s.add(sectionOverlay(d, sectionNotes, Math.min(8, renderer.capabilities.getMaxAnisotropy()), capStyle === 'drawing'));
-    applyClip();
+    applyClip(clipping);
     walkApi.current.changed();
     if (!sectionId) framedSection.current = null;
     else if (d?.frame && framedSection.current !== sectionId && !useWalk.getState().start) {
@@ -4061,15 +4072,6 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     invalidate.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- clipKey stands for planes
   }, [sectionId, sectionDrawing, sectionNotes, capStyle, clipKey]);
-
-  // The storeys the 3D view shows (report #29): the others hidden by their looks (Storeys3DLooks); here the cut above them, and the chip.
-  useEffect(() => {
-    // Keeps what lies under the height: −z + cut ≥ 0.
-    storeyClip.current = cut === null ? [] : [new THREE.Plane(new THREE.Vector3(0, 0, -1), cut)];
-    applyClip();
-    walkApi.current.changed();
-    invalidate.current();
-  }, [cut]);
 
   // What this 3D view hides (decision 498): hidden by a look (Visibility / Graphics, Hide / Isolate, a phase, a storey or a link
   // put away) or wholly cut away; Properties says so of an element selected from a list. Set again whenever what it shows changes.
@@ -4107,7 +4109,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       const whole = render.get(id);
       return !!whole?.instance && !!useLooks.getState().looks[id]?.hidden;
     });
-  }, [paneActive, paneKey, render, looks, visualStyle, walking, drafts3d, layers, cut, clipKey]);
+  }, [paneActive, paneKey, render, looks, visualStyle, walking, drafts3d, layers, clipKey]);
   useEffect(() => () => clearShown(paneKey), [paneKey]);
 
   return (
@@ -4195,26 +4197,13 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
             </span>
           )}
           {box && !walkStart && (
-            <span className="mode-chip section" data-section-box>
-              <span>Section box</span>
-              {!boxHidden && <span className="mode-hint">Drag a face's arrow to move it</span>}
-              <button type="button" onClick={fitSectionBox} title="The box round the whole model">Fit</button>
-              <button type="button" onClick={fitSectionBoxToSelection} title="The box round the selected elements, with a small margin">Fit to selection</button>
-              <button type="button" onClick={() => void cutAtPlan()} title="The box's top at the active storey's plan cut">Cut at plan</button>
-              <button type="button" onClick={alignSectionBox} title="Turn the box the way the selected element runs (a wall's axis)">Align</button>
-              <button type="button" className="mode-toggle" aria-pressed={capStyle === 'drawing'} title="Draw the box's cuts as a sheet does (each material's cut fill and hatch) instead of the materials"
-                onClick={() => useSection3d.setState({ caps: capStyle === 'drawing' ? 'material' : 'drawing' })}>Hatches</button>
-              <button type="button" className="mode-toggle" aria-pressed={boxHidden} title="Hide the section box frame and handles while keeping the cut active"
-                onClick={toggleSectionBoxHidden}>{boxHidden ? 'Show box' : 'Hide box'}</button>
-              <button type="button" className="mode-close" title="Section box off" aria-label="Section box off" onClick={() => { useSectionBox.setState({ box: null, hidden: false }); commitBox(); }}><X size={12} /></button>
-            </span>
+            <SectionControls box={box} />
           )}
           {storeysChip && (
             <span className="mode-chip storeys" title="Which storeys this 3D view shows: View → Storeys shown, or its properties">
               <span>Storeys</span>
               {storeysChip.name && <span data-no-i18n>{storeysChip.name}</span>}
               <span>{storeysChip.text}</span>
-              {storeysChip.cut && <span className="mode-hint">{storeysChip.cut}</span>}
               <button type="button" className="mode-close" title="Show every storey" aria-label="Show every storey" onClick={() => void showAllStoreys3d(view3dId ?? '3d')}><X size={12} /></button>
             </span>
           )}

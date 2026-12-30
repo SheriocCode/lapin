@@ -13,7 +13,6 @@ import { storeys } from '../../engine/model';
 import { setLooks } from '../../platform/looks';
 import { hiddenByStoreys, settingOf, shownStoreys, type Storeys3d } from '../../viewport/storeys3d';
 import { level } from './format';
-import { LengthField } from '../../shell/cells';
 
 
 /** The editor: a 3D view's storeys shown ("3d": {3D}). */
@@ -49,13 +48,6 @@ export function Storeys3DEditor({ viewId }: { viewId: string }) {
         </dd>
         <dt title="Elements on no storey: the site, the terrain, linked files">On no storey</dt>
         <dd><input type="checkbox" checked={s.unplaced} onChange={(e) => set({ unplaced: e.target.checked })} /></dd>
-        <dt title="The model cut above the highest storey shown, this far over its level, as a plan cuts it">Cut above its level</dt>
-        <dd className="storeys-3d-cut">
-          <input type="checkbox" checked={s.cut !== null} onChange={(e) => set({ cut: e.target.checked ? 1.2 : null })} />
-          {s.cut !== null && (
-            <LengthField metres={s.cut} min={-5} max={50} onCommit={(v) => { if (v != null) set({ cut: v }); }} />
-          )}
-        </dd>
       </dl>
       <ul className="plan-storeys-list">
         {[...all].reverse().map((st) => {

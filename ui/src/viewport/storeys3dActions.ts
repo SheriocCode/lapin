@@ -13,8 +13,8 @@ export function setStoreys3d(patch: Partial<Storeys3d>, viewId: string = front3d
   return execute('view.setStoreys', { id: viewId, ...patch });
 }
 
-/** Every storey again, uncut. */
-export const showAllStoreys3d = (viewId?: string) => setStoreys3d({ mode: 'all', cut: null, unplaced: true }, viewId);
+/** Every storey again. */
+export const showAllStoreys3d = (viewId?: string) => setStoreys3d({ mode: 'all', unplaced: true }, viewId);
 
 /** A level's right-click: it becomes the active storey, and the 3D shows it alone or with those below (following the active storey after). */
 export function showLevelIn3d(storeyId: string, mode: 'active' | 'below'): Promise<unknown> {

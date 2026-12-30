@@ -1481,8 +1481,6 @@ input.invalid { outline: 1px solid var(--err); }
 .plan-storeys-list li > label:hover { background: var(--wash); }
 .plan-storeys-list li.own { font-weight: 500; }
 /* A 3D view's (report #29): the cut's height beside its tick */
-.storeys-3d-cut { display: flex; align-items: center; gap: 6px; }
-.storeys-3d-cut input[type="number"] { width: 64px; }
 
 /* View settings and view styles (docs/view-styles.md) */
 .view-settings .eyebrow ~ .plan-storeys, .view-settings .plan-storeys .fields { margin-top: 0; }

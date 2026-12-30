@@ -2,7 +2,9 @@
 
 import { notify, useUi } from '../app/store';
 import { activeStorey, execute, query, useSession } from '../engine/session';
-import { num } from '../engine/model';
+import { useCamera } from './camera';
+import { localBounds, storeyRange, withRange } from './sectionSlice';
+import { num, storeys } from '../engine/model';
 import { modelBounds, rotateBox, runOf, selectionBounds, useSectionBox, type FaceKey, type FaceViewKind, type SectionBox } from './sectionBox';
 
 /** The saved 3D view in front, if one is (not {3D}, which keeps no box). */
@@ -22,13 +24,41 @@ export function commitBox(): void {
   void execute('view.setSectionBox', { id, box });
 }
 
-const set = (box: SectionBox | null) => { useSectionBox.setState(box ? { box } : { box: null, hidden: false }); commitBox(); };
+export const setSection = (box: SectionBox | null) => { useSectionBox.setState(box ? { box } : { box: null, hidden: false }); commitBox(); };
 
-/** The box round everything drawn (turned as it is). */
-export function fitSectionBox(): void {
-  const box = modelBounds(useSession.getState().render.values(), 0.5, useSectionBox.getState().box?.rot ?? 0, useSession.getState().meshes);
-  if (box) set(box);
+// Use the actual visible scene before clipping. Framing the camera deliberately uses
+// different extents (dense core only), which can leave out a whole scan station.
+export function visibleBounds(rot = 0, pad = 0.5): SectionBox | null {
+  const api = useCamera.getState().api;
+  if (!api?.sectionExtent || useUi.getState().view !== '3d') {
+    const { render, meshes } = useSession.getState();
+    return modelBounds(render.values(), pad, rot, meshes);
+  }
+  const b = api.sectionExtent();
+  return b && localBounds([b.min.x,b.min.y,b.min.z], [b.max.x,b.max.y,b.max.z], rot, pad);
 }
+
+export function fitSectionBox(): void {
+  const box = visibleBounds(useSectionBox.getState().box?.rot);
+  if (box) setSection(box);
+  else notify(emptyScene);
+}
+const emptyScene = '请先显示模型或点云。';
+
+export function cutAtStorey(): void {
+  const level = activeStorey();
+  if (!level) return;
+  const b = visibleBounds(useSectionBox.getState().box?.rot, 0);
+  if (!b) { notify(emptyScene); return; }
+  const levels = storeys(useSession.getState()).map(n => num(n, 'elevation'));
+  const range = storeyRange(num(level, 'elevation'), levels, b.max[2]);
+  if (!range) { notify(noLevelData); return; }
+  useUi.setState({ view: '3d' });
+  const base = { ...b, min: [b.min[0] - 0.1, b.min[1] - 0.1, b.min[2]], max: [b.max[0] + 0.1, b.max[1] + 0.1, b.max[2]] } satisfies SectionBox;
+  useSectionBox.setState({ axis: 2 });
+  setSection(withRange(base, 2, ...range));
+}
+const noLevelData = '当前标高以上没有足够的可见数据。';
 
 /** The box round the selected elements (as it is turned), with a small margin; the box turned on when it was off. Nothing selected or drawn: a note, the box as it was. */
 export function fitSectionBoxToSelection(): void {
@@ -37,12 +67,12 @@ export function fitSectionBoxToSelection(): void {
   const box = selectionBounds(selected, render, useSectionBox.getState().box?.rot ?? 0, meshes);
   if (!box) { notify('Select one or more elements shown in 3D to put the box round them.'); return; }
   if (!useSectionBox.getState().box) useUi.setState({ view: '3d' });
-  set(box);
+  setSection(box);
 }
 
 /** The section box on (round the model, in the 3D view), or off. */
 export function toggleSectionBox(): void {
-  if (useSectionBox.getState().box) { set(null); return; }
+  if (useSectionBox.getState().box) { setSection(null); return; }
   useUi.setState({ view: '3d' });
   fitSectionBox();
 }
@@ -57,7 +87,7 @@ export function alignSectionBox(): void {
   // The nearest of the four ways it runs: the box turns as little as it can.
   const now = box.rot ?? 0;
   const quarter = Math.PI / 2;
-  set(rotateBox(box, angle + Math.round((now - angle) / quarter) * quarter));
+  setSection(rotateBox(box, angle + Math.round((now - angle) / quarter) * quarter));
 }
 
 /**
@@ -87,9 +117,11 @@ export async function cutAtPlan(): Promise<void> {
   const plan = (ui.planViewId && nodes.get(ui.planViewId)?.props.storeyId === storey.id ? nodes.get(ui.planViewId) : undefined)
     ?? [...nodes.values()].find((n) => n.type === 'LapinView' && n.props.kind === 'plan' && n.props.storeyId === storey.id);
   const range = plan ? await query<{ resolved: { cut: number } }>('view.range', { id: plan.id }) : null;
+  if (useUi.getState().view3dId !== ui.view3dId || activeStorey()?.id !== storey.id) return;
   const cut = range?.resolved.cut ?? num(storey, 'elevation') + 1.2;
-  const box = useSectionBox.getState().box ?? modelBounds(useSession.getState().render.values(), 0.5, 0, useSession.getState().meshes);
+  const box = useSectionBox.getState().box ?? visibleBounds();
   if (!box) return;
   useUi.setState({ view: '3d' });
-  set({ ...box, min: [...box.min], max: [box.max[0], box.max[1], Math.max(cut, box.min[2] + 0.05)] });
+  useSectionBox.setState({ axis: 2 });
+  setSection(withRange(box, 2, Math.min(num(storey, 'elevation'), box.min[2], cut - 0.05), cut));
 }

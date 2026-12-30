@@ -178,19 +178,22 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
       }
     },
   },invalidate)
-  const bounds=new Box3()
+  const bounds=new Box3(), extent=new Box3()
   const stats=new Map<string,{drawn:number;wanted:number;limited:boolean}>()
   const sync=()=>{
     const {resources}=stream
     const issues=new Map<string,'sample'|'missing'>()
     bounds.makeEmpty()
+    extent.makeEmpty()
     stats.clear()
     for(const [id,{tree,tiles,missing}] of resources){
       if(!tiles)issues.set(id,missing?'missing':'sample')
       if(missing)continue
+      extent.union(new Box3(new Vector3(...tree.box.slice(0,3)),new Vector3(...tree.box.slice(3))))
       const b=tree.core??tree.box
       bounds.union(new Box3(new Vector3(...b.slice(0,3)),new Vector3(...b.slice(3))))
     }
+    scene.userData.surveyExtent=extent
     if(standalone)scene.userData.lapinSurveyFit=bounds.isEmpty()?undefined:bounds
     useCloudOverlay.setState({issues})
     styleLayer()
@@ -255,6 +258,7 @@ export function mountStream(scene:Scene,host:HTMLElement|null,stream:Stream,stan
     clearTimeout(settle)
     stop()
     delete scene.userData.lapinSurveyUpdate
+    if(scene.userData.surveyExtent===extent)delete scene.userData.surveyExtent
     if(scene.userData.lapinSurveyFit===bounds)delete scene.userData.lapinSurveyFit
     scene.remove(layer.group)
     layer.dispose()

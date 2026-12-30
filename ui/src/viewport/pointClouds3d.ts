@@ -77,7 +77,7 @@ interface Choice { names: string[]; points: number; limited?: boolean }
 
 /** Optional per-overlay policy. Document point-cloud links use the native defaults. */
 export interface TileDetail {
-  budget: number;
+  budget?: number;
   spacing?: number;
   intersects?: (box: THREE.Box3) => boolean;
 }
@@ -368,9 +368,9 @@ export class PointCloudLayer {
   }
 
   /** The box round every cloud shown where its points are dense (for Zoom to fit: a capture's floaters left out), null when none is ready. */
-  box(): THREE.Box3 | null {
+  box(full = false): THREE.Box3 | null {
     const b = new THREE.Box3();
-    for (const c of this.clouds.values()) if (c.hierarchy && c.spec.shown) { const f = fitBox(c.hierarchy); b.union(new THREE.Box3(new THREE.Vector3(f[0], f[1], f[2]), new THREE.Vector3(f[3], f[4], f[5]))); }
+    for (const c of this.clouds.values()) if (c.hierarchy && c.spec.shown) { const f = full ? c.hierarchy.box : fitBox(c.hierarchy); b.union(new THREE.Box3(new THREE.Vector3(f[0], f[1], f[2]), new THREE.Vector3(f[3], f[4], f[5]))); }
     return b.isEmpty() ? null : b;
   }
 
