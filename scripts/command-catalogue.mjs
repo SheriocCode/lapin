@@ -124,6 +124,13 @@ function indexNamedLists(files) {
  * (`(string?)a["mode"] is "x" or "y"`, `((string?)a["k"] ?? "d") switch { … }`). {values, default?} when it names two or more.
  */
 export function valuesOf(body, v, key) {
+  // For choices checked outside the handler, e.g. against a shared list of constants.
+  for (const [, field, fallback, list] of body.matchAll(/^[ \t]*\/\/[ \t]*catalogue values (\w+)(?: default (\w+))?:[ \t]*([\w \t]+)\r?$/gm)) {
+    if (field !== key) continue;
+    const values = list.trim().split(/\s+/);
+    if (fallback && !values.includes(fallback)) throw new Error(`Unknown default ${fallback} for ${key}`);
+    return { values, ...(fallback ? { default: fallback } : {}) };
+  }
   const values = new Set();
   let def;
   const lit = (text) => [...text.matchAll(/"([\w .:/+-]*)"/g)].map((m) => m[1]);

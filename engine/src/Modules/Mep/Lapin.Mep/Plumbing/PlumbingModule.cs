@@ -32,8 +32,10 @@ public static class PlumbingModule
         // {id} → what the calculation says of a run, a fixture or a stack; null when nothing.
         r.Query("plumbingOf", (q, a) => PlumbingCalc.OfElement(q.Model, (string?)a["id"] ?? ""));
         // {systemId} → the settings its calculation reads, Lapin's beside them, the keys left at Lapin's (indicative).
+        // catalogue description: Read plumbing settings for an existing system.
         r.Query("plumbingSettings", (q, a) =>
         {
+            // catalogue systemId: Required string. Use the id of an existing system with service coldWater, hotWater or drainage, as returned by mep.createSystem.
             var s = PlumbingSystem(q.Model, (string?)a["systemId"]);
             return new JsonObject
             {

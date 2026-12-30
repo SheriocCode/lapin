@@ -34,8 +34,10 @@ public static class HeatingModule
         r.Query("heatLoss", (q, _) => new JsonArray([.. HeatingCalc.Rooms(q).Select(x => (JsonNode)HeatingCalc.Json(x))]));
         // {id} → what the calculation says of a pipe, an emitter, the source or a room; null when nothing.
         r.Query("heatingOf", (q, a) => HeatingCalc.OfElement(q, (string?)a["id"] ?? ""));
+        // catalogue description: Read heating settings for an existing system.
         r.Query("heatingSettings", (q, a) =>
         {
+            // catalogue systemId: Required string. Use the id of an existing system with service heating, as returned by mep.createSystem.
             var s = HeatingSystem(q.Model, (string?)a["systemId"]);
             return new JsonObject
             {

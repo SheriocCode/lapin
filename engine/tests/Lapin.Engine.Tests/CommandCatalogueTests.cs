@@ -35,6 +35,61 @@ public class CommandCatalogueTests
     }
 
     [Fact]
+    public void Session_catalogue_exposes_system_choices_defaults_and_settings_requirements()
+    {
+        var f = new MepFixture();
+        var d = new EngineDispatcher(f.Session, PackageFiles.Create());
+        var catalogue = Reply(d, "session.catalogue", [], Caller.Local)["result"]!;
+        var create = catalogue["commands"]!.AsArray().Single(x => (string?)x!["name"] == "mep.createSystem")!;
+        var args = create["args"]!.AsArray().ToDictionary(x => (string)x!["name"]!, x => x!);
+        var service = args["service"];
+        Assert.Equal(Lapin.Mep.Services.All, service["values"]!.AsArray().Select(x => (string)x!).ToArray());
+        Assert.Equal(Lapin.Mep.Services.Heating, (string?)service["default"]);
+        Assert.Contains("case-sensitive", (string?)service["doc"]);
+        Assert.Contains("label", (string?)args["name"]["doc"]);
+        Assert.Equal("dict", (string?)args["defaults"]["type"]);
+        var doc = (string)args["defaults"]["doc"]!;
+        foreach (var key in Lapin.Mep.SystemDefaults.For(Lapin.Mep.Services.Gas).ToJson().Select(x => x.Key))
+            Assert.Contains(key, doc);
+        Assert.Contains("floor, ceiling or wall", doc);
+        Assert.Contains("metres", doc);
+        Assert.Contains("id: string", (string?)create["returns"]);
+
+        foreach (var query in new[] { "mep.plumbingSettings", "mep.heatingSettings", "mep.ventilationSettings", "mep.electricalSettings" })
+        {
+            var entry = catalogue["queries"]!.AsArray().Single(x => (string?)x!["name"] == query)!;
+            var arg = Assert.Single(entry["args"]!.AsArray())!;
+            Assert.Equal("systemId", (string?)arg["name"]);
+            Assert.Contains("Required", (string?)arg["doc"]);
+            Assert.Throws<CommandException>(() => f.Session.Query(query, []));
+        }
+    }
+
+    [Fact]
+    public void System_creation_matches_the_catalogue_on_a_new_model()
+    {
+        var f = new MepFixture();
+        Assert.Throws<CommandException>(() => f.System("ColdWater"));
+        Assert.Empty(Lapin.Mep.Systems.All(f.Model));
+
+        var cold = f.Id("mep.createSystem", new JsonObject
+        {
+            ["service"] = "coldWater", ["name"] = "Test water",
+            ["defaults"] = new JsonObject { ["plane"] = "wall", ["size"] = 0.025 },
+        });
+        var water = f.Model.Get(cold)!;
+        Assert.Equal("Test water", water.Name);
+        Assert.Equal("wall", Lapin.Mep.Systems.Of(water).Plane);
+        Assert.Equal(0.025, Lapin.Mep.Systems.Of(water).Size);
+        var settings = f.Session.Query("mep.plumbingSettings", new JsonObject { ["systemId"] = cold });
+        Assert.Equal("coldWater", (string?)settings!["service"]);
+
+        var heating = f.Id("mep.createSystem", []);
+        Assert.Equal("heating", Lapin.Mep.Systems.Service(f.Model.Get(heating)!));
+        Assert.NotNull(f.Session.Query("mep.heatingSettings", new JsonObject { ["systemId"] = heating }));
+    }
+
+    [Fact]
     public void Every_command_and_query_of_the_open_modules_is_in_the_source_catalogue()
     {
         var f = new Fixture(Modules());

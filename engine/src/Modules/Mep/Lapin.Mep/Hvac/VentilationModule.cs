@@ -42,8 +42,10 @@ public static class VentilationModule
         // {id} → what the calculation says of a duct, a terminal, a fan or a room; null when nothing.
         r.Query("ventilationOf", (q, a) => VentilationCalc.OfElement(q, (string?)a["id"] ?? ""));
         // {systemId} → the duct values its calculation reads, Lapin's beside them, the keys left at Lapin's.
+        // catalogue description: Read ventilation settings for an existing system.
         r.Query("ventilationSettings", (q, a) =>
         {
+            // catalogue systemId: Required string. Use the id of an existing system with service supplyAir or extractAir, as returned by mep.createSystem.
             var s = AirSystem(q.Model, (string?)a["systemId"]);
             return new JsonObject
             {

@@ -243,8 +243,18 @@ public static class Systems
         ], "#4a6fa5", Kind: "type"));
 
         // A system of one service, with the service's defaults (overridden by "defaults"), serving the building.
+        // catalogue description: Create a distribution system with service-specific defaults for its runs and nodes.
         r.Command("createSystem", "New system", (ctx, a) =>
         {
+            // catalogue values service default heating: heating coldWater hotWater drainage supplyAir extractAir electrical gas fuelOil fireAlarm fireWater
+            // catalogue service: Optional, case-sensitive. Omitted or null selects heating.
+            // catalogue name: Optional string. Omitted, null or empty uses the service label, numbered from the second system of that service.
+            // catalogue defaults: Optional object. Omit keys to keep the service defaults. Lengths in metres (numbers): size (diameter),
+            // catalogue defaults: floorElevation, ceilingElevation, wallElevation (above the storey), separation (pair spacing), insulation (thickness).
+            // catalogue defaults: plane (string) selects floor, ceiling or wall. Other strings leave the service default unchanged.
+            // catalogue defaults: slope (number, fall/run), bendRadius (number, multiple of size), pair (boolean), material (string or null).
+            // catalogue defaults: Gas systems only: gas (string, natural or lpg) and pressure (string, low or medium).
+            // catalogue returns: {id: string} of the new system. Use it as systemId for the matching settings query.
             var system = Create(ctx, (string?)a["service"] ?? Services.Heating, (string?)a["name"], a["defaults"] as JsonObject);
             return new JsonObject { ["id"] = system.Id };
         });
