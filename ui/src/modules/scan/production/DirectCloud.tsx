@@ -177,7 +177,7 @@ function CloudControls({ path, input, id, engineeringId }: { engineeringId?:stri
     <button type="button" ref={button} aria-label="点云显示设置" title="点云显示设置"
       aria-expanded={settings} aria-haspopup="dialog" onClick={() => setSettings(!settings)}><ChevronDown size={14} /></button>
     {path && on && loaded && loadedKey===key && <CloudFit key={JSON.stringify([engineeringId,project,path,key])} cloud={loaded} total={scan.points}
-      project={project} engineeringId={engineeringId} path={path} generation={key} sources={sources} placements={placements}/>}
+      project={project} engineeringId={engineeringId} path={path} sources={sources} placements={placements}/>}
     {settings && <CloudSettings input={input} placements={placements} anchor={button.current} scan={scan} close={() => setSettings(false)} />}
   </div>;
 }

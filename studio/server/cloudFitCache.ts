@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { insist, record, string } from './policy.ts'
 
 const block = 262144 // Float32 values
+const retainedInputs = 3
 const hash = (data:string|Uint8Array)=>createHash('sha256').update(data).digest('hex')
 const invalid = '贴合度缓存无效。'
 function digest(value:unknown) {
@@ -47,6 +48,10 @@ export class CloudFitCache {
           token TEXT REFERENCES fits(token) ON DELETE CASCADE, n INTEGER, data BLOB, checksum TEXT,
           PRIMARY KEY(token,n)
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS currentFit(
+          project TEXT, model TEXT, token TEXT NOT NULL REFERENCES fits(token) ON DELETE CASCADE,
+          PRIMARY KEY(project,model)
+        ) STRICT;
         CREATE INDEX IF NOT EXISTS byModel ON fits(project,model,input);
         DELETE FROM fits WHERE ready=0;`)
     }catch(e){db.close();throw e}
@@ -61,7 +66,8 @@ export class CloudFitCache {
 
   private lookup(model:string,input?:string){
     const row=input===undefined?
-      this.db.prepare('SELECT * FROM fits WHERE project=? AND model=? AND ready=1 ORDER BY seq DESC LIMIT 1').get(this.project,model):
+      this.db.prepare(`SELECT fits.* FROM fits JOIN currentFit USING(project,model,token)
+        WHERE project=? AND model=? AND ready=1`).get(this.project,model):
       this.db.prepare('SELECT * FROM fits WHERE project=? AND model=? AND ready=1 AND input=?').get(this.project,model,input)
     if(!row)return null
     const {token,project,target,settings,points,checksum}=row
@@ -121,8 +127,15 @@ export class CloudFitCache {
         const published=this.db.prepare(`UPDATE fits SET ready=1,seq=(SELECT MAX(seq)+1 FROM fits)
           WHERE token=? AND checksum=? AND ready=0`).run(token,row.checksum)
         insist(published.changes===1,invalid)
+        // Only a successful publication sets the restore target. Deleting its
+        // token cascades to this pointer without promoting a historical fit.
+        this.db.prepare(`INSERT INTO currentFit(project,model,token) VALUES(?,?,?)
+          ON CONFLICT(project,model) DO UPDATE SET token=excluded.token`).run(this.project,model,token)
         this.db.prepare('DELETE FROM fits WHERE project=? AND model=? AND input=? AND ready=1 AND token<>?')
           .run(this.project,model,input,token)
+        this.db.prepare(`DELETE FROM fits WHERE seq IN (
+          SELECT seq FROM fits WHERE project=? AND model=? AND ready=1 ORDER BY seq DESC LIMIT -1 OFFSET ?
+        )`).run(this.project,model,retainedInputs)
       })
       return {token}
     })()
