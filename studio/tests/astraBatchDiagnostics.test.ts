@@ -20,8 +20,8 @@ const steps=['storey.update','mep.createSystem',secret].map(command=>({command,a
 const middle={stage:'step',step:2,command:'mep.createSystem',reason:'command_rejected'} as const
 const unknown={stage:'unknown'} as const
 
-test('only direct service correction receives the existing preflight hint',async()=>{
-  const gate=astraPreflight()
+test('direct service correction receives a non-batch preflight hint',async()=>{
+  const gate=astraPreflight(async()=>({nodes:[{id:'B',type:'IfcBuilding'}],relations:[]}))
   const check=(service:string)=> {
     const args={service}
     return gate.check({command:middle.command,args:JSON.stringify(args)},args,async()=>catalogue,()=>true)

@@ -43,7 +43,7 @@ function inspect({steps,label}:Args){
 const only=(obj:Args,...keys:string[])=>Object.keys(obj).every(key=>keys.includes(key))
 const text=(s:unknown)=>typeof s==='string'&&!/[\uD800-\uDFFF]/u.test(s)
 
-// A narrow subset for a future comparison, never a restriction on normal edits.
+// A narrow subset for correction, never a restriction on normal edits.
 // Count all key tokens after parsing to catch duplicate (including escaped) keys.
 function candidate(call:Args,index:number){
   if(call.command!=='edit.batch'||!only(call,'command','args')||typeof call.args!=='string')return
@@ -76,19 +76,32 @@ function candidate(call:Args,index:number){
 }
 
 // BUG-016. Read the live graph including earlier edits on this same socket.
-function safeGraph(graph:unknown,floor?:string){
-  if(!record(graph)||!Array.isArray(graph.nodes)||!Array.isArray(graph.relations))return false
+export type Target={building:string;id:string;service:string}
+export function checkedBuilding(graph:unknown,floor?:string,target?:Target){
+  if(!record(graph)||!Array.isArray(graph.nodes)||!Array.isArray(graph.relations))return
   const nodes=new Map<string,string>()
+  let building:string|undefined,linked=false
   for(const n of graph.nodes){
-    if(!record(n)||typeof n.id!=='string'||!n.id||nodes.has(n.id)||typeof n.type!=='string'||
-      !n.type||n.type==='IfcDistributionSystem')return false
+    if(!record(n)||typeof n.id!=='string'||!n.id.trim()||nodes.has(n.id)||typeof n.type!=='string'||!n.type.trim())return
+    if(n.type==='IfcBuilding'){
+      if(building)return
+      building=n.id
+    }
+    if(n.type==='IfcDistributionSystem'&&(!target||n.id!==target.id||!record(n.props)||n.props.service!==target.service))return
     nodes.set(n.id,n.type)
   }
-  return [...nodes.values()].filter(type=>type==='IfcBuilding').length===1&&
-    (!floor||nodes.get(floor)==='IfcBuildingStorey')&&graph.relations.every(r=>
-      record(r)&&typeof r.class==='string'&&!!r.class&&r.class!=='IfcRelServicesBuildings'&&
-      typeof r.relating==='string'&&nodes.has(r.relating)&&Array.isArray(r.related)&&
-      r.related.every((id:unknown)=>typeof id==='string'&&nodes.has(id)))
+  if(!building||floor&&nodes.get(floor)!=='IfcBuildingStorey')return
+  for(const r of graph.relations){
+    if(!record(r)||typeof r.class!=='string'||!r.class.trim()||typeof r.relating!=='string'||
+      !nodes.has(r.relating)||!Array.isArray(r.related)||
+      !r.related.every((id:unknown)=>typeof id==='string'&&nodes.has(id)))return
+    if(r.class==='IfcRelServicesBuildings'){
+      if(!target||linked||r.relating!==target.id||r.related.length!==1||r.related[0]!==building)return
+      linked=true
+    }
+  }
+  if(target&&(!linked||building!==target.building||nodes.get(target.id)!=='IfcDistributionSystem'))return
+  return building
 }
 
 export function batchPreflight(){
@@ -108,7 +121,12 @@ export function batchPreflight(){
       throw error
     },
     // Only the actual local throw can be checked, never a wire/trace diagnostic.
-    // No call from the turn yet: a preflight rejection still aborts the turn.
+    async offer(error:unknown,nodes:Read,serial:()=>boolean){
+      const state=pending
+      if(!state||state.error!==error||!serial())return
+      const building=checkedBuilding(await nodes(),state.before.floor)
+      if(building&&state===pending&&serial())return {building,index:state.index,error:state.error}
+    },
     async recheck(error:unknown,call:Args,catalogueOf:Read,nodes:Read,serial:()=>boolean){
       const state=pending
       if(!state||state.error!==error||!serial())return false
@@ -116,7 +134,8 @@ export function batchPreflight(){
       if(!after||!values.includes(after.value)||!isDeepStrictEqual(after.args,state.before.args))return false
       const active=await catalogueOf()
       if(!verified(active)||!matches(active,'edit.batch')||after.floor&&!matches(active,'storey.update')||!serial())return false
-      return safeGraph(await nodes(),after.floor)&&state===pending&&serial()
+      const building=checkedBuilding(await nodes(),after.floor)
+      return building&&state===pending&&serial()?{building,service:after.value}:false
     }
   }
 }

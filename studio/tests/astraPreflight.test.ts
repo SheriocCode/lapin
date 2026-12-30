@@ -18,6 +18,7 @@ const edit=(args:object,command=system)=>({command,args:JSON.stringify(args)})
 const entry=catalogue.commands.find(item=>item.name===system)!
 const current={format:catalogue.format,commands:[entry]}
 const serial=()=>true
+const gateWithBuilding=()=>astraPreflight(async()=>({nodes:[{id:'B',type:'IfcBuilding'}],relations:[]}))
 
 test('only a complete live definition and flat unambiguous arguments permit correction',async()=>{
   const [service,...rest]=entry.args
@@ -25,24 +26,24 @@ test('only a complete live definition and flat unambiguous arguments permit corr
   for(const commands of [[],[entry,entry],[{...entry,name:system+'X'}],[{...entry,args:[service]}],
     [altered({default:'gas'})],[altered({values:['heating']})],[altered({values:Array(11).fill('heating')})],
     [altered({doc:secret.repeat(5000)})],[{...entry,args:[service,service,...rest]}]]){
-    await assert.rejects(astraPreflight().check(edit(bad),bad,async()=>({...current,commands}),serial),Problem)
+    await assert.rejects(gateWithBuilding().check(edit(bad),bad,async()=>({...current,commands}),serial),Problem)
   }
   const timeout=new Problem('timeout',504)
-  await assert.rejects(astraPreflight().check(edit(bad),bad,async()=>{throw timeout},serial),e=>e===timeout)
-  const changed=astraPreflight()
+  await assert.rejects(gateWithBuilding().check(edit(bad),bad,async()=>{throw timeout},serial),e=>e===timeout)
+  const changed=gateWithBuilding()
   assert.ok(await changed.check(edit(bad),bad,async()=>current,serial) instanceof Problem)
   await assert.rejects(changed.check(edit(good),good,async()=>({...current,commands:[]}),serial),Problem)
   for(const args of [{...bad,name:1},{...bad,service:' '},{...bad,extra:true},{...bad,defaults:{size:-1}},
     {...bad,defaults:{}},{...bad,defaults:null},{...bad,['__proto__']:{}}, {...bad,name:{nested:secret}}]){
-    await assert.rejects(astraPreflight().check(edit(args),args,async()=>current,serial),Problem)
+    await assert.rejects(gateWithBuilding().check(edit(args),args,async()=>current,serial),Problem)
   }
   const duplicate='{"service":"gas","servi\\u0063e":"ColdWater"}'
-  await assert.rejects(astraPreflight().check({command:system,args:duplicate},JSON.parse(duplicate),async()=>current,serial),Problem)
+  await assert.rejects(gateWithBuilding().check({command:system,args:duplicate},JSON.parse(duplicate),async()=>current,serial),Problem)
   for(const args of [{},{service:null},good,{service:3},Object.create(bad)]){
-    assert.equal(await astraPreflight().check(edit(args),args,async()=>assert.fail(),serial),undefined)
+    assert.equal(await gateWithBuilding().check(edit(args),args,async()=>assert.fail(),serial),undefined)
   }
   for(const retry of [edit({}),edit({service:null}),edit({service:'gas'}),edit(bad),edit(good,'storey.update'),edit(good,system+' ')]){
-    const gate=astraPreflight()
+    const gate=gateWithBuilding()
     assert.ok(await gate.check(edit(bad),bad,async()=>current,serial) instanceof Problem)
     await assert.rejects(gate.check(retry,JSON.parse(retry.args),async()=>current,serial),Problem)
   }
@@ -85,7 +86,7 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
   const snapshot=()=>command<Snapshot>(url,'doc.nodes',{})
   const history=()=>command<{undoCount:number}>(url,'doc.history',{})
   const original=globalThis.WebSocket
-  for(const scenario of ['first','after floor','abandon','queued','queued retry','cancel','disconnect','conflict','second refusal','batch','sent failure']){
+  for(const scenario of ['first','after floor','abandon','queued','queued retry','cancel','disconnect','conflict','second refusal','batch','invalid second system','sent failure']){
     await t.test(scenario,async child=>{
       const id=randomUUID(),modelFile=id+'.lapin'
       const path=store.storage.project!.model(modelFile,true)
@@ -133,7 +134,7 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
             assert.doesNotMatch(e.message,/private/)
             return true
           })
-          assert.deepEqual(ops,[...prefix,'session.catalogue'])
+          assert.deepEqual(ops,[...prefix,'session.catalogue','nodes'])
           assert.ok(!o.signal?.aborted)
           const result=await o.call('lapin_catalogue',{filter:system})
           assert.match(result,/coldWater/)
@@ -153,7 +154,14 @@ test('simulated assistant on one native Astra socket per turn',async t=>{
           }else if(scenario!=='abandon'){
             await execute(good)
             if(scenario==='second refusal')await assert.rejects(execute(bad))
-            if(scenario==='sent failure')await assert.rejects(execute({service:{}}))
+            if(scenario==='invalid second system'){
+              await assert.rejects(execute({service:{}}))
+              assert.equal(ops.filter(op=>op==='execute').length,2)
+            }
+            if(scenario==='sent failure'){
+              await assert.rejects(execute({id:'missing'},'storey.update'))
+              assert.equal(ops.filter(op=>op==='execute').length,3)
+            }
           }
         }
         reached=true
