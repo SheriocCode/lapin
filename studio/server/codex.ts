@@ -6,7 +6,9 @@ import { home } from './native.ts'
 import { between, insist, Problem, record, string } from './policy.ts'
 import { CodexClient } from './codexClient.ts'
 
-export const codexModel=process.env.STUDIO_CODEX_MODEL || 'gpt-6.3-astra'
+const modelOverride=process.env.STUDIO_CODEX_MODEL
+export const codexModel=modelOverride || 'gpt-6.3-astra'
+export const codexModelSource=modelOverride ? 'override' : 'default'
 export const codexEffort='high'
 function deferred<T>(){
   let resolve!:(value:T)=>void, reject!:(error:Error)=>void

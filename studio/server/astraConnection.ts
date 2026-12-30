@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { codexEffort, codexModel } from './codex.ts'
+import { codexEffort, codexModel, codexModelSource } from './codex.ts'
 import { CodexClient, findCodex } from './codexClient.ts'
 import { localEngine } from './directWorkspace.ts'
 import { Problem, record } from './policy.ts'
@@ -14,9 +14,22 @@ type Connection = {
   service: 'ready' | 'failed' | 'timeout' | 'unknown'
   auth: 'signed-in' | 'signed-out' | 'unknown'
   method?: 'chatgpt' | 'apiKey' | 'other'
+  maskedAccount?: string
   model: string
+  modelSource: 'default' | 'override'
   effort: string
   engine: 'found' | 'missing' | 'unknown'
+}
+
+function maskEmail(email: unknown) {
+  if (typeof email !== 'string' || email.length > 254 || !/^[A-Za-z0-9]/.test(email)) return
+  const [local, domain, extra] = email.split('@')
+  if (!domain || extra !== undefined || local.length > 64 ||
+      !local.split('.').every(part => /^[A-Za-z0-9_+%-]+$/.test(part))) return
+  const labels = domain.split('.')
+  if (labels.length < 2 || !labels.every(label => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label)) ||
+      !/^[A-Za-z]{2,63}$/.test(labels[labels.length - 1])) return
+  return email[0] + '***'
 }
 
 function readAccount(result: unknown, status: Connection) {
@@ -27,6 +40,8 @@ function readAccount(result: unknown, status: Connection) {
   if (account.type === 'chatgpt' || account.type === 'apiKey') {
     status.auth = 'signed-in'
     status.method = account.type
+    const masked = account.type === 'chatgpt' && maskEmail(account.email)
+    if (masked) status.maskedAccount = masked
   }
 }
 
@@ -35,6 +50,7 @@ async function inspect(timeoutMs: number) {
   const status: Connection = {
     checkedAt: 0, source: override ? 'override' : 'auto', cli: override ? 'invalid' : 'missing',
     service: 'unknown', auth: 'unknown', engine: 'unknown', effort: codexEffort,
+    modelSource: codexModelSource,
     model: /^(?:gpt-|codex-|o[1-9])[a-z0-9.-]{0,48}$/.test(codexModel) ? codexModel : 'unknown',
   }
   try { status.engine = localEngine() ? 'found' : 'missing' }

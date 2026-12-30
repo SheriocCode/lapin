@@ -3,9 +3,9 @@ import childProcess, { type SpawnOptions } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { createConnectionCheck } from '../server/astraConnection.ts'
-import { codexEffort, codexModel } from '../server/codex.ts'
+import { codexEffort, codexModel, codexModelSource } from '../server/codex.ts'
 
-function fixture(t: TestContext, mode = 'chatgpt') {
+function fixture(t: TestContext, mode = 'chatgpt', email: unknown = 'private@example.com') {
   const saved = process.env
   process.env = { STUDIO_CODEX_BIN: process.execPath, STUDIO_API_KEY: 'private',
     SYSTEMROOT: saved.SYSTEMROOT, TEMP: saved.TEMP, TMP: saved.TMP, TMPDIR: saved.TMPDIR }
@@ -38,7 +38,7 @@ function fixture(t: TestContext, mode = 'chatgpt') {
         if (mode === 'unsupported') return send({id,error:{code:-32601,message:'private'}})
         if (mode === 'denied') return send({id,error:{code:401,message:'401 private'}})
         const account = mode === 'none' || mode === 'optional' ? null :
-          {type:mode, email:'private@example.com', token:'private'}
+          {type:mode, email:${JSON.stringify(email)}, token:'private'}
         send({id,result:{account,requiresOpenaiAuth:mode !== 'optional'}})
       })
     `], options)
@@ -84,7 +84,7 @@ test('only initialize and non-refreshing account read, coalesced and cached unti
   assert.ok(a.checkedAt >= start && a.checkedAt <= Date.now())
   assert.deepEqual(a, { checkedAt: a.checkedAt, cli: 'found', source: 'override', service: 'ready',
     version: '0.123.4', auth: 'signed-in', method: 'chatgpt', model: codexModel,
-    effort: codexEffort, engine: a.engine })
+    maskedAccount: 'p***', modelSource: codexModelSource, effort: codexEffort, engine: a.engine })
   assert.deepEqual(frames.map(f => f.method), ['initialize', 'initialized', 'account/read'])
   assert.deepEqual(frames[2].params, { refreshToken: false })
   assert.ok(!JSON.stringify(frames).includes('cwd'))
@@ -106,6 +106,43 @@ for (const [mode, service, auth] of [
   assert.equal(result.service, service)
   assert.equal(result.auth, auth)
   assert.equal(result.method, mode === 'apiKey' ? 'apiKey' : undefined)
+  assert.ok(!('maskedAccount' in result))
   if (mode === 'unsafe') assert.equal(result.version, undefined)
   assert.doesNotMatch(JSON.stringify(result), /private|token|email/i)
+})
+
+test('only a valid ChatGPT address can contribute a single ASCII initial', async t => {
+  for (const [email, expected] of [
+    ['A.b+tag@sub.example.org', 'A***'], ['7@example.com', '7***'],
+    ['_name@example.com'], ['姓名@example.com'], ['a@@example.com'], ['a..b@example.com'],
+    ['a@example'], ['a@-example.com'], ['a@example.com\n'], ['a b@example.com'], [null], [42],
+  ] as const) {
+    await t.test('mask ' + (expected ?? 'omitted'), async sub => {
+      fixture(sub, 'chatgpt', email)
+      const result = await createConnectionCheck()(false)
+      assert.equal(result.auth, 'signed-in')
+      assert.equal(result.maskedAccount, expected)
+      assert.equal('maskedAccount' in result, !!expected)
+      assert.doesNotMatch(JSON.stringify(result), /@|example|private/)
+    })
+  }
+})
+
+test('model and source use the same startup setting even when the model is redacted', () => {
+  const url = new URL('../server/astraConnection.ts', import.meta.url)
+  for (const [setting, model, modelSource] of [
+    ['', 'gpt-6.3-astra', 'default'], ['gpt-5', 'gpt-5', 'override'],
+    ['gpt-6.3-astra', 'gpt-6.3-astra', 'override'], ['private/path', 'unknown', 'override'],
+  ]) {
+    const output = childProcess.execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
+      import { createConnectionCheck } from '${url.href}'
+      process.env.STUDIO_CODEX_MODEL = 'gpt-changed'
+      console.log(JSON.stringify(await createConnectionCheck()(false)))
+    `], { encoding: 'utf8', windowsHide: true, env: { SYSTEMROOT: process.env.SYSTEMROOT,
+      STUDIO_CODEX_BIN: 'disabled', STUDIO_CODEX_MODEL: setting } })
+    const result = JSON.parse(output)
+    assert.equal(result.model, model)
+    assert.equal(result.modelSource, modelSource)
+    assert.doesNotMatch(output, /private/)
+  }
 })
