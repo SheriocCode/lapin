@@ -32,8 +32,10 @@ public static class ElectricalModule
         // {id} → what the calculation says of one element (a board, a run, a box, a device), or null.
         r.Query("electricalOf", (q, a) => ElectricalCalc.OfElement(q.Model, (string?)a["id"] ?? ""));
         // {systemId} → the settings the system's calculation reads, Lapin's values beside them and the keys left at Lapin's (indicative).
+        // catalogue description: Read electrical settings for an existing system.
         r.Query("electricalSettings", (q, a) =>
         {
+            // catalogue systemId: Required string. Use the id of an existing system with service electrical, as returned by mep.createSystem.
             var s = ElectricalSystem(q.Model, (string?)a["systemId"]);
             return new JsonObject
             {

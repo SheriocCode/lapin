@@ -8,6 +8,13 @@ import { catalogueFromSource, valuesOf } from './command-catalogue.mjs';
 
 const args = (c, name) => c.commands.find((x) => x.name === name)?.args.map((a) => a.name);
 
+test('explicit choices for a shared list are scoped to the named argument', () => {
+  const body = '  // catalogue values mode default auto: manual auto\r\n';
+  assert.deepEqual(valuesOf(body, 'a', 'mode'), { values: ['manual', 'auto'], default: 'auto' });
+  assert.equal(valuesOf(body, 'a', 'other'), null);
+  assert.throws(() => valuesOf(body.replace('default auto', 'default Auto'), 'a', 'mode'), /Unknown default/);
+});
+
 test('keys read by a helper that takes the object after other arguments, beside an out parameter, in a class after a nested type', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cat-'));
   writeFileSync(join(dir, 'T.cs'), `
