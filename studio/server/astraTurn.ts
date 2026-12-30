@@ -6,7 +6,7 @@ import { capture,type ProcessSink } from './astraProcess.ts'
 import { join } from 'node:path'
 import { connectAstra } from './astraEditor.ts'
 import { astraPreflight } from './astraPreflight.ts'
-import { classifyAstraFailure,markFailure } from './astraFailure.ts'
+import { batchDetail,batchProblem,classifyAstraFailure,markFailure } from './astraFailure.ts'
 import { runCodex, type TurnOptions } from './codex.ts'
 import { checkedDirectory,tree } from './projectFiles.ts'
 import { Problem, insist, record, string } from './policy.ts'
@@ -217,7 +217,11 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
       try{
         args=JSON.parse(string(a.args,250000,'参数'))
         insist(record(args),'命令参数需要 JSON 对象。')
-      }catch(e){throw markFailure(e,'invalid_arguments')}
+      }catch(e){
+        if(name==='lapin_execute'&&typeof a.command==='string'&&a.command.trim()==='edit.batch')
+          throw batchProblem({stage:'arguments'},'invalid_arguments',400)
+        throw markFailure(e,'invalid_arguments')
+      }
       if(name==='lapin_query')return encode(await session.query(toolName(a.name),args))
       if(a.command==='version.restore'){verifyHead();restoringCommit=true}
       insist(name==='lapin_execute','未知工具。')
@@ -255,7 +259,7 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
         if(edit&&!(retry&&retry===e)){
           // A queued edit can subsequently reject with AbortError.
           failureKind??=classifyAstraFailure(e)
-          failure=e
+          failure??=e
           turn.abort()
         }
       })
@@ -320,6 +324,8 @@ export async function projectTurn(store:Store,p:Project,data:Record<string,unkno
       const trace=log.finish(signal.aborted?'stopped':'failed')
       if(attempted&&store.project(p.id)===p)save(trace,trace.steps.flatMap(s=>s.kind==='message'?[s.text]:[]).join('\n\n'))
     }
+    const detail=batchDetail(failure)
+    if(detail)throw batchProblem(detail,failureKind??'unknown',409)
     if(failure)throw markFailure(new Problem('本轮未保留修改。'+(failure instanceof Problem?failure.message:'原生命令执行失败。'),409),failureKind??'unknown')
     throw e
   }finally{

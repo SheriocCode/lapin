@@ -1,5 +1,5 @@
 import { activeEditorUrl } from '../editor/bridge.ts'
-import { nativeFailure,editorFailure } from './astraFailure.ts'
+import { nativeFailure,editorFailure,batchDetail,batchProblem,classifyAstraFailure } from './astraFailure.ts'
 import { Problem, insist } from './policy.ts'
 
 // One socket per turn. The native step is owned by this connection. On loss
@@ -30,7 +30,8 @@ export async function connectAstra(path:string,version:number,signal:AbortSignal
             const b=Buffer.from(data)
             const msg=JSON.parse(b.toString('ascii',0,4)==='LPF1'?b.toString('utf8',8,8+b.readUInt32LE(4)):b.toString('utf8'))
             if(msg.event||msg.id!==key)return
-            if(msg.error)reject(nativeFailure(msg.error,{method,params,code:msg.code}))
+            if(msg.error)reject(nativeFailure(msg.error,{method,params,code:msg.code,
+              batchFailure:msg.result==null?msg.batchFailure:undefined}))
             else resolve(msg.result)
           }catch{reject(new Problem('编辑器返回数据异常。'))}
         }
@@ -68,11 +69,21 @@ export async function connectAstra(path:string,version:number,signal:AbortSignal
       if(revert)insist(typeof args.seq==='number'&&reviewed.has(args.seq),'请先核对可还原的历史步骤。',409)
       if(restore)insist(base&&compared&&args.base===base.base,'请先核对最近一次提交及更改。',409)
       signal.throwIfAborted()
-      if(!open){await op('begin',{label:'Astra · '+label});open=true}
+      if(!open){
+        try{await op('begin',{label:'Astra · '+label});open=true}
+        catch(e){
+          if(command!=='edit.batch')throw e
+          throw batchProblem({stage:'begin'},classifyAstraFailure(e),e instanceof Problem?e.status:409)
+        }
+      }
       signal.throwIfAborted()
       if(revert)return op('revert',{args})
       if(restore)return op('restore',{...base,args})
-      return op('execute',{call:{command,args}})
+      try{return await op('execute',{call:{command,args}})}
+      catch(e){
+        if(command!=='edit.batch'||batchDetail(e))throw e
+        throw batchProblem({stage:'unknown'},classifyAstraFailure(e),e instanceof Problem?e.status:409)
+      }
     },
     async finish(){
       signal.throwIfAborted()

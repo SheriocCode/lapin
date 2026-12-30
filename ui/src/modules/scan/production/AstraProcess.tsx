@@ -6,7 +6,7 @@ import { Markdown } from '@lapin/assistant/Markdown'
 import { useSession } from '@lapin/engine/session'
 import { showChanges } from '../agentState'
 import { locateInWorkingModel } from '../workCopy'
-import type { AstraStep,Evidence } from './types'
+import { batchFailureText,type AstraStep,type Evidence } from './types'
 import { api,clock,seconds } from './runtime'
 import { Modal } from './common'
 import './astraProcess.css'
@@ -106,7 +106,8 @@ function group(row:AstraStep){
 
 function Operations({items,project,survey,draft,rolledBack}:Omit<Props,'steps'>&{items:AstraStep[]}){
   const first=items[0]
-  const [expanded,setExpanded]=useState(false)
+  const [toggle,setExpanded]=useState<boolean>()
+  const expanded=toggle??items.some(row=>row.kind==='tool'&&row.status==='failed'&&row.batchFailure)
   const image=first.kind==='file'&&first.file.format==='image'&&first.file.action!=='deleted'
   const edit=first.kind==='tool'&&first.edit
   const pending=items.some(row=>'status' in row&&row.status==='running')
@@ -142,6 +143,7 @@ function Tool({row,draft,survey}:{row:Extract<AstraStep,{kind:'tool'}>;draft?:st
   return <div className="ap-tool">
     <span>{row.label}</span>
     {row.status!=='done'&&<small>{row.status==='running'?'执行中':'未完成'}</small>}
+    {row.edit&&row.status==='failed'&&row.batchFailure&&<small>{batchFailureText(row.batchFailure,row.failureKind??'unknown')}</small>}
     {row.target&&<button disabled={!node||!draft} title={row.target} onClick={()=>locateInWorkingModel(survey,draft!,row.target!)}>
       <Crosshair size={13}/>{draft&&node?(node.name||node.type):'构件 '+row.target}</button>}
   </div>

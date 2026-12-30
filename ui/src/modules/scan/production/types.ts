@@ -262,13 +262,33 @@ export type CloudUsage={
   report?:{stage:string; input:string; method:CloudMethod; region:string; sampling:string; readPoints:number|null; usedPoints:number|null}
 }
 export type AstraFailure='invalid_arguments'|'service_rejected'|'native_rejected'|'editor_connection'|'editor_timeout'|'transaction_conflict'|'unknown'
+export const batchReasons={
+  invalid_structure:'结构无效',unknown_command:'命令未知',nested_batch:'禁止嵌套批处理',
+  command_rejected:'命令被拒绝',exception:'发生异常',cancelled:'已取消',unknown:'原因未知'
+}
+export type AstraBatchFailure=
+  |{stage:'arguments'|'begin'|'unknown'}
+  |{stage:'batch';reason:keyof typeof batchReasons}
+  |{stage:'step';reason:keyof typeof batchReasons;step:number;command?:string}
+
+export function batchFailureText(detail:AstraBatchFailure,kind:AstraFailure){
+  const cause=kind==='editor_connection'?'编辑器已断开':kind==='editor_timeout'?'编辑器响应超时':
+    kind==='transaction_conflict'?'编辑会话冲突':kind==='native_rejected'?'原生操作被拒绝':'原因未知'
+  switch(detail.stage){
+    case 'arguments':return '批处理参数解析失败。'
+    case 'begin':return `批处理事务开始失败，${cause}。`
+    case 'unknown':return `批处理失败，位置未知，${cause}。`
+    case 'batch':return `批处理整体失败，${batchReasons[detail.reason]}。`
+    case 'step':return `批处理第 ${detail.step} 步${detail.command?'（'+detail.command+'）':''}失败，${batchReasons[detail.reason]}。`
+  }
+}
 export type AstraStep={index:number;at:number}&(
   |{kind:'message'|'notice';text:string}
   |{kind:'instruction';text:string;targets?:AstraTarget[];places?:AstraPlace[];view?:string;viewId?:string|null}
   |{kind:'cloud';usage:CloudUsage}
   |{kind:'file';file:Evidence}
   |{kind:'command';command:string;output:string;exit?:number;duration?:number;status:'running'|'done'|'failed'|'interrupted'}
-  |{kind:'tool';label:string;target?:string;name?:string;edit:boolean;status:'running'|'done'|'failed'|'interrupted';failureKind?:AstraFailure}
+  |{kind:'tool';label:string;target?:string;name?:string;edit:boolean;status:'running'|'done'|'failed'|'interrupted';failureKind?:AstraFailure;batchFailure?:AstraBatchFailure}
 )
 export type AstraMessage={places?:AstraPlace[];question:string;answer:string;time:number;edits?:number;trace?:{
   id:string;draft?:string;start:number;status:'done'|'stopped'|'failed';steps:AstraStep[]
