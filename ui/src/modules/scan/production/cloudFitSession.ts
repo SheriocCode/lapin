@@ -30,6 +30,7 @@ type Result = {
   summary:DistanceSummary; bands:Map<string,Uint8Array>
 }
 type State = Settings & {
+  panelBounds?:DOMRectReadOnly
   original?:Target; mode:TargetMode
   result?:Result; stale?:FitRef; checking:boolean; updating:boolean; done?:number; error?:string
 }

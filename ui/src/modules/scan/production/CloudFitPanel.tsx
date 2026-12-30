@@ -33,6 +33,7 @@ export type CloudFitPanelProps = {
   onCancel: () => void
   onDelete: () => void
   onClose: () => void
+  onPlace?: (bounds?:DOMRectReadOnly) => void
 }
 
 const number = (n: number) => n.toLocaleString('zh-CN')
@@ -69,7 +70,7 @@ function Statistics({ result, rules, updating }: {
 
 // Mount in a body portal while open. The trigger remains in the viewport toolbar.
 export function CloudFitPanel(p: CloudFitPanelProps) {
-  const { anchor, rules, result, done, onClose } = p
+  const { anchor, rules, result, done, onClose, onPlace } = p
   const updating = !!p.updating || (!!result && result.summary.bins.length !== rules.colors.length)
   const busy = done !== undefined
   const reason = p.reason || (p.target === 'selected' && !p.selectedCount ? '请在三维中选择构件。'
@@ -88,6 +89,7 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
         { w: innerWidth, h: innerHeight })
       el.style.left = at.left + 'px'
       el.style.top = at.top + 'px'
+      onPlace?.(el.getBoundingClientRect())
     }
     const outside = (e: PointerEvent) => {
       if (!el.contains(e.target as Node) && !button.contains(e.target as Node)) onClose()
@@ -107,11 +109,12 @@ export function CloudFitPanel(p: CloudFitPanelProps) {
     window.addEventListener('resize', place)
     return () => {
       observer.disconnect()
+      onPlace?.()
       window.removeEventListener('pointerdown', outside, true)
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('resize', place)
     }
-  }, [anchor, onClose])
+  }, [anchor, onClose, onPlace])
 
   return <div ref={panel} className="astra-cloud-options cf-panel" data-no-i18n role="dialog" aria-label="点云贴合度">
     <header className="cf-line">

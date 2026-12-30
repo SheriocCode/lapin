@@ -31,6 +31,7 @@ export function CloudFit(props:Props){
   const {result,checking,done,updating,rules,coloring,legendVisible}=state
   const anchor=useRef<HTMLButtonElement>(null)
   const [open,setOpen]=useState(false)
+  const place=useCallback((panelBounds?:DOMRectReadOnly)=>session.store.setState({panelBounds}),[session])
   const close=useCallback(()=>setOpen(false),[])
   const {mode,original}=state
   const selected=useUi(s=>s.selected).filter(id=>!id.includes('#'))
@@ -103,7 +104,7 @@ export function CloudFit(props:Props){
       stale={stale} done={done} reason={mode==='original'&&original?.some(id=>!render.has(id))?missingTarget:reason} error={state.error}
       result={result&&{target:result.label,summary:result.summary,status:result.ref?'saved':'session'}}
       onCalculate={()=>void session.calculateChoice(ctx,selected)}
-      onCancel={session.cancel} onDelete={()=>void session.remove()} onClose={close}/>,document.body)}
+      onCancel={session.cancel} onDelete={()=>void session.remove()} onPlace={place} onClose={close}/>,document.body)}
   </>
 }
 
@@ -113,8 +114,29 @@ export function FitLegend({cloud}:{cloud:Preview['cloud']}){
 }
 
 function Legend({session}:{session:CloudFitSession}){
-  const {rules,legendVisible,collapsed}=useStore(session.store)
-  return legendVisible?<CloudFitLegend rules={rules} collapsed={collapsed}
-    onCollapsedChange={collapsed=>void session.change({collapsed})}
-    onClose={()=>void session.change({legendVisible:false})}/>:null
+  const {rules,legendVisible,collapsed,panelBounds}=useStore(session.store)
+  const host=useRef<HTMLDivElement>(null)
+  const [covered,setCovered]=useState(false)
+  // The panel is a body portal and the legend is positioned inside the viewport.
+  // Keep measuring the legend while hidden so resizing can restore it immediately.
+  useLayoutEffect(()=>{
+    const legend=host.current?.firstElementChild
+    if(!legend||!panelBounds){setCovered(false);return}
+    const measure=()=>{
+      const box=legend.getBoundingClientRect()
+      setCovered(box.left<panelBounds.right&&box.right>panelBounds.left&&
+        box.top<panelBounds.bottom&&box.bottom>panelBounds.top)
+    }
+    const observer=new ResizeObserver(measure)
+    observer.observe(legend)
+    const viewport=host.current?.parentElement
+    if(viewport)observer.observe(viewport)
+    measure()
+    return ()=>observer.disconnect()
+  },[legendVisible,panelBounds])
+  return legendVisible?<div ref={host} style={{display:'contents',visibility:covered?'hidden':undefined}}>
+    <CloudFitLegend rules={rules} collapsed={collapsed}
+      onCollapsedChange={collapsed=>void session.change({collapsed})}
+      onClose={()=>void session.change({legendVisible:false})}/>
+  </div>:null
 }
