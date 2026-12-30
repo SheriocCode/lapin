@@ -23,7 +23,8 @@ import { chat, outputs } from './astraChat.ts'
 import { directCompare, directDiff, workingDiff } from './directDiff.ts'
 import { serveScanTiles } from './scanTiles.ts'
 import { Store, digestFile } from './store.ts'
-import { root } from './native.ts'
+import { home, root } from './native.ts'
+import { CloudFitCache } from './cloudFitCache.ts'
 import { conversation, codexControl, codexBusy } from './codex.ts'
 import { plan, providers } from './planner.ts'
 import { builtin, insist, Problem, record, schedule, string, validateAgent } from './policy.ts'
@@ -116,6 +117,7 @@ type DevUI = {
 export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop?:{origin:string; prefix:string}) {
   let hostname='127.0.0.1:'+port
   const runner=new Runner(store)
+  let fitCache:CloudFitCache|undefined
   const direct=new DirectService()
   let inputCheck:AbortController|undefined
   const slabJobs=new Set<string>()
@@ -259,6 +261,26 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
       return stream(res,asset)
     }
     insist(req.method==='POST' && req.headers['x-lapin-studio']==='1','请求无效',403)
+    if(key==='/api/engineering/cloud-fit'){
+      const project=store.storage.project
+      insist(project&&req.headers.origin===origin&&url.searchParams.get('id')===project.id,'当前工程已变化。',409)
+      const cache=fitCache??=new CloudFitCache(home,project.id)
+      if(req.headers['content-type']==='application/octet-stream'){
+        const length=Number(req.headers['content-length'])
+        insist(Number.isInteger(length)&&length>0&&length<=1024*1024,'分块大小无效。',413)
+        const parts:Buffer[]=[]
+        for await(const chunk of req)parts.push(chunk)
+        cache.put(string(url.searchParams.get('token'),36),Number(string(url.searchParams.get('n'),12)),
+          Buffer.concat(parts),string(url.searchParams.get('hash'),64))
+        return json(res,{})
+      }
+      const result=await cache.request(await body(req),()=>res.destroyed)
+      if(result instanceof Uint8Array){
+        res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store'})
+        return res.end(result)
+      }
+      return json(res,result)
+    }
     if (key==='/api/upload'||key==='/api/scans') return json(res,await upload(store,req,url))
     const viewportInput=key==='/api/direct/turn'||key==='/api/direct/steer'
     const data=await body(req,viewportInput?24*1024*1024:undefined)
@@ -549,7 +571,7 @@ export function createStudio(port:number, store=new Store(), dev?:DevUI, desktop
     const bound=server.address()
     if (bound && typeof bound!=='string') hostname='127.0.0.1:'+bound.port
   })
-  server.on('close',()=>{direct.active?.stop.abort();direct.attaching?.abort();store.close()})
+  server.on('close',()=>{direct.active?.stop.abort();direct.attaching?.abort();fitCache?.close();store.close()})
   server.requestTimeout=30*60*1000
   return {server,store,runner,prepareStop,shutdown}
 }
