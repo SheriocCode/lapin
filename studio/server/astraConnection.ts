@@ -51,7 +51,8 @@ async function inspect(timeoutMs: number) {
     checkedAt: 0, source: override ? 'override' : 'auto', cli: override ? 'invalid' : 'missing',
     service: 'unknown', auth: 'unknown', engine: 'unknown', effort: codexEffort,
     modelSource: codexModelSource,
-    model: /^(?:gpt-|codex-|o[1-9])[a-z0-9.-]{0,48}$/.test(codexModel) ? codexModel : 'unknown',
+    // Custom model identifiers can contain secrets even after a familiar prefix.
+    model: codexModel === 'gpt-6.3-astra' || codexModel === 'gpt-5' ? codexModel : 'unknown',
   }
   try { status.engine = localEngine() ? 'found' : 'missing' }
   catch { /* Discovery failure does not imply the engine is missing. */ }

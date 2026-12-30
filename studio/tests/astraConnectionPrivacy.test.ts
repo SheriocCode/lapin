@@ -15,7 +15,7 @@ const original = process.env
 const root = fs.mkdtempSync(join(tmpdir(), 'astra-private-'))
 const binary = join(root, process.platform === 'win32' ? 'codex.exe' : 'codex')
 const project = join(root, 'private-project')
-const model = 'gpt-synthetic-model'
+const model = 'gpt-5'
 const secret = 'sk-synthetic-never-return'
 process.env = {
   NODE_TEST_CONTEXT: original.NODE_TEST_CONTEXT, PATH: '', HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
@@ -241,11 +241,15 @@ for (const cli of ['missing','invalid']) test('no CLI launch for '+cli,async t=>
 })
 
 // codexModel is captured at import. Use a fresh module graph with no CLI on PATH.
-for (const source of ['default','override']) test('model privacy for '+source+' configuration',async()=>{
+for (const [label, setting] of [
+  ['default', ''], ['path', 'gpt-/private/'+secret], ['unknown', 'gpt-synthetic-model'],
+  ['GPT prefix', 'gpt-'+secret], ['Codex prefix', 'codex-'+secret], ['o prefix', 'o3-'+secret],
+  ['known name with suffix', 'gpt-5-'+secret],
+]) test('model privacy for '+label+' configuration',async()=>{
   const env={...process.env}
   delete env.STUDIO_CODEX_BIN
   delete env.STUDIO_CODEX_MODEL
-  if (source==='override') env.STUDIO_CODEX_MODEL='gpt-/private/'+secret
+  if (setting) env.STUDIO_CODEX_MODEL=setting
   const entry=new URL('../server/astraConnection.ts',import.meta.url)
   const code=`
     import { createConnectionCheck } from ${JSON.stringify(entry.href)}
@@ -256,9 +260,8 @@ for (const source of ['default','override']) test('model privacy for '+source+' 
   assert.doesNotMatch(stdout+stderr,/sk-synthetic|private-project|astra-private-|gpt-\\?\/private/i)
   const info=JSON.parse(stdout)
   assert.equal(info.cli,'missing')
-  assert.equal(info.modelSource,source)
-  if (source==='override') assert.equal(info.model,'unknown')
-  else assert.match(info.model,/^(gpt-|codex-|o[1-9])[a-z0-9.-]+$/)
+  assert.equal(info.modelSource,setting?'override':'default')
+  assert.equal(info.model,setting?'unknown':'gpt-6.3-astra')
 })
 
 test('concurrent refreshes share one probe while a separate synthetic turn stays active',async t=>{

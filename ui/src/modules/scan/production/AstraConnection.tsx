@@ -72,7 +72,7 @@ export function AstraConnection(props: AstraConnectionProps) {
   const current = permissions.find(item=>item.mode === mode)
   const info = checking || failed ? null : props.info
   const [status, advice] = diagnostic(info, checking, failed)
-  const model = info && /^(?:gpt-|o\d|codex-)[a-z0-9.-]{0,48}$/i.test(info.model) ? info.model : unknown
+  const model = info?.model === 'gpt-6.3-astra' || info?.model === 'gpt-5' ? info.model : unknown
   const effort = efforts.get(info?.effort ?? '') ?? unknown
   const version = typeof info?.version === 'string' ? info.version.match(/^(?:codex-cli )?v?(\d{1,5}\.\d{1,5}\.\d{1,5})$/)?.[1] : undefined
   const cli = info?.cli === 'found' ? info : null
