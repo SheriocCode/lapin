@@ -8,6 +8,7 @@
 | [BUG-002](#bug-002) | 操纵器旋转环呈实心，轴端颜色难分 | 上游样式，原因待验证 | 低 | 待验证 |
 | [BUG-003](#bug-003) | 选柱后操纵器中心远离柱体 | 待定位 | 中 | 待复现 |
 | [BUG-004](#bug-004) | 罗马尼亚语词典检查缺少 19 条文案 | 本分支 | 低 | 已复现，待本地处理 |
+| [BUG-005](#bug-005) | 三维切平面再返回后丢失贴合度结果，调整阈值也需重算 | 本分支 | 中 | 已在隔离桌面复现 |
 
 ## 记录规则
 
@@ -70,3 +71,9 @@ pnpm --filter ui exec vitest run src/i18n/phrasesInCode.test.ts
 - `ui/src/modules/scan/workCopy.ts` 3 条，`ui/src/viewport/OrbitCenter.tsx` 2 条。
 
 本地维护文案时核对翻译入口和词典覆盖，不放宽测试。两项通过且原有 19 条逐项核对后关闭。
+
+## BUG-005
+
+**切换视图丢失点云贴合度。** 2026-12-30 在本地 `755c90bc6`、上游 `154404f51` 的工作区，用已有 Studio dev 和隔离桌面合成工程复现。按 [桌面用例](../../../studio/tests/desktop.e2e.mjs) 第二轮打开工作模型，显示 144,000 点，对整模 2 个实体按 25 mm 计算，收起面板，点「平面图」再点「三维」。点云重载后贴合度按钮从激活变为未激活，需重新计算。切换前阈值内占比 5.5%，中位数 2345.5 mm、P95 4860.0 mm、平均值 2399.5 mm。
+
+[AstraWorkspace](../../../ui/src/modules/scan/production/AstraWorkspace.tsx) 在离开三维时卸载点云控件，[CloudFit](../../../ui/src/modules/scan/production/CloudFit.tsx) 清理着色且丢失局部统计状态。[距离计算](../../../ui/src/modules/scan/production/surfaceDistance.ts) 只返回颜色档位，修改阈值会清空结果。应保留可校验的逐点距离。关闭条件为同输入切换及重开可恢复，改阈值、分段和颜色无需再次查询最近表面，目标几何或点序变化时拒绝误用旧结果。
