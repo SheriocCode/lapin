@@ -16,7 +16,7 @@
 | 3 · 原生审查 | 桌面版已有点云叠加、实时更改、关系明细及三维对照。[贴合度](docs/ai/development/POINT-CLOUD-REVIEW.md#点云贴合度)可恢复距离并独立调整着色 | 实景大点云恢复耗时，以及工程师能否定位真实错误、辨明联动。 |
 | 4 · 局部指正 | [B3](benchmarks/B3.md) 验证过独立稿件修订。当前支持同名构件编号、空间标记、视口图和追加 | 实际会话能否保持指代正确，保留其他构件和既有约束。 |
 | 5 · 工程连续性 | 共享工作区、模型事务、精确还原、版本重开与冲突保护通过本地回归。[Astra 连接详情](docs/ai/development/ASTRA-PROCESS.md#连接详情与设置)已用模拟服务核验 | 真实账号与远端任务可用性。真实助手能否区分历史撤销、按提交还原和重新拟合。 |
-| 6 · 泛化 | [多站实验](benchmarks/MULTI.md) 限于已知案例。[B4 交付检查](benchmarks/README.md#b4-交付检查) 三轮均未通过交付检查。第三轮一案回滚，一案保存后可读但重开图与保存前不一致。合成批次可定位部分失败步骤，[服务名大小写纠正](docs/ai/development/KNOWN-ISSUES.md#bug-017)通过合成复验，历史原因未知 | [同栋多系统关联](docs/ai/development/KNOWN-ISSUES.md#bug-016)已通过合成复验。[构件重开](docs/ai/development/KNOWN-ISSUES.md#bug-021)与[柱截面参数拒绝](docs/ai/development/KNOWN-ISSUES.md#bug-020)已通过合成回归，待独立复核和实测。有独立可编辑首稿后再评测覆盖、关系、几何和成本。 |
+| 6 · 泛化 | [多站实验](benchmarks/MULTI.md) 限于已知案例。[B4 交付检查](benchmarks/README.md#b4-交付检查) 前三轮未通过，第四轮两案首稿均保存、严格重开并封存。第一案梁、板、管路各一例通过独立副本试改及重开。合成批次可定位部分失败步骤，[服务名大小写纠正](docs/ai/development/KNOWN-ISSUES.md#bug-017)通过合成复验，历史原因未知 | [同栋多系统关联](docs/ai/development/KNOWN-ISSUES.md#bug-016)已通过合成复验。[构件重开](docs/ai/development/KNOWN-ISSUES.md#bug-021)与[柱截面参数拒绝](docs/ai/development/KNOWN-ISSUES.md#bug-020)已通过合成回归，历史失败的完整根因仍未知。继续核验两案编辑联动、设备覆盖、机电连通、双向几何和成本。 |
 | 7 · 复用 | 暂无充分的跨任务证据 | 只有稳定降低干预或成本且结果不退化时，才提炼可选流程。 |
 
 ## 如何推进
