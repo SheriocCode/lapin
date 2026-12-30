@@ -377,6 +377,16 @@ On a fixture with a type the data are the type's, so every fixture of the type l
 
 ![A light's Light section](shots/light-properties.webp)
 
+#### Lights placed for rendering
+
+A light does not need a fixture. The **Render** tab's *Lighting* group has, beside **Sun and shadows**, a light button whose menu holds a **Point light** (one click: it lights every way), a **Spot light** (click where it is, then the point it lights; in 3D the second click takes the height of what you click on) and an **Area light** (a 0.6 × 0.6 m panel facing down, one click). The bar sets their **Height**, **Luminous flux** and **Colour temperature** before you click. **Aim light** points one already placed: pick it, then the point it is to light. Such a light is not an MEP element and not exported to IFC: plans draw it as a symbol (a circle with a cross, a circle with its aim, or the panel's outline), in the **Lights for rendering** category of Visibility/Graphics, the 3D view as a few lines, and the live view, renders and GLB exports use it like any fixture. Its **Light** section has the same fields, with its **Rotation** and **Tilt below the horizontal** (90°: straight down) in the properties; it moves, turns and is copied as any element.
+
+![A spot light placed for rendering, aimed at a table](shots/light-placed.webp)
+
+**A glowing part.** To make only the bulb of an imported lamp shine, give that part a material that **Lights**: set **Selection level** to **Part** (or click the lamp in 3D and press <kbd>Alt</kbd>+<kbd>↓</kbd>), and choose the material in the part's **Material** field (**Its own** puts it back). The rest of the lamp keeps its material, and only that lamp changes, even when others share its body. In Manage → **Materials**, **Shines** says how a material that lights gives off its light: **Down** and **Up** (the default, from a point of the part), **Sideways** (along the element's rotation), **Along its face** (the way the part's faces look, for a flat panel), or **From its whole surface**: the lumens are spread over the part's faces, so a render shows the bulb itself as the light, and the live view lights from its middle. A small bulb lit from its whole surface takes a render longer to clear of grain than a point.
+
+**EULUMDAT.** The button beside **Distribution** also reads a maker's **EULUMDAT** file (`.ldt`, the European format): its intensities, all four symmetries, its lumens and its colour temperature, which it sets.
+
 Set an hour after sunset in View → **Sun and shadows** and the view shows the night: the sky turns dark blue with its stars, the sun goes out and the exposure opens, so the rooms are lit by their lamps. By day the same lamps are faint beside the daylight, as they are.
 
 ![A living room at night, lit by two ceiling lights, a pendant and a spot on the far corner](shots/lights-night.webp)
@@ -425,7 +435,13 @@ A drag in 3D always orbits the view, even when the cursor is on an element. To m
 
 #### The gizmo
 
-**View → Gizmo** (also in **Preferences → Mouse**) puts a gizmo on the selection in 3D, in the middle of what is selected. It is an addition: grips, Move and Rotate stay as they are, and it is off until you turn it on.
+A gizmo stands on the selection in 3D, in the middle of what is selected. It is an addition: grips, Move and Rotate stay as they are. **Where it shows** is your choice, in **View → Gizmo** (the first entry, **Gizmo: next mode**, goes through them; also **Preferences → Mouse**), or with the **Gizmo** button beside **Display** on the 3D view's bar, which says the mode and goes to the next at each click:
+
+- **In Studio** (the default): on the Studio tab, when every element selected is a Studio solid, and on a picked edge or corner.
+- **Always**: on every selection in 3D.
+- **Off**: never on a selection. **Move**, **Copy** and **Rotate** still show their own handles (below).
+
+A gizmo shown before this choice existed and turned on stays **Always**; one that was off reads as **In Studio**. **Gizmo: next mode** (View → Gizmo) has no key by default: give it one in **Keyboard shortcuts**.
 
 - The **red, green and blue arrows** move the selection along X, Y or Z; the **squares** between two arrows move it in their plane. A corner, a middle or a crossing of the model near the cursor gives the move its point, otherwise the grid's snap step rounds it.
 - The **rings** turn it. The blue ring (about the upright) turns any element, as Rotate does; the red and green rings, and the **small white cubes** that scale it (along one axis, or every way with the cube between the red and green arrows), are there when every element selected is a Studio solid: each turn or scale becomes a step of the solid (**Rotate**, **Scale**), listed with its other steps and redone when its sketch changes. Hold <kbd>Shift</kbd> to keep a turn to 15° and a scale to tenths.
@@ -435,6 +451,19 @@ A drag in 3D always orbits the view, even when the cursor is on an element. To m
 - **World**, **Local** and **Plane** under the gizmo turn it along the model's axes, along the first element's own run (a wall's line, an object's rotation), or onto the Studio work plane when one is active (Sketch on face, a reference plane).
 
 Each drag is one undo step.
+
+**Move, Copy and Rotate use it too.** Start **Move** (M), **Copy** (CO) or **Rotate** (RO) in the 3D view with something selected, and the gizmo stands on it with that command's handles only, whatever the mode: the arrows and squares for Move and Copy, the rings for Rotate (the red and green ones where the element can be turned that way, as above). The prompt says *Pick an arrow, a plane or a ring, or type X, Y or Z; or click a base point*.
+
+- **Pick the direction:** click an arrow, a square or a ring; or press <kbd>X</kbd>, <kbd>Y</kbd> or <kbd>Z</kbd> to hold that axis (<kbd>Shift</kbd>+<kbd>X</kbd>, <kbd>Y</kbd>, <kbd>Z</kbd> holds the plane without that axis). The same key again holds the gizmo's **Local** axis, a third time lets go. The held direction is drawn long and bright through the pivot, the others dim.
+- **Give the value:** move the mouse and the selection follows along the held direction, with the model's snaps, and a click does it; or type a distance (`a, b` in a plane, an angle for a ring) and press <kbd>Enter</kbd>. Hold <kbd>Ctrl</kbd> at the click to leave a copy. In **Copy**, `*5` or `/5` typed after a copy makes a row, as ever.
+- The letters are the gizmo's only while the box and the command line are empty, so a word you type (such as the **C** of Move's Copy) or a coordinate keeps its letters.
+- Clicking a point of the model instead is the command's base point, exactly as before. Plans, sections and sheets have no gizmo; their commands are unchanged.
+
+Each one is a single undo step, and **Adjust last operation** (Shift+F9) opens with the same distance or angle.
+
+![Move held on the red axis: the arrows only, the held axis drawn long](shots/gizmo-3d-move-held.webp)
+
+![Rotate held on the upright ring](shots/gizmo-3d-rotate-held.webp)
 
 ![A stair moved in 3D by its top step's corner onto the floor's corner](shots/model-3d-move.webp)
 

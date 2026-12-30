@@ -87,6 +87,8 @@ public sealed class CoreModule : ILapinModule
         ProjectFonts.Register(r);
         // Light fixtures, lamps and glowing materials as lights (docs/plan-render.md, S2).
         Lighting.Lights.Register(r);
+        // A material on one part of an element (forum topic 660): a lamp's bulb that lights, laid over its built parts.
+        PartMaterials.Register(r);
         Views.Register(r);
         // Tag by Category (decision 1189): the modules' taggers, one call.
         TagByCategory.Register(r);
@@ -113,6 +115,8 @@ public sealed class CoreModule : ILapinModule
         r.Service<IProjectUpgrade>(new SitePlans.KeysUpgrade());
         // A value in a standard set's property IFC 4 does not define (Pset_RoofCommon's areas, Pset_ChimneyCommon's AcousticRating) moves to Lapin_Parameters.
         r.Service<IProjectUpgrade>(new PsetNotIfc4Upgrade());
+        // A project saved before textures followed hatch origins keeps its textures where they lay (forum topic 660, decision 5080).
+        r.Service<IProjectUpgrade>(new TextureMaps.HatchUpgrade());
         // References move, turn, mirror, copy and rise like any element (decision 448).
         var references = new ReferencePlacement();
         r.Service<IElementPlacement>(references);
@@ -123,6 +127,7 @@ public sealed class CoreModule : ILapinModule
         r.Service<IDeletion>(fills);
         // Sections and elevations moved in plan: a section with its cut, an elevation's marker alone (decision 460).
         r.Service<IElementPlacement>(new ViewMarkerPlacement());
+        r.Service<IElementPlacement>(new CameraPlacement());
         GraphicsSets.Register(r);
         ViewFilters.Register(r);
         BrowserSets.Register(r);
@@ -131,6 +136,8 @@ public sealed class CoreModule : ILapinModule
         ViewLinework.Register(r);
         Location.Register(r);
         DisplayQuality.Register(r);
+        // Photographed texture sets for the materials without their own, on in a new project (forum topic 660, decision 5083).
+        PhotoTextures.Register(r);
         // Whether the IFC exports write an IfcOwnerHistory (forum topic 387, issue 138).
         IfcOwnerHistorySetting.Register(r);
         ColourPalette.Register(r);
@@ -279,7 +286,24 @@ public sealed class CoreModule : ILapinModule
             if (Given(Json.Number(a["top"]), a["top"], "top") is { } top) attrs["height"] = TopToHeight(@base, top);
             else if (Given(Json.Number(a["height"]), a["height"], "height") is { } h) attrs["height"] = CheckHeight(h);
             else if (keepTop) attrs["height"] = TopToHeight(@base, oldTop);
+            // A level moved that would leave a wall or a column no height is refused, naming it (forum topic 404, decision 4983).
+            var collapsed = LevelMoves.Collapsed(ctx);
             ctx.Replace(s.With(name: (string?)a["name"], attrs: attrs));
+            LevelMoves.Refuse(ctx, collapsed);
+            return null;
+        });
+
+        // A level moved (forum topic 404, plan-direct-editing T2, decision 4983): {id, elevation | by (m), shift?: true}. Its marker's
+        // number typed in a section or an elevation, or a temporary distance to the level below or above. What stands on it goes with
+        // it, the storey under it keeps its top on it, walls and columns going up to it stretch or shrink (LevelMoves); the others stay
+        // where they are (its own top kept on the level above), or with shift the levels above move with it. Refused past a neighbour,
+        // or when a wall or a column would have no height. One undo step.
+        r.Command("storey.moveLevel", "Move level", (ctx, a) =>
+        {
+            var s = Spatial.Require(ctx.Model, (string?)a["id"], IfcClass.BuildingStorey);
+            var to = Given(Json.Number(a["elevation"]), a["elevation"], "elevation")
+                ?? (Given(Json.Number(a["by"]), a["by"], "elevation") is { } by ? s.Num("elevation") + by : throw new CommandException("Give the level's new elevation, or how far it moves."));
+            LevelMoves.Move(ctx, s, CheckLevel(to), a["shift"] is JsonValue sv && sv.TryGetValue<bool>(out var shift) && shift);
             return null;
         });
 
@@ -985,9 +1009,12 @@ public static class ElementTransform
             if (Math.Abs(levelRise) <= 1e-9) throw new CommandException("A level moves up or down only: drag it or move it in a section or an elevation, or type its elevation in Properties.");
         }
         var raisedLevels = new HashSet<string>();
-        if (!copy && Math.Abs(levelRise) > 1e-9)
+        IReadOnlySet<string>? collapsedBefore = null;
+        if (!copy && Math.Abs(levelRise) > 1e-9 && levels.Count > 0)
         {
             Pins.Refuse(levels);
+            collapsedBefore = LevelMoves.Collapsed(ctx);
+            var was = levels.ToDictionary(s => s.Id, s => s.Num("elevation"));
             foreach (var s in levels)
             {
                 var attrs = s.CloneAttrs();
@@ -995,6 +1022,8 @@ public static class ElementTransform
                 ctx.Replace(s.With(attrs: attrs));
                 raisedLevels.Add(s.Id);
             }
+            // The storey under a level moved keeps its top on it (forum topic 404, decision 4983), so what goes up to that top follows.
+            LevelMoves.FollowBelow(ctx, was, levelRise);
         }
         // What a module places in a host (a door in its opening, the opening in its wall) is not moved on its own like the rest.
         var hosting = ctx.Services.All<IHostedPlacement>().ToList();
@@ -1092,6 +1121,8 @@ public static class ElementTransform
             Arrays.Carried(ctx, inModel ?? t, copiedAll.Keys.ToHashSet(), copiedAll);
         }
         else Arrays.Carried(ctx, inModel ?? t, entities.Select(e => e.Id).Concat(groups).ToHashSet(), null);
+        // A level moved that would leave a wall or a column no height is refused, naming it (decision 4983).
+        if (collapsedBefore != null) LevelMoves.Refuse(ctx, collapsedBefore);
         return new Result(made, copies, twins) { Kept = kept, Moved = copy ? [] : entities.Select(e => e.Id).ToList() };
     }
 
@@ -1198,7 +1229,7 @@ public static class Spatial
         var project = Project(edit.Model);
         if (project == null)
         {
-            project = new Entity(IdOf(edit, seed?.Project.Id), IfcClass.Project, seed?.Project.Name ?? "Project", new JsonObject { ["lengthUnit"] = "METRE", [ViewDetail.RevKey] = 1, [MaterialHatchUpgrade.RevKey] = MaterialHatchUpgrade.Rev, [ViewFilterUpgrade.RevKey] = ViewFilterUpgrade.Rev, [ViewStyles.StructureRevKey] = ViewStyles.StructureRev, [ViewStyles.FloorHatchRevKey] = ViewStyles.FloorHatchRev, [ViewStyles.FurnitureMaskRevKey] = ViewStyles.FurnitureMaskRev, [MaterialStandards.LookRevKey] = MaterialStandards.LookRev, [ProjectRevs.CurtainKeysKey] = ProjectRevs.CurtainKeys, [ProjectRevs.LoftMatchKey] = ProjectRevs.LoftMatch, [ProjectRevs.DimRulesKey] = ProjectRevs.DimRules, [ProjectRevs.PartCutsKey] = ProjectRevs.PartCuts });
+            project = new Entity(IdOf(edit, seed?.Project.Id), IfcClass.Project, seed?.Project.Name ?? "Project", new JsonObject { ["lengthUnit"] = "METRE", [ViewDetail.RevKey] = 1, [MaterialHatchUpgrade.RevKey] = MaterialHatchUpgrade.Rev, [ViewFilterUpgrade.RevKey] = ViewFilterUpgrade.Rev, [ViewStyles.StructureRevKey] = ViewStyles.StructureRev, [ViewStyles.FloorHatchRevKey] = ViewStyles.FloorHatchRev, [ViewStyles.FurnitureMaskRevKey] = ViewStyles.FurnitureMaskRev, [MaterialStandards.LookRevKey] = MaterialStandards.LookRev, [ProjectRevs.CurtainKeysKey] = ProjectRevs.CurtainKeys, [ProjectRevs.LoftMatchKey] = ProjectRevs.LoftMatch, [ProjectRevs.DimRulesKey] = ProjectRevs.DimRules, [ProjectRevs.PartCutsKey] = ProjectRevs.PartCuts, [ProjectRevs.TextureHatchKey] = ProjectRevs.TextureHatch, [PhotoTextures.Key] = true });
             edit.Add(project);
         }
         var site = edit.Model.OfClass(IfcClass.Site).FirstOrDefault();
@@ -1434,6 +1465,14 @@ public static class Fields
             {
                 var c = (string?)value;
                 return c != null && (f.Choices ?? []).Contains(c) ? c : throw new CommandException($"{f.Label} must be one of {string.Join(", ", f.Choices ?? [])}.");
+            }
+            // Where an element's top goes (a column's top level, decision 4980): "above" (the storey above) or a storey of the project; null (removed) is unconnected.
+            case "storeyTop":
+            {
+                var t = value is JsonValue tv && tv.TryGetValue<string>(out var top) ? top : null;
+                if (t == "above") return t;
+                return t != null && (model == null || model.Get(t) is { Class: IfcClass.BuildingStorey }) ? t
+                    : throw new CommandException($"{f.Label} is the storey above, a storey of the project, or unconnected.");
             }
             case "color":
             {

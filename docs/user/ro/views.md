@@ -371,6 +371,16 @@ Pe un corp cu tip, datele sunt ale tipului, deci toate corpurile tipului luminea
 
 ![Secțiunea Corp de iluminat a unei lumini](shots/light-properties.webp)
 
+#### Lumini puse pentru randare
+
+O lumină nu are nevoie de un corp de iluminat. Grupul *Iluminat* al filei **Randează** are, lângă **Soare și umbre**, un buton de lumini al cărui meniu are o **Lumină punctuală** (un clic: luminează în toate direcțiile), un **Spot** (clic unde este, apoi punctul pe care îl luminează; în 3D al doilea clic ia înălțimea a ce apeși) și o **Lumină de suprafață** (un panou de 0,6 × 0,6 m cu fața în jos, un clic). Bara le dă **Înălțimea**, **Fluxul luminos** și **Temperatura de culoare** înainte de clic. **Îndreaptă lumina** îndreaptă una deja pusă: o alegi, apoi punctul pe care să-l lumineze. O astfel de lumină nu e un element MEP și nu se exportă în IFC: planurile o desenează ca simbol (un cerc cu un X, un cerc cu direcția lui, sau conturul panoului), în categoria **Lumini pentru randare** din Vizibilitate/Grafică, vederea 3D ca câteva linii, iar vederea în direct, randările și exporturile GLB o folosesc ca pe orice corp. Secțiunea ei **Corp de iluminat** are aceleași câmpuri, cu **Rotația** și **Înclinarea sub orizontală** (90°: drept în jos) în proprietăți; se mută, se rotește și se copiază ca orice element.
+
+![Un spot pus pentru randare, îndreptat spre o masă](shots/light-placed.webp)
+
+**O piesă care luminează.** Ca să lumineze doar becul unei lămpi importate, dă piesei un material care **Luminează**: pune **Nivel de selecție** pe **Piesă** (sau apasă pe lampă în 3D și apoi <kbd>Alt</kbd>+<kbd>↓</kbd>) și alege materialul în câmpul **Material** al piesei (**Proprie** îl readuce). Restul lămpii își păstrează materialul și se schimbă doar acea lampă, chiar dacă altele au același corp. În Gestionare → **Materiale**, **Cum luminează** spune cum dă lumina un material care luminează: **Jos** și **Sus** (implicit, dintr-un punct al piesei), **Lateral** (după rotația elementului), **De-a lungul feței** (încotro privesc fețele piesei, pentru un panou plat) sau **De pe toată suprafața**: lumenii se împart pe fețele piesei, așa că o randare arată chiar becul ca sursă, iar vederea în direct luminează din mijlocul lui. Un bec mic luminat de pe toată suprafața are nevoie de mai mult timp ca randarea să se curețe de grăunte decât un punct.
+
+**EULUMDAT.** Butonul de lângă **Distribuție** citește și fișierul **EULUMDAT** al unui producător (`.ldt`, formatul european): intensitățile, toate cele patru simetrii, lumenii și temperatura de culoare, pe care o setează.
+
 Pune o oră după apus în Vedere → **Soare și umbre** și vederea arată noaptea: cerul devine albastru închis, cu stele, soarele se stinge și expunerea se deschide, deci camerele sunt luminate de lămpile lor. Ziua, aceleași lămpi abia se văd lângă lumina zilei, cum e și în realitate.
 
 ![O sufragerie noaptea, luminată de două spoturi în tavan, un pendul și un spot pe colțul din fund](shots/lights-night.webp)
@@ -423,7 +433,13 @@ O tragere în 3D rotește întotdeauna vederea, chiar și când cursorul e pe un
 
 #### Manipulatorul
 
-**View → Gizmo** (și în **Preferences → Mouse**) pune un manipulator pe selecția din 3D, în mijlocul a ce e selectat. E un plus: grip-urile, Move și Rotate rămân cum sunt, și e oprit până îl pornești.
+Un manipulator stă pe selecția din 3D, în mijlocul a ce e selectat. E un plus: grip-urile, Move și Rotate rămân cum sunt. **Unde apare** alegi tu, în **View → Gizmo** (prima intrare, **Gizmo: next mode**, le parcurge; și în **Preferences → Mouse**), sau cu butonul **Gizmo** de lângă **Display** pe bara vederii 3D, care spune modul și trece la următorul la fiecare clic:
+
+- **În Studio** (implicit): pe fila Studio, când toate elementele selectate sunt solide Studio, și pe o muchie sau un colț ales.
+- **Mereu**: pe orice selecție din 3D.
+- **Oprit**: niciodată pe o selecție. **Move**, **Copy** și **Rotate** își arată totuși mânerele lor (mai jos).
+
+Un manipulator pornit înainte de această alegere rămâne **Mereu**; unul oprit se citește **În Studio**. **Gizmo: next mode** (View → Gizmo) nu are tastă implicită: dă-i una în **Keyboard shortcuts**.
 
 - **Săgețile roșie, verde și albastră** mută selecția pe X, Y sau Z; **pătratele** dintre două săgeți o mută în planul lor. Un colț, un mijloc sau o intersecție a modelului de lângă cursor dă punctul mutării, altfel pasul de prindere al grilei o rotunjește.
 - **Inelele** o rotesc. Inelul albastru (în jurul verticalei) rotește orice element, ca Rotate; inelele roșu și verde și **cuburile mici albe** care o scalează (pe o axă sau în toate direcțiile, cu cubul dintre săgețile roșie și verde) apar când toate elementele selectate sunt solide Studio: fiecare rotire sau scalare devine un pas al solidului (**Rotate**, **Scale**), în lista pașilor lui, refăcut când se schimbă schița. Ține <kbd>Shift</kbd> ca rotirea să meargă din 15 în 15° și scalarea din zecime în zecime.
@@ -433,6 +449,19 @@ O tragere în 3D rotește întotdeauna vederea, chiar și când cursorul e pe un
 - **World**, **Local** și **Plane** de sub manipulator îl orientează pe axele modelului, pe direcția primului element (linia unui perete, rotirea unui obiect) sau pe planul de lucru Studio când e unul activ (Sketch on face, un plan de referință).
 
 Fiecare tragere e un singur pas de undo.
+
+**Move, Copy și Rotate îl folosesc și ele.** Pornește **Move** (M), **Copy** (CO) sau **Rotate** (RO) în vederea 3D cu ceva selectat, și manipulatorul stă pe selecție doar cu mânerele comenzii, indiferent de mod: săgețile și pătratele pentru Move și Copy, inelele pentru Rotate (cele roșu și verde unde elementul se poate roti așa, ca mai sus). Promptul spune *Alege o săgeată, un plan sau un inel, sau tastează X, Y ori Z; sau dă clic pe un punct de bază*.
+
+- **Alege direcția:** dă clic pe o săgeată, un pătrat sau un inel; sau apasă <kbd>X</kbd>, <kbd>Y</kbd> ori <kbd>Z</kbd> ca să ții acea axă (<kbd>Shift</kbd>+<kbd>X</kbd>, <kbd>Y</kbd>, <kbd>Z</kbd> ține planul fără acea axă). Aceeași tastă încă o dată ține axa **Local** a manipulatorului, a treia oară dă drumul. Direcția ținută se desenează lungă și strălucitoare prin pivot, celelalte se estompează.
+- **Dă valoarea:** mișcă mouse-ul și selecția urmează direcția ținută, cu agățările modelului, iar un clic o face; sau tastează o distanță (`a, b` într-un plan, un unghi pentru un inel) și apasă <kbd>Enter</kbd>. Ține <kbd>Ctrl</kbd> la clic ca să rămână o copie. La **Copy**, `*5` sau `/5` tastat după o copie face un șir, ca întotdeauna.
+- Literele sunt ale manipulatorului doar cât căsuța și linia de comandă sunt goale, așa că un cuvânt pe care îl tastezi (precum **C** de la Copy în Move) sau o coordonată își păstrează literele.
+- Un clic pe un punct al modelului e, în schimb, punctul de bază al comenzii, exact ca înainte. Planurile, secțiunile și planșele nu au manipulator; comenzile lor rămân neschimbate.
+
+Fiecare e un singur pas de undo, iar **Adjust last operation** (Shift+F9) se deschide cu aceeași distanță sau același unghi.
+
+![Move ținut pe axa roșie: doar săgețile, axa ținută desenată lungă](shots/gizmo-3d-move-held.webp)
+
+![Rotate ținut pe inelul vertical](shots/gizmo-3d-rotate-held.webp)
 
 ![O scară mutată în 3D de colțul treptei de sus pe colțul plăcii](shots/model-3d-move.webp)
 

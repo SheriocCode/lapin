@@ -101,15 +101,26 @@ export interface Prefs {
   clickOutAccepts: boolean;
   /** A double click on an element opens its edit mode (forum topic 383, decision 1167): a floor's sketch, a roof's configurator…; off: only a group, a view and a dimension open as before. */
   doubleClickEdits: boolean;
+  /**
+   * A click on a permanent dimension's value asks for it (forum topic 404, post 8; decision 4947), the selection kept: with an
+   * element selected at one end of the segment, that element moves and the other end stays. Off: a double click, as before.
+   */
+  dimensionValueClick: boolean;
   /** Properties unfolds when something is selected or a tool with settings starts (report 185, decision 1272); off: it stays as the user left it. */
   openPropsOnSelect: boolean;
   /**
    * Where temporary dimensions in plan measure from and to (decision 733, the old Lapin's "Wall dimension snap"): core faces,
    * faces (finish), axis / centre, the centre of the core (decision 738), or the reference line (a wall's kept line, else its
    * axis, to the other's near face: as before).
-   * For walls, columns and beams, selected or being drawn; a dimension's dot still cycles that one dimension.
+   * For walls, columns and beams, selected or being drawn; a dimension's dot still cycles that one dimension. The reference line
+   * by default (GitHub #379, decision 4944; the faces of core before).
    */
   tempDimRef: DimRef;
+  /**
+   * Whether the user chose `tempDimRef` (Preferences, Annotate → Temporary dimensions…, a dot's "make this the default"): kept
+   * preferences that still hold the old default, the faces of core, unchosen, take the reference line.
+   */
+  tempDimRefChosen: boolean;
   /**
    * Where a door's, a window's or an opening's temporary dimensions measure from (decision 738, the Temporary Dimension
    * Properties' "Doors and windows"): its edges (openings) or its centre (centrelines); a dot still switches one dimension.
@@ -283,8 +294,10 @@ export const DEFAULT_PREFS: Prefs = {
   openingAlong: { from: 'start', point: 'centre' },
   clickOutAccepts: false,
   doubleClickEdits: true,
+  dimensionValueClick: true,
   openPropsOnSelect: true,
-  tempDimRef: 'core',
+  tempDimRef: 'reference',
+  tempDimRefChosen: false,
   tempDimOpeningRef: 'openings',
   nudgeStep: 0,
   snapDivisions: [3, 4],
@@ -374,8 +387,9 @@ export function readPrefs(stored: unknown): Prefs {
     recordConstraintsDraft: o.recordConstraintsDraft === true,
     clickOutAccepts: o.clickOutAccepts === true,
     doubleClickEdits: o.doubleClickEdits !== false,
+    dimensionValueClick: o.dimensionValueClick !== false,
     openPropsOnSelect: o.openPropsOnSelect !== false,
-    tempDimRef: pick(o.tempDimRef, DIM_REFS, d.tempDimRef),
+    ...tempDimRefOf(o),
     tempDimOpeningRef: pick(o.tempDimOpeningRef, OPENING_DIM_REFS, d.tempDimOpeningRef),
     nudgeStep: typeof o.nudgeStep === 'number' && Number.isFinite(o.nudgeStep) && o.nudgeStep > 0 ? Math.min(1, Math.max(0.001, o.nudgeStep)) : 0,
     snapDivisions: divisionsOf(o.snapDivisions) ?? d.snapDivisions,
@@ -427,6 +441,17 @@ export function readPrefs(stored: unknown): Prefs {
   };
 }
 
+/**
+ * The temporary dimensions' reference and whether the user chose it (GitHub #379, decision 4944). Kept with the flag: as kept,
+ * the default when not chosen. Kept before the flag existed, when the faces of core were the default: any other reference was
+ * the user's choice, the faces of core the default they never changed, now the reference line.
+ */
+function tempDimRefOf(o: Partial<Record<keyof Prefs, unknown>>): Pick<Prefs, 'tempDimRef' | 'tempDimRefChosen'> {
+  const kept = DIM_REFS.includes(o.tempDimRef as DimRef) ? (o.tempDimRef as DimRef) : null;
+  const chosen = 'tempDimRefChosen' in o ? o.tempDimRefChosen === true && kept != null : kept != null && kept !== 'core';
+  return { tempDimRef: chosen && kept ? kept : DEFAULT_PREFS.tempDimRef, tempDimRefChosen: chosen };
+}
+
 /** A palette's kept position: two finite numbers, else none. */
 function palettePos(v: unknown): { x: number; y: number } | null {
   const p = v as { x?: unknown; y?: unknown } | null;
@@ -447,7 +472,8 @@ export function setPrefs(patch: Partial<Prefs>): void {
   // A Flow extra switched is the user's choice from then on.
   const chosen = FLOW_EXTRAS.some((k) => k in patch) ? { flowChosen: true } : {};
   const devChosen = 'developerExtras' in patch ? { developerChosen: true } : {};
-  usePrefs.setState(readPrefs({ ...usePrefs.getState(), ...patch, ...lastLight, ...chosen, ...devChosen }));
+  const dimChosen = 'tempDimRef' in patch && !('tempDimRefChosen' in patch) ? { tempDimRefChosen: true } : {};
+  usePrefs.setState(readPrefs({ ...usePrefs.getState(), ...patch, ...lastLight, ...chosen, ...devChosen, ...dimChosen }));
   try { localStorage.setItem(KEY, JSON.stringify(usePrefs.getState())); } catch { /* kept for this session */ }
 }
 

@@ -7,7 +7,8 @@
  *   bottom:  bl · bc · br: stacks that grow upward from the view's bottom edge (above the command line, whatever its height)
  *
  * `<Docked at="br" order={2}>` puts its children into that stack: a smaller `order` stands nearer the edge the stack grows from.
- * `low` marks what may give way when a stack would take over the view's middle (it hides, and returns when there is room); `whenSqueezed`
+ * `medium={{ at: 'bl', order: 0 }}` moves it to another stack in a view 900 px wide or less (the live bar stands at the foot in bl, the zoom buttons on its
+ * row when they fit; the tool's prompt in bc on a row over them; clear of the plan's middle and of the key plan). `low` marks what may give way when a stack would take over the view's middle (it hides, and returns when there is room); `whenSqueezed`
  * is what stands in its place then (a card's pill).
  * What the user can drag (the floating command line, the panels) keeps its own freedom; only its default place comes from a dock.
  */
@@ -22,7 +23,17 @@ export type DockSlot = 'tf' | 'tl' | 'tb' | 'tc' | 'tr' | 'bl' | 'bc' | 'br';
 export const DOCK_SLOTS: readonly DockSlot[] = ['tf', 'tl', 'tb', 'tc', 'tr', 'bl', 'bc', 'br'];
 
 type Hosts = Partial<Record<DockSlot, HTMLElement>>;
-const useDocks = create<{ hosts: Record<number, Hosts>; mounted: boolean }>(() => ({ hosts: {}, mounted: false }));
+const useDocks = create<{ hosts: Record<number, Hosts>; mounted: boolean; medium: Record<number, boolean> }>(() => ({ hosts: {}, mounted: false, medium: {} }));
+
+/** The width (px) at and under which a view is "medium" (theme.css's `@container (max-width: 900px)`): what is marked `medium` moves to its other dock. */
+export const MEDIUM_MAX = 900;
+/** Whether a view whose dock area is this wide (content box, px) is medium or narrower. */
+export const isMedium = (contentWidth: number): boolean => contentWidth <= MEDIUM_MAX;
+
+function setMedium(pane: number, on: boolean) {
+  if (!!useDocks.getState().medium[pane] === on) return;
+  useDocks.setState((s) => ({ medium: { ...s.medium, [pane]: on } }));
+}
 
 function setHost(pane: number, at: DockSlot, el: HTMLElement | null) {
   const cur = useDocks.getState().hosts[pane]?.[at] ?? null;
@@ -57,6 +68,7 @@ function DockStack({ at }: { at: DockSlot }) {
 /** The stacks of one pane's view area; rendered once in it, empty stacks take no room and no pointer. */
 export function OverlayDocks() {
   const root = useRef<HTMLDivElement>(null);
+  const pane = useContext(PaneContext);
   // A stack that would pass its share of the view's height is squeezed: its `low` slots hide (and what is marked `whenSqueezed` shows in
   // their place) until it fits again. Measured with the squeeze off, in one frame, so nothing flickers.
   useEffect(() => {
@@ -78,14 +90,15 @@ export function OverlayDocks() {
       if (top) check(top, 0.5);
       for (const dock of el.querySelectorAll<HTMLElement>('.odock-bl,.odock-bc,.odock-br')) check(dock, SQUEEZE_AT);
     };
-    const queue = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    const width = () => { const cs = getComputedStyle(el); return el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0); };
+    const queue = () => { const w = width(); if (w > 0) setMedium(pane, isMedium(w)); if (!raf) raf = requestAnimationFrame(measure); };
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(queue);
     ro?.observe(area);
     const mo = new MutationObserver((records) => { if (records.some((r) => r.type === 'childList' || r.target !== el)) queue(); });
     mo.observe(el, { childList: true, subtree: true });
     queue();
-    return () => { ro?.disconnect(); mo.disconnect(); if (raf) cancelAnimationFrame(raf); };
-  }, []);
+    return () => { ro?.disconnect(); mo.disconnect(); if (raf) cancelAnimationFrame(raf); setMedium(pane, false); };
+  }, [pane]);
   return (
     <div ref={root} className="odocks" data-testid="overlay-docks">
       <DockStack at="tf" />
@@ -108,12 +121,14 @@ export function OverlayDocks() {
  * Puts its children into a dock of the pane (the pane it is in, the active one outside the panes). With no docks on the screen at all
  * (a part shown alone in a test) the children stand where they are, unwrapped.
  */
-export function Docked({ at, order = 50, low = false, whenSqueezed = false, off = false, id, children }: { at: DockSlot; order?: number; low?: boolean; whenSqueezed?: boolean; off?: boolean; id?: string; children: ReactNode }) {
+export function Docked({ at, order = 50, low = false, whenSqueezed = false, off = false, medium, id, children }: { at: DockSlot; order?: number; low?: boolean; whenSqueezed?: boolean; off?: boolean; medium?: { at: DockSlot; order?: number }; id?: string; children: ReactNode }) {
   const paneIndex = useContext(PaneContext);
   const inPane = useContext(InPaneContext);
   const active = useUi((s) => s.pane);
   const hosts = useDocks((s) => s.hosts);
   const mounted = useDocks((s) => s.mounted);
+  const isMid = useDocks((s) => !!s.medium[inPane ? paneIndex : active]);
+  if (medium && isMid) { at = medium.at; if (medium.order != null) order = medium.order; }
   if (off) return <>{children}</>;
   if (!mounted && (typeof document === 'undefined' || !document.querySelector('.odocks'))) return <>{children}</>;
   // Outside any pane the active one's dock; a pane whose docks are not there yet (the first commit) shows nothing for that moment.

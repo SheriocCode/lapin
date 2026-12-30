@@ -25,7 +25,7 @@ import { viewSheetItems } from '../shell/browserFind';
 import type { CapItem, NodeDto, RenderItem, SharedMesh } from '../engine/protocol';
 import { activeStorey, engine, engineInBrowser, execute, query, useSession } from '../engine/session';
 import { num, storeys as storeysOf } from '../engine/model';
-import { chipText, cutZ, settingOf } from './storeys3d';
+import { chipText, cutZ, settingOf, view3dProps } from './storeys3d';
 import { ALIGN3D_TOOL } from './cad/align3dModel';
 import { ALIGN_PLANE_LOOK, alignWallOffer, type WallPlane } from './cad/align3dLines';
 import { showAllStoreys3d } from './storeys3dActions';
@@ -45,7 +45,9 @@ import { findTool, overlays3d, subSelectionTag } from '../platform/modules';
 import { pickGhostGesture, setPickHover } from './pickGhost';
 import type { FaceHit, Vec2 } from '../platform/module';
 import { completeTool } from './tools';
-import { boxUv, boxUvSized, hasRelief, imageGrainUp, imageOf, imageTexture, orthophotos, orthoTexture, orthoUv, pictureOf, pictureUv, reliefOf, sizeOf, splitByFace, surfaceMaps, textureFor, textureOf, tileOf, whenImagesLoad, withRelief, type Face, type TextureKind } from './textures';
+import { boxUv, boxUvSized, hasRelief, imageGrainUp, imageOf, imageTexture, imageTextures, orthophotos, orthoTexture, orthoUv, pictureOf, pictureUv, reliefOf, sizeOf, splitByFace, surfaceMaps, textureFor, textureOf, tileOf, whenImagesLoad, withRelief, type Face, type TextureKind } from './textures';
+import { photoOf, photoTexturesOn } from './photoTextures';
+import { disableHd, enableHd, useTextureFetch } from './textureHd';
 import { edgesShown, lookOf } from './look';
 import { xrayLooks } from './xray';
 import { glassThrough, reflections, setRoomShare, standardMaterial, viewReflections } from './materialLook';
@@ -55,7 +57,7 @@ import { useDiagramSettings } from './diagramProject';
 import { memoryRatio, useGraphicsMemory } from './graphicsMemory';
 import { detailedVegetation, nightOf, Realism, skyLightShare, sunColour, useCameraLook, useLiveLight, useRenderProfile, whiteBalanceKelvin } from './render3d';
 import { skySettingsOf } from './skyScene';
-import { buildTraceScene, exposureFactor, resolutionOf, TraceMaterials, type TraceInput } from './pathTrace';
+import { buildTraceScene, exposureFactor, resolutionOf, surfaceGlow, TraceMaterials, type TraceInput } from './pathTrace';
 import { encodePng, extensionOf, jpegComment, mimeOf, withJpegComment, type StillMeta } from './stillImage';
 import type { Shot } from './cameraPath';
 import { fitSize, planTiles, stitch, TILE_MARGIN, TILE_SIDE, to16, viewOffsetOf } from './stillTiles';
@@ -63,7 +65,7 @@ import { stillFileName } from './renderQueue';
 import type { PathTraceView, TraceLook, TraceSky } from './pathTraceView';
 import { finished, progressOf, readout, setRenderSettings, setRendering, toggleRendering, useRenderApi, useRenderMode, useRenderSettings, type StillJob, type StillResult } from './renderMode';
 import { projectTitle, saveFile } from '../engine/files';
-import { fixtureGlow, kelvinRgb, LightRig, useLightBudget, whiteBalanceGains, type LightProfileDto, type LightSourceDto } from './lights3d';
+import { fixtureGlow, kelvinRgb, LightRig, liveSources, useLightBudget, whiteBalanceGains, type LightProfileDto, type LightSourceDto } from './lights3d';
 import { onVoxels, placeProbes, probeBudget, weakGpu, type Vec3 as ProbeVec3 } from './probes';
 import { cacheUniformArrays } from './uniformArrays';
 import { cameraOnlyRefit, cascadedSun, fitKey, cascadeMode, sunCascadeFit, type CascadeMode, type NestedSunShadow } from './sunCascades';
@@ -99,6 +101,7 @@ import { useFaceSketch } from './faceSketch';
 import { useAxisDrag } from './axisDrag';
 import { SectionBox3D } from './SectionBox3D';
 import { captureCamera, changed3d, key3d, recall3d, remember3d, restoreCamera } from './viewState3d';
+import { DEFAULT_FOV, lensKey, poseKey, poseOfStored, type StoredCamera } from './storedCamera';
 import { RefPlanes3D, useRefPlaneDrag } from './RefPlanes3D';
 import { Location3D } from './Location3D';
 import { coreBounds, type Bounds } from './zoom';
@@ -201,7 +204,26 @@ function groundGrid(theme: keyof typeof GRID, z: number, step = 1, ucs: { x: num
 }
 
 /** A surface's meshes in its material (its own image, or its texture tinted by its colour, per face when they differ) added to `group`. */
+/**
+ * A part's faces in its material (addSurfaceIn), each mesh told the material's id (`userData.materialId`), so the path tracer finds
+ * the faces of a material that shines from its whole surface (pathTrace.ts surfaceGlow, forum topic 660). Only a glowing material's
+ * THREE material is told too: a material's userData is part of the merge key (merged3d.ts materialKey), and would split the batches.
+ */
 function addSurface(group: THREE.Group, nodeId: string, positions: Float32Array, normals: Float32Array, indices: Int32Array, color: string, material?: string | null, grain?: ArrayLike<number> | null, shared = false, uv?: Float32Array | null) {
+  const before = group.children.length;
+  addSurfaceIn(group, nodeId, positions, normals, indices, color, material, grain, shared, uv);
+  if (!material) return;
+  // Every mesh knows its material (not part of the merge key); a glowing material's own material too, for the instanced copies,
+  // whose meshes the tracer draws from the batch.
+  const light = useSession.getState().nodes.get(material)?.props.light as { emit?: string } | undefined;
+  for (let i = before; i < group.children.length; i++) {
+    const mesh = group.children[i] as THREE.Mesh;
+    mesh.userData.materialId = material;
+    if (light?.emit === 'surface' && mesh.material && !Array.isArray(mesh.material)) mesh.material.userData.materialId = material;
+  }
+}
+
+function addSurfaceIn(group: THREE.Group, nodeId: string, positions: Float32Array, normals: Float32Array, indices: Int32Array, color: string, material?: string | null, grain?: ArrayLike<number> | null, shared = false, uv?: Float32Array | null) {
   // A copy's geometries (decision 2407) are its mesh's, made once and shared by every copy (copies3d.ts); an element's own, its own.
   const geometryFor = (key: string, make: () => THREE.BufferGeometry) => (shared ? sharedGeometry(positions, `${key}|${indices.length}|${grain ? Array.from(grain).join(',') : ''}${uv ? '|uv' : ''}`, make) : make());
   const nodes = useSession.getState().nodes;
@@ -263,10 +285,12 @@ function addSurface(group: THREE.Group, nodeId: string, positions: Float32Array,
       }
       // How it renders (report #76): rough or glossy, metal, see-through, glowing; its texture's size and turn.
       const lk = lookOf(mat);
-      // The material's own image: on every face, untinted, at its size in metres.
-      const own = imageOf(mat, nodes);
+      // The material's own image: on every face, untinted, at its size in metres. Without one, a photographed texture set (forum
+      // topic 660, decision 5083: the project's default for its kind, or a set it names), laid on as an own image, tinted to its colour.
+      const photo = photoOf(mat, nodes);
+      const own = imageOf(mat, nodes) ?? photo?.own ?? null;
       // Its relief (a normal map, a bump map), on the faces' coordinates as its own image lies.
-      const relief = reliefOf(mat, nodes);
+      const relief = photo ? photo.relief : reliefOf(mat, nodes);
       const relieved = hasRelief(relief);
       if (own) {
         const up = imageGrainUp(mat);
@@ -279,7 +303,7 @@ function addSurface(group: THREE.Group, nodeId: string, positions: Float32Array,
           boxUvSized(g, own.width, own.height, lk.textureRotation, grain, up, uv);
           return g;
         });
-        const mesh = new THREE.Mesh(g, withRelief(standardMaterial(0xffffff, imageTexture(own), lk), relief, lk.normalStrength, lk.bumpStrength, undefined, lk.aoStrength));
+        const mesh = new THREE.Mesh(g, withRelief(standardMaterial(photo?.tint ?? 0xffffff, imageTexture(own), lk), relief, lk.normalStrength, lk.bumpStrength, undefined, lk.aoStrength));
         mesh.userData.nodeId = nodeId;
         mesh.castShadow = mesh.receiveShadow = true;
         group.add(mesh);
@@ -1102,7 +1126,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         if (n !== lightsAsked) return;
         glowFixtures(false);
         lightSources = list;
-        rig.setProfile(useRenderProfile.getState().profile, list, lightProfiles);
+        rig.setProfile(useRenderProfile.getState().profile, liveSources(list), lightProfiles);
         rig.markDirty();
         probes.stale();
         roomLight.stale();
@@ -1214,6 +1238,19 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         if (twoPoint === on) return;
         twoPoint = on;
         if (on) level(); else clearTwoPoint(persp, controls.target);
+        publish();
+        invalidate.current();
+      },
+      setFov: (deg) => {
+        const fov = Math.max(5, Math.min(120, Number.isFinite(deg) ? deg : 45));
+        // A walk owns a temporary lens. Apply edits to the one it will restore.
+        if (walk) { walk.lens.fov = fov; return; }
+        if (Math.abs(persp.fov - fov) < 1e-9) return;
+        const p = pose();
+        persp.fov = fov;
+        persp.updateProjectionMatrix();
+        if (cam === orthoCam) orthoFrustum(p.distance);
+        level();
         publish();
         invalidate.current();
       },
@@ -1695,7 +1732,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       if (!rig.active) return;
       const shown = lightSources.filter((x) => items.current.get(x.id)?.object.visible !== false);
       for (const x of shown) items.current.get(x.id)?.object.traverse((o) => { if (o.castShadow) o.castShadow = false; });
-      const c = rig.update(shown, lightProfiles, [cam.position.x, cam.position.y, cam.position.z], [controls.target.x, controls.target.y, controls.target.z]);
+      const c = rig.update(liveSources(shown), lightProfiles, [cam.position.x, cam.position.y, cam.position.z], [controls.target.x, controls.target.y, controls.target.z]);
       if (c.shadowed > 0) shadowsStale = true;
       roomLight.boxes(rig.pooled());
       const b = useLightBudget.getState();
@@ -1731,6 +1768,8 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         instances: [...layer.traceInstances(useLooks.getState().looks), ...veg.traceInstances()],
         planes: renderer.clippingPlanes,
         lights: lightSources.filter((x) => items.current.get(x.id)?.object.visible !== false),
+        // The materials shining from their whole surface (forum topic 660): their faces emit.
+        glow: surfaceGlow(lightSources.filter((x) => items.current.get(x.id)?.object.visible !== false)),
         profiles: lightProfiles,
         ground: terrain ? null : spec.ground ? { z: 0, material: meadow } : { z: elevationRef.current, material: plainGround },
       };
@@ -1777,6 +1816,16 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       if (host.current) { host.current.dataset.traceTriangles = String(stats.triangles); host.current.dataset.traceBvhMs = String(Math.round(bvh)); }
     };
     traceDirty.current = () => { if (useRenderMode.getState().on) { traceDirtyAt = performance.now(); invalidate.current(); } };
+    // The texture library's higher resolution while the render is on (forum topic 660, decision 5084): fetched or taken from the
+    // cache and swapped into the shown textures, the picture made again once they are in; the shipped ones back when it stops.
+    let hdOn = false;
+    let hdPending: Promise<number> | null = null;
+    const unhd = useRenderMode.subscribe((m) => {
+      if (m.on === hdOn) return;
+      hdOn = m.on;
+      if (m.on) hdPending = enableHd(imageTextures(), useSession.getState().nodes).then((n) => { if (n && hdOn) { traceKey = ''; traceDirtyAt = performance.now(); invalidate.current(); } return n; });
+      else { hdPending = null; if (disableHd()) invalidate.current(); }
+    });
     /** One frame of the render mode; false when the live view is to be drawn instead (moving, building, before the first sample). */
     const traceFrame = (): boolean => {
       const mode = useRenderMode.getState();
@@ -1837,6 +1886,9 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
       // A camera of its own (a panorama's face, a frame of a video) and its own sun.
       const shotCam = job.shot ? cameraOf(job.shot, job.width / job.height) : null;
       if (job.sun !== undefined) setSunlight({ dir: job.sun });
+      // The texture library's higher resolution in before the picture (decision 5084): waited for once, a while at most, then the
+      // shipped maps; the scene is built again with them.
+      if (hdPending) { const n = await hdPending; hdPending = null; if (n) job = { ...job, same: false }; }
       if (job.same && tracer && tracerScene && !tracer.compiling) {
         // Only the camera and the sun changed since the last picture: the model is not built again, the sky is laid out anew.
         traceDirtyAt = 0;
@@ -3310,6 +3362,8 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     return () => {
       unsunlight();
       unskyscene();
+      unhd();
+      disableHd();
       unprofile(); unhidden();
       unfit();
       unmemory();
@@ -3516,8 +3570,12 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   const render = useSession((st) => st.render);
   const lightBudget = useLightBudget();
   const renderMode = useRenderMode();
+  const texturesFetching = useTextureFetch((st) => st.fetching);
   const renderProfile = useRenderProfile((st) => st.profile);
   const diagram = useDiagramSettings();
+  // Whether the project shows photographed textures (forum topic 660, decision 5083).
+  const photos = useSession((st) => photoTexturesOn(st.nodes));
+  const lastPhotos = useRef<boolean | undefined>(undefined);
   const meshes = useSession((st) => st.meshes);
 
   // The reference planes (docs/plan-studio-thick.md): a translucent quad each, as large as the model on it, with its name;
@@ -3546,18 +3604,43 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
   // A saved 3D view opened: its camera (where it looks from, perspective or orthographic).
   const view3dId = usePaneField('view3dId');
   keyRef.current = key3d(view3dId);
+  // The view's camera as the project keeps it (a saved view's whole, {3D}'s lens alone; decision 5040): a change while the view is
+  // in front (Properties, a camera's grips in a plan beside it, an undo) moves the 3D view, only the part that changed (a new field
+  // of view keeps the orbit).
+  const storedCamera = useSession((st) => JSON.stringify((view3dId && view3dId !== '3d' ? st.nodes.get(view3dId)?.props.camera : view3dProps(st.nodes, '3d')?.camera) ?? null));
+  const lastCamera = useRef<{ view: string | null; camera: string } | null>(null);
+  // What the session kept for this view before the viewport came (read at its first render): once mounted, the viewport's own
+  // first frames are remembered too, and would pass for a kept camera before the stored one is applied.
+  const keptOnMount = useRef<ReturnType<typeof recall3d> | null>(null);
+  if (lastCamera.current === null && keptOnMount.current === null) keptOnMount.current = recall3d(key3d(view3dId)) ?? {};
+  // The camera's api comes once the view is set up (it may be after this effect first runs): the stored camera waits for it.
+  const cameraApi = useCamera((c) => c.api);
   useEffect(() => {
-    if (!view3dId) return;
-    // What this view had in this session (the viewport was away, or another 3D view was in front) comes before the saved camera.
-    const mine = recall3d(key3d(view3dId));
-    if (mine?.pose) { restoreCamera(useCamera.getState().api, mine); return; }
-    const cam = useSession.getState().nodes.get(view3dId)?.props.camera as { azimuth?: number; pitch?: number; distance?: number; target?: number[]; ortho?: boolean; twoPoint?: boolean } | undefined;
-    const api = useCamera.getState().api;
-    if (!cam || !api) return;
+    const api = cameraApi;
+    if (!api) return;
+    const before = lastCamera.current;
+    lastCamera.current = { view: view3dId ?? null, camera: storedCamera };
+    const cam = JSON.parse(storedCamera) as StoredCamera | null;
+    if (before && before.view === (view3dId ?? null)) {
+      if (before.camera === storedCamera || !cam) return;
+      const was = JSON.parse(before.camera) as StoredCamera | null;
+      if (lensKey(was) !== lensKey(cam)) { api.setFov?.(cam.fov ?? DEFAULT_FOV); api.setOrtho(Boolean(cam.ortho)); api.setTwoPoint?.(Boolean(cam.twoPoint)); }
+      const pose = poseOfStored(cam);
+      if (pose && poseKey(was) !== poseKey(cam)) api.orbitTo(pose, false);
+      return;
+    }
+    // Opened: its field of view; then what this view had in this session (the viewport was away, or another 3D view was in front) before the saved camera.
+    // Read before publishing lens changes: the camera subscription remembers them under the new view key.
+    const k = before ? recall3d(key3d(view3dId)) : keptOnMount.current ?? undefined;
+    if (k?.pose) { restoreCamera(api, k); return; }
+    api.setFov?.(cam?.fov ?? DEFAULT_FOV);
+    if (!view3dId || view3dId === '3d') { if (cam) { api.setOrtho(Boolean(cam.ortho)); api.setTwoPoint?.(Boolean(cam.twoPoint)); } return; }
+    const pose = poseOfStored(cam);
+    if (!cam || !pose) return;
     api.setOrtho(Boolean(cam.ortho));
     api.setTwoPoint?.(Boolean(cam.twoPoint));
-    api.orbitTo({ azimuth: cam.azimuth ?? 0, pitch: cam.pitch ?? -0.5, distance: cam.distance ?? 30, target: { x: cam.target?.[0] ?? 0, y: cam.target?.[1] ?? 0, z: cam.target?.[2] ?? 0 } }, false);
-  }, [view3dId]);
+    api.orbitTo(pose, false);
+  }, [view3dId, storedCamera, cameraApi]);
 
   // A saved 3D view's section box: shown when the view opens, and again when an undo brings it back; {3D} starts without one.
   const keptBox = useSession((st) => (view3dId && view3dId !== '3d' ? JSON.stringify(st.nodes.get(view3dId)?.props.sectionBox ?? null) : 'none'));
@@ -3644,7 +3727,16 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     const s = scene.current;
     if (!s) return;
     const live = items.current;
-    const deps: unknown[] = [render, meshes, layers, expansion, looks, visualStyle, walking, capsShown, drafts3d, fineBodies.on, fineBodies.version, selColour, renderProfile, diagram, vegOn, vegVersion];
+    const deps: unknown[] = [render, meshes, layers, expansion, looks, visualStyle, walking, capsShown, drafts3d, fineBodies.on, fineBodies.version, selColour, renderProfile, diagram, vegOn, vegVersion, photos];
+    // The project's photographed textures turned on or off (decision 5083): every element's faces made again.
+    if (lastPhotos.current !== photos) {
+      if (lastPhotos.current !== undefined) {
+        for (const entry of live.values()) { s.remove(entry.object); dispose(entry.object); }
+        live.clear();
+        instances.current?.remake();
+      }
+      lastPhotos.current = photos;
+    }
     const last = lastStyle.current;
     // The selection changed and nothing else (docs/plan-performance.md, S1.8): only the elements it took or let go lit again, their
     // looks, styles and visibility as the last pass left them (a highlight is the emissive, a look the colour and opacity: apart).
@@ -3758,7 +3850,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
     traceDirty.current();
     invalidate.current();
     lastStyle.current = { deps, shown, selected, seen };
-  }, [render, meshes, layers, selected, expansion, looks, visualStyle, walking, capsShown, drafts3d, fineBodies.on, fineBodies.version, selColour, renderProfile, diagram, vegOn, vegVersion, cuttersShown]);
+  }, [render, meshes, layers, selected, expansion, looks, visualStyle, walking, capsShown, drafts3d, fineBodies.on, fineBodies.version, selColour, renderProfile, diagram, vegOn, vegVersion, cuttersShown, photos]);
   // The joints the seams took away (GitHub #263, decision 3916): drawn again where every neighbour that took one is hidden (a
   // storey left out, a look, the cut taking it away wholly), so a wall over a hidden storey has its bottom edge, as the drawings.
   // One small line set of their own, worked out when the elements, their looks or the cut change: the merged batches stay as they are.
@@ -4056,6 +4148,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
                 : renderMode.phase === 'still' && renderMode.still ? `Image ${renderMode.still.width} × ${renderMode.still.height}: ${Math.round(renderMode.still.progress * 100)} %`
                 : renderMode.phase === 'denoising' ? 'Denoising…' : readout(renderMode.samples, renderMode.seconds)}</span>
               {renderMode.pickingFocus && <span className="mode-hint">Click what should be in focus</span>}
+              {texturesFetching > 0 && <span className="mode-hint" data-testid="render-textures-fetching" title="The texture sets' full resolution, from Lapin's library: the render goes on with the shipped ones and takes them as they come (kept on this computer for the next time)">Fetching higher-resolution textures…</span>}
               {renderMode.phase === 'still'
                 ? <button type="button" onClick={() => useRenderApi.getState().api?.cancel()} title="Stop the image">Stop</button>
                 : <button type="button" onClick={() => useUi.setState({ dialog: 'render' })} title="Resolution, samples, denoising, depth of field, exposure; save the image">Settings…</button>}

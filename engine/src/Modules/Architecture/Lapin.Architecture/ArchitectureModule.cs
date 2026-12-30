@@ -210,6 +210,8 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
         // A roof cut-out's back wall kept with it (decision 1155).
         r.Service<ICommandFollowUp>(new RoofCutouts.BackWalls());
         r.Service<IStoreyLevels>(new Levels());
+        // A level moved that would leave a wall no height is refused (forum topic 404, decision 4983).
+        r.Service<ILevelHeights>(new WallLevelHeights());
         r.Service<IStoreyCopy>(new StoreyCopies());
         r.Service<IElementFaces>(new ArchitectureFaces());
         r.Service<IElementParts>(new ArchitectureParts());
@@ -923,6 +925,8 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
             new("number", "Number", "text"),
             new("function", "Function", "text"),
             new("department", "Department", "text"),
+            // Whether it counts in the building summary's usable area (decision 5011): yes, no; absent, by its function.
+            new(BuildingSummary.UsableKey, "Usable", "choice", Choices: BuildingSummary.UsableChoices),
             new("finishFloor", "Floor finish", "text"),
             new("height", "Height", "length", Min: 0.1),
             new("baseOffset", "Base offset", "length"),
@@ -944,6 +948,8 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
         ColorSchemes.Register(r);
         // Area plans (forum topic 385, decision 1192): area schemes, areas of their own, area plans, legends and schedules.
         AreaPlans.Register(r);
+        // The building summary (forum topic 200, decision 5011): the building's figures, derived, as a schedule, a panel and IFC.
+        BuildingSummary.Register(r);
         // Plan regions from rooms (docs/plan-plan-regions.md R2, decision 1661): the rooms' outline pushed out to the walls round them.
         PlanRegionRooms.Register(r);
         // Space layout (docs/plan-space-layout.md, decisions 3581–3591): a house from cuts and blocks on the axes, read and built.
@@ -1674,6 +1680,14 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
                 WallTopWrap.Set(attrs, a["wrapTop"]);
                 ctx.Replace(type = type.With(attrs: attrs));
             }
+            // topShape, bottomShape (GitHub #381, decision 4993): its walls' free top and bottom wrapped or returned ({shape, face?, layers?, free?}).
+            foreach (var (key, top) in new[] { ("topShape", true), ("bottomShape", false) })
+                if (a[key] is not null)
+                {
+                    var attrs = type.CloneAttrs();
+                    WallEdgeShapes.Set(attrs, top, WallEdgeShapes.Normalize(a[key], !top));
+                    ctx.Replace(type = type.With(attrs: attrs));
+                }
             // endShape (forum topic 396, decision 1280): the shape of its walls' free ends ({shape, …}: WallEndShapes).
             if (a["endShape"] is not null)
             {
@@ -1730,6 +1744,15 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
                 WallTopWrap.Set(attrs, a["wrapTop"]);
                 ctx.Replace(current.With(attrs: attrs));
             }
+            // topShape, bottomShape (GitHub #381, decision 4993): null clears each (the top as wrapTop says, the bottom straight).
+            foreach (var (key, top) in new[] { ("topShape", true), ("bottomShape", false) })
+                if (a.ContainsKey(key))
+                {
+                    var current = ctx.Model.Get(type.Id)!;
+                    var attrs = current.CloneAttrs();
+                    WallEdgeShapes.Set(attrs, top, WallEdgeShapes.Normalize(a[key], !top));
+                    ctx.Replace(current.With(attrs: attrs));
+                }
             // endShape (forum topic 396, decision 1280): its walls' free ends; null clears it (straight, or as wrapEnds says).
             if (a.ContainsKey("endShape"))
             {
@@ -1962,6 +1985,9 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
             if (a.ContainsKey("wrapEnds")) WallEndWraps.Set(attrs, a["wrapEnds"]);
             // Its own wrap at the top (forum topic 426, decision 1831; null: its type's again).
             if (a.ContainsKey("wrapTop")) WallTopWrap.Set(attrs, a["wrapTop"]);
+            // Its own top and bottom shapes (GitHub #381, decision 4993; null: its type's again, a top's own wrapTop cleared with it).
+            if (a.ContainsKey("topShape")) WallEdgeShapes.Set(attrs, true, WallEdgeShapes.Normalize(a["topShape"], false));
+            if (a.ContainsKey("bottomShape")) WallEdgeShapes.Set(attrs, false, WallEdgeShapes.Normalize(a["bottomShape"], true));
             // Its own end shapes (forum topic 396; {start?, end?}, a null end: its type's again).
             if (a[WallEndShapes.Key] is JsonObject shapes)
                 foreach (var (which, shape) in shapes.ToList())
@@ -1981,6 +2007,8 @@ public sealed class ArchitectureModule : ILapinModule, IViewAnnotations
                     auto: a["autoJoin"] is not JsonValue aj || !aj.TryGetValue<bool>(out var autoJoin) || autoJoin);
             // Now above or below a wall it is joined to (its height or base changed; or joined so by an older build): that join goes.
             else Joins.DropStacked(ctx, Paths(ctx), wall.Id, levelsBefore);
+            // Its curve changed: an in-line join that is a corner now says so, and the other way (in-app report #393).
+            if (Math.Abs(rise - (wall.NumOrNull(PathCurve.Key) ?? 0)) > 1e-12) Joins.RefreshKinds(ctx, Paths(ctx), wall.Id);
             Openings.KeepPlaces(ctx, places);
             Openings.KeepFromEnds(ctx, drawn);
             return null;

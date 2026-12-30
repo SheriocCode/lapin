@@ -274,7 +274,9 @@ public static class Parts
         // What its cutter bodies take by default (decision 1233): a word of the bodies' names, their elements', materials' or classes.
         if (((string?)o[Cutters.FilterKey])?.Trim() is { Length: > 0 } word) def[Cutters.FilterKey] = word;
         // Built with its defaults: every corner, depth and condition reads, and something is made.
-        if (AllBodies(def, Values(def, null)).Count == 0 && members == null) throw new CommandException("With its defaults the part makes no body.");
+        // A part whose bodies' regions were lost on its sketch is kept, its Problems saying so (stage R2), not refused.
+        if (AllBodies(def, Values(def, null)).Count == 0 && members == null && !(def["bodies"] as JsonArray ?? []).OfType<JsonObject>().Any(PartSketches.FromRegions))
+            throw new CommandException("With its defaults the part makes no body.");
         return def;
     }
 
@@ -356,21 +358,36 @@ public static class Parts
     static (Vec2 At, double Rotation, bool Mirror) Pose(Entity e) =>
         (Args.TryPoint(e.Attrs["at"]) ?? default, e.Num("rotation"), e.Bool("mirror"));
 
+    /// <summary>
+    /// A placed part's tilt (contract 1.5, decision 5015: a part placed by another program turned about any axis): 9 numbers, the
+    /// images of its x, y and z axes, done after its mirror and before its rotation about z. Null when it stands upright, as every
+    /// part placed in Lapin does.
+    /// </summary>
+    public const string TiltKey = "tilt";
+
+    /// <summary>The tilt's axes (x, y, z images), or null when the part stands upright.</summary>
+    public static (Vec3 X, Vec3 Y, Vec3 Z)? TiltOf(Entity e) =>
+        e.Attrs[TiltKey] is JsonArray { Count: 9 } t && t.Select(Json.Number).ToList() is var n && n.All(x => x != null)
+            ? (new Vec3(n[0]!.Value, n[1]!.Value, n[2]!.Value), new Vec3(n[3]!.Value, n[4]!.Value, n[5]!.Value), new Vec3(n[6]!.Value, n[7]!.Value, n[8]!.Value))
+            : null;
+
     /// <summary>How an instance takes its part's frame into the world: points and directions, and whether it is turned over.</summary>
     internal static (Func<Vec3, Vec3> Place, Func<Vec3, Vec3> Dir, bool Mirror) Placing(Entity e, IModelView m)
     {
         var (at, rotation, mirror) = Pose(e);
         var z = Spatial.Elevation(m, e) + e.Num("z");
         var (c, s) = (Math.Cos(rotation * Math.PI / 180), Math.Sin(rotation * Math.PI / 180));
+        var tilt = TiltOf(e);
         Vec3 Dir(Vec3 d)
         {
-            var x = mirror ? -d.X : d.X;
-            return new Vec3(x * c - d.Y * s, x * s + d.Y * c, d.Z);
+            d = new Vec3(mirror ? -d.X : d.X, d.Y, d.Z);
+            if (tilt is { } t) d = t.X * d.X + t.Y * d.Y + t.Z * d.Z;
+            return new Vec3(d.X * c - d.Y * s, d.X * s + d.Y * c, d.Z);
         }
         Vec3 Place(Vec3 p)
         {
-            var x = mirror ? -p.X : p.X;
-            return new Vec3(at.X + x * c - p.Y * s, at.Y + x * s + p.Y * c, z + p.Z);
+            var d = Dir(p);
+            return new Vec3(at.X + d.X, at.Y + d.Y, z + d.Z);
         }
         return (Place, Dir, mirror);
     }
@@ -417,18 +434,22 @@ public static class Parts
         // The placed part's own material over every body's, its part's for the bodies without one (forum topic 60).
         var (over, fallback) = (StudioModule.OwnMaterial(m, e), StudioModule.OwnMaterial(m, type));
         var local = set.Local(m, mirror, over, fallback);
-        if (local.Count == 0) return ([], [], null);
+        // Nothing built still tells why (a body's regions lost on its sketch, stage R2).
+        if (local.Count == 0) return ([], [.. set.Problems], null);
         var z = Spatial.Elevation(m, e) + e.Num("z");
-        var xf = Xf(at, z, rotation);
+        var xf = Xf(at, z, rotation, TiltOf(e));
         var parts = local.Select(p => p with { Solid = StoredBodies.Place(p.Solid, xf) }).ToList();
         return (parts, [.. set.Problems], new SharedInstance(set.KeyOf(mirror, over, fallback), xf) { Local = local });
     }
 
-    /// <summary>A placed part's placement: 12 numbers, the images of x, y, z and the origin (<see cref="StoredBodies.Place"/>), a turn about z and a move.</summary>
-    static double[] Xf(Vec2 at, double z, double rotation)
+    /// <summary>A placed part's placement: 12 numbers, the images of x, y, z and the origin (<see cref="StoredBodies.Place"/>), its tilt if any, a turn about z and a move.</summary>
+    static double[] Xf(Vec2 at, double z, double rotation, (Vec3 X, Vec3 Y, Vec3 Z)? tilt = null)
     {
         var (c, s) = (Math.Cos(rotation * Math.PI / 180), Math.Sin(rotation * Math.PI / 180));
-        return [c, s, 0, -s, c, 0, 0, 0, 1, at.X, at.Y, z];
+        if (tilt is not { } t) return [c, s, 0, -s, c, 0, 0, 0, 1, at.X, at.Y, z];
+        Vec3 R(Vec3 d) => new(d.X * c - d.Y * s, d.X * s + d.Y * c, d.Z);
+        var (x, y, w) = (R(t.X), R(t.Y), R(t.Z));
+        return [x.X, x.Y, x.Z, y.X, y.Y, y.Z, w.X, w.Y, w.Z, at.X, at.Y, z];
     }
 
     // ------------------------------------------------------------ shared bodies (P3)
@@ -1260,6 +1281,12 @@ sealed class PartFrames : IElementFrames
     public (Vec3 Origin, Vec3 X, Vec3 Z)? AxesOf(IModelView m, Entity e)
     {
         if (!Parts.IsInstance(e) || !StudioModule.Classes.Contains(e.Class) && e.Str("exportAs") == null) return null;
+        if (Parts.TiltOf(e) != null)
+        {
+            // A tilted part (contract 1.5): its own axes as placed.
+            var (place, dir, _) = Parts.Placing(e, m);
+            return (place(Vec3.Zero), dir(new Vec3(1, 0, 0)), dir(Vec3.UnitZ));
+        }
         var at = Args.TryPoint(e.Attrs["at"]) ?? default;
         var z = Spatial.Elevation(m, e) + e.Num("z");
         var r = e.Num("rotation") * Math.PI / 180;
