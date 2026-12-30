@@ -1,9 +1,9 @@
 import { createStore } from 'zustand/vanilla'
-import { cloudFitKey, deleteCloudFit, lastCloudFit, loadCloudFit, saveCloudFit, updateCloudFit,
+import { cloudFitKey, fitGeometry, deleteCloudFit, lastCloudFit, loadCloudFit, saveCloudFit, updateCloudFit,
   type FitRef, type FitScope } from './cloudFitCache'
 import { defaultDistanceRules, validateDistanceRules, type DistanceRules, type DistanceSummary } from './distanceRules'
 import { measureCloud, rebinDistances, type Distances } from './measureCloud'
-import type { FaceSet } from './surfaceDistance'
+import { targetFaces, type FaceSet } from './surfaceDistance'
 import type { Preview } from './cloudOverlay'
 import type { ScanSource } from './types'
 
@@ -12,13 +12,26 @@ export function fitScope({engineeringId,project,path}:{engineeringId?:string;pro
 }
 
 type Target = string[] | null
+export type TargetMode = 'original'|'all'|'selected'
+export const missingTarget='原目标中有构件缺失或无法测量，请重新选择构件或改用整个模型。'
+
+export function fitFaces(...args:Parameters<typeof targetFaces>){
+  const [render,,ids]=args
+  if(ids?.some(id=>!render.has(id)))throw Error(missingTarget)
+  const faces=targetFaces(...args)
+  if(ids&&faces.count!==new Set(ids).size)throw Error(missingTarget)
+  return faces
+}
+
 type Settings = { rules:DistanceRules; coloring:boolean; legendVisible:boolean; collapsed:boolean }
 type Result = {
-  target:Target; label:string; input:string; ref?:FitRef
+  target:Target; label:string; input:string; geometry:string; ref?:FitRef
   distances:Distances; order:Map<string,string>
   summary:DistanceSummary; bands:Map<string,Uint8Array>
 }
 type State = Settings & {
+  panelBounds?:DOMRectReadOnly
+  original?:Target; mode:TargetMode
   result?:Result; stale?:FitRef; checking:boolean; updating:boolean; done?:number; error?:string
 }
 export type FitContext = {
@@ -42,11 +55,23 @@ const sameBins=(a:DistanceRules,b:DistanceRules)=>a.threshold===b.threshold&&a.s
 const deleting=new Map<string,Promise<void>>()
 const modelKey=({id,model}:FitScope)=>JSON.stringify([id,model])
 
+// Only valid while the same stream stays mounted. Resource replacement and
+// registration edits must go through the full point-order check.
+function mountedStream({cloud,total}:FitContext){
+  if(!('resources' in cloud))return
+  const stamp=JSON.stringify([cloud.project,total,[...cloud.resources].map(([id,r])=>[
+    id,r.rev,r.source.id,r.source.previewId,r.source.revision,r.source.bytes,r.source.output,
+    r.placement,r.missing,r.tiles?.url,r.tiles?.index
+  ])])
+  return {resources:cloud.resources,stamp}
+}
+
 // One active working model. Keep CPU data across viewport lifetimes, never the scene or model meshes.
 export class CloudFitSession {
-  readonly store=createStore<State>(()=>({...defaults(),checking:false,updating:false}))
+  readonly store=createStore<State>(()=>({...defaults(),mode:'all',checking:false,updating:false}))
   private set=this.store.setState
   private get=this.store.getState
+  private mounted?:ReturnType<typeof mountedStream>
   private attached?:FitContext
   private task?:AbortController
   private edit?:AbortController
@@ -61,6 +86,7 @@ export class CloudFitSession {
 
   detach=()=>{
     this.attached=undefined
+    this.mounted=undefined
     this.task?.abort()
     this.edit?.abort()
     this.set({...this.applied,result:undefined,checking:false,updating:false,done:undefined})
@@ -69,6 +95,33 @@ export class CloudFitSession {
   invalidate=()=>{
     this.detach()
     this.set({stale:this.current?.ref,error:expired})
+  }
+
+  // Only render/mesh changes inside a live viewport can use this fast path.
+  // An explicit attach, including turning coloring back on, always reads all blocks.
+  async refreshGeometry(ctx:FitContext){
+    const {result,updating,done}=this.get()
+    const old=this.attached, mounted=this.mounted
+    const sameStream=()=> {
+      if(!mounted||old?.cloud!==ctx.cloud||old.sources!==ctx.sources)return false
+      const next=mountedStream(ctx)
+      return next?.resources===mounted.resources&&next.stamp===mounted.stamp
+    }
+    if(!result||updating||done!==undefined||!sameStream())return this.attach(ctx)
+    this.task?.abort()
+    const {signal}=this.task=new AbortController()
+    this.attached=ctx
+    this.set({checking:true,result:undefined})
+    try{
+      const {parts,label}=ctx.faces(result.target)
+      const digest=(await fitGeometry(parts,signal)).join()
+      signal.throwIfAborted()
+      if(digest!==result.geometry||!sameStream())return this.attach(ctx)
+      this.current={...result,label}
+      this.set({result:this.current,checking:false})
+    }catch{
+      if(!signal.aborted)return this.attach(ctx)
+    }
   }
 
   async attach(ctx:FitContext){
@@ -82,10 +135,10 @@ export class CloudFitSession {
       const previous=this.current
       const entry=previous??(this.persistent&&!this.empty?await lastCloudFit(this.scope,signal):null)
       signal.throwIfAborted()
-      if(!entry){this.empty=true;return}
+      if(!entry){this.empty=true;this.set({original:undefined,mode:'all'});return}
       const ref='token' in entry?{...this.scope,input:entry.input,token:entry.token}:entry.ref
       const {target}=entry
-      this.set({stale:ref})
+      this.set({stale:ref,original:target,mode:'original'})
       const {parts,label}=ctx.faces(target)
       // The index and source revision can be unchanged after the tile bytes change.
       // Verify every block before publishing statistics, even when no tile is drawn.
@@ -93,6 +146,7 @@ export class CloudFitSession {
       signal.throwIfAborted()
       if(key.points!==ctx.total)throw Error(expired)
       if(previous&&previous.input===key.input){
+        this.mounted=mountedStream(ctx)
         this.current={...previous,label,order:key.order}
         this.set({result:this.current,stale:undefined})
         return
@@ -104,7 +158,8 @@ export class CloudFitSession {
       const bins=await rebinDistances(saved.distances,display.rules,signal)
       signal.throwIfAborted()
       this.applied=display
-      this.current={...bins,label,target,ref:saved.ref,input:key.input,distances:saved.distances,
+      this.mounted=mountedStream(ctx)
+      this.current={...bins,label,target,ref:saved.ref,input:key.input,geometry:key.geometry,distances:saved.distances,
         order:key.order}
       this.set({...display,result:this.current,stale:undefined})
     }catch(e){
@@ -117,6 +172,16 @@ export class CloudFitSession {
   cancel=()=>{
     this.task?.abort()
     this.set({done:undefined})
+  }
+
+  calculateChoice(ctx:FitContext,selected:string[]){
+    const {mode,original}=this.get()
+    const ids=mode==='original'?original:mode==='selected'?selected:null
+    if(ids===undefined||ids?.length===0){
+      this.set({error:missingTarget})
+      return
+    }
+    return this.calculate(ctx,ids)
   }
 
   async calculate(ctx:FitContext,target:Target){
@@ -138,9 +203,10 @@ export class CloudFitSession {
       signal.throwIfAborted()
       const ref=this.persistent?await saveCloudFit(key,measured.distances,display,signal):undefined
       signal.throwIfAborted()
-      this.current={...measured,label,target:key.target,ref,input:key.input,order}
+      this.mounted=mountedStream(ctx)
+      this.current={...measured,label,target:key.target,ref,input:key.input,geometry:key.geometry,order}
       this.applied=display
-      this.set({...display,result:this.current,stale:undefined})
+      this.set({...display,result:this.current,stale:undefined,original:key.target,mode:'original'})
     }catch(e){
       if(!signal.aborted)this.set({error:message(e)})
     }finally{
@@ -190,7 +256,7 @@ export class CloudFitSession {
 
   async remove(){
     const {result,stale}=this.get()
-    if(!result&&!stale)return
+    if(!result&&!stale&&this.get().original===undefined)return
     const ref=result?.ref??stale
     const ctx=this.attached
     // Retire the CPU copy immediately. The queued delete belongs to the model,
@@ -213,7 +279,7 @@ export class CloudFitSession {
       deleting.set(key,barrier)
       void barrier.then(()=>{if(deleting.get(key)===barrier)deleting.delete(key)})
     }
-    this.set({checking:true,stale:undefined,error:undefined})
+    this.set({checking:true,stale:undefined,error:undefined,original:undefined,mode:'all'})
     try{
       await deletion
       if(!signal.aborted)this.set({checking:false})

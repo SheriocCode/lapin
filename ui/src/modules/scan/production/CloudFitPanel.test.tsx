@@ -34,6 +34,15 @@ describe('CloudFitPanel', () => {
     expect(html.includes('已达 256 档上限')).toBe(count === 255)
   })
 
+  it('shows original IDs independently of current selection even when stale',()=>{
+    const html=render({target:'original',original:['A','B'],stale:true,result:undefined})
+    expect(html).toContain('value="original" selected="">沿用已算目标')
+    expect(html).toContain('A、B')
+    expect(html).toContain('当前选择（0）')
+    expect(html).not.toContain('请在三维中选择构件')
+    expect(html).toContain('重新计算')
+  })
+
   it('allows the legend to be restored independently of coloring', () => {
     const checkbox = /<input[^>]*checked=""[^>]*\/>在视口显示图例/
     expect(render()).toMatch(checkbox)

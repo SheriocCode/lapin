@@ -1,8 +1,9 @@
+import type { RenderItem } from '@lapin/engine/protocol'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CloudFitCache } from '../../../../../studio/server/cloudFitCache'
-import { CloudFitSession, fitScope, type FitContext } from './cloudFitSession'
+import { CloudFitSession, fitFaces, fitScope, type FitContext } from './cloudFitSession'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { MeshBVH } from 'three-mesh-bvh'
 import { defaultDistanceRules } from './distanceRules'
@@ -83,11 +84,33 @@ it('preserves tile keys, offsets, and order across survey batches',async()=>{
   const result=session.store.getState().result!
   expect(session.store.getState().error).toBeUndefined()
   expect(offset).toBe(13)
+  const same={...ctx,faces:()=>({parts:structuredClone(parts),label:'renamed'})}
+  await session.refreshGeometry(same)
+  expect(session.store.getState().result?.label).toBe('renamed')
+  expect(session.store.getState().result?.distances).toBe(result.distances)
+  expect(offset).toBe(13)
+  if(!('resources' in cloud))throw Error('expected stream')
+  cloud.resources=new Map(cloud.resources)
+  await session.refreshGeometry(ctx)
+  expect(offset).toBe(26)
+  const station=cloud.resources.get('aa')!
+  station.placement=[1,0,0,0.2,0,1,0,0,0,0,1,0]
+  await session.refreshGeometry(same)
+  expect(offset).toBe(39)
+  expect(session.store.getState().result).toBeUndefined()
+  station.placement=undefined
+  await session.attach(ctx)
+  expect(offset).toBe(52)
+  const edited=structuredClone(parts)
+  edited[0].positions[0]=.01
+  await session.refreshGeometry({...ctx,faces:()=>({parts:edited,label:'edited'})})
+  expect(offset).toBe(65)
+  expect(session.store.getState().result).toBeUndefined()
   session.detach()
   const reloaded=await readDisplay('p',undefined,[source],signal,vi.fn())
   await session.attach({...ctx,cloud:reloaded})
   expect(session.store.getState().result?.distances).toBe(result.distances)
-  expect(offset).toBe(26)
+  expect(offset).toBe(78)
   expect(progress.mock.calls).toEqual([[12],[13]])
   expect([...result.distances.keys()]).toEqual(nodes.map(([name])=>'aa/'+name))
   expect([...result.distances.values()].map(d=>d[0])).toEqual(nodes.map((_,i)=>(i+1)*125))
@@ -216,12 +239,14 @@ it('round-trips the measured selection and display through a closed SQLite proje
     await reopened.attach(previewContext())
     expect(reopened.store.getState()).toMatchObject({rules,coloring:true,legendVisible:false,
       result:{target:['wall'],summary:{count:3,within:1,bins:[1,2,0]}}})
+    expect(reopened.store.getState()).toMatchObject({mode:'original',original:['wall']})
     const changed={...ctx,faces:()=>({parts:[{...parts[0],positions:Float32Array.of(0,0,1,1,0,0,0,1,0)}],label:'wall'})}
     for(const mismatch of [changed,{...ctx,sources:[{source,placement:[1,2,3]}]},
       {...ctx,sources:[{source:{...source,previewId:'second'}}]}]){
       await reopened.attach(mismatch)
       expect(reopened.store.getState().result).toBeUndefined()
       expect(reopened.store.getState().error).toContain('过期')
+      expect(reopened.store.getState()).toMatchObject({mode:'original',original:['wall']})
     }
     await reopened.change({rules:defaultDistanceRules()})
     await reopened.attach(ctx)
@@ -319,4 +344,43 @@ it('keeps all 144,000 synthetic samples across view changes and rule edits witho
   await session.change({coloring:true,rules:{threshold:15,stops:[10],colors:['#123456','#ABCDEF'],visible:[false,true],onlyAbove:true}})
   expect(session.store.getState().result?.summary).toMatchObject({count:total,within:23040,bins:[15840,128160]})
   expect(measure).toHaveBeenCalledTimes(2)
+})
+
+it('recalculates the original IDs after a view switch or a stale edit unless explicitly retargeted',async()=>{
+  const render=new Map<string,RenderItem>()
+  const wall=(z:number)=>({type:'IfcWall',indices:parts[0].indices,
+    positions:Float32Array.of(0,0,z,1,0,z,0,1,z)} as RenderItem)
+  render.set('A',wall(.25))
+  render.set('B',wall(0))
+  const ctx={...previewContext(),cloud:decodeCloud(Float32Array.of(0,0,0,0).buffer),total:1,
+    faces:(ids:string[]|null)=>({...fitFaces(render,new Map(),ids??undefined),label:ids?.join()??'all'})}
+  const session=new CloudFitSession(scopeId,false)
+  const {getState,setState}=session.store
+  await session.attach(ctx)
+  setState({mode:'selected'})
+  await session.calculateChoice(ctx,['A'])
+  session.detach()
+  await session.attach(ctx)
+  expect(getState()).toMatchObject({mode:'original',original:['A']})
+  await session.calculateChoice(ctx,['B'])
+  expect(getState().result).toMatchObject({target:['A'],summary:{within:0,mean:250}})
+  render.set('A',wall(.5))
+  await session.attach(ctx)
+  expect(getState().result).toBeUndefined()
+  await session.calculateChoice(ctx,[])
+  expect(getState().result).toMatchObject({target:['A'],summary:{within:0,mean:500}})
+  setState({mode:'all'})
+  await session.calculateChoice(ctx,['A'])
+  expect(getState().result).toMatchObject({target:null,summary:{within:1}})
+  setState({mode:'selected'})
+  await session.calculateChoice(ctx,['A','B'])
+  render.delete('A')
+  await session.attach(ctx)
+  await session.calculateChoice(ctx,['B'])
+  expect(getState().result).toBeUndefined()
+  expect(getState().error).toContain('重新选择')
+  expect(getState().original).toEqual(['A','B'])
+  setState({mode:'selected'})
+  await session.calculateChoice(ctx,['B'])
+  expect(getState()).toMatchObject({mode:'original',original:['B'],result:{summary:{within:1}}})
 })
