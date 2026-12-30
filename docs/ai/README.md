@@ -7,6 +7,7 @@
 | 我要做什么 | 入口 |
 | --- | --- |
 | 新建、打开、保存、对照、提交，或构建 Windows 版 | [桌面工程指南](development/PROJECTS.md) |
+| 定位已知问题、确认 Astra 影响、复测上游修复 | [已知问题与上游复测](development/KNOWN-ISSUES.md) |
 | 找到点云、脚本、模型、交付物和版本快照 | [目录布局与校验](development/PROJECT-FILES.md) |
 | 了解 Astra 如何编辑、停止、撤销、还原 | [原生编辑与验证](development/ASTRA-EDITING.md) |
 | 飞行时标记构件、附图，查看命令和文件 | [Astra 对话过程](development/ASTRA-PROCESS.md) |

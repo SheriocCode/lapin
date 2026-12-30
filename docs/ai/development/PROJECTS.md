@@ -103,9 +103,11 @@ node --experimental-strip-types --test studio/tests/desktop.e2e.mjs
 `origin/main` 跟踪 Lapin 上游，`sherioc/main` 是 Fork 的主分支。当前工作在 `feat/agent-studio`，它跟踪 `sherioc/feat/agent-studio`。以开发分支与上游的共同基线衡量待合并范围。普通 `git pull` 使用当前跟踪分支。
 
 1. 按[上游同步节奏](../../../AGENTS.md#上游同步节奏)，用 `git fetch origin main` 和 `git rev-list --left-right --count HEAD...origin/main` 查看双方独有的提交数。检查重叠模块，特别关注引擎事务、选择、视口和工程管理。
-2. 在工作区干净时记录上游提交号，用 `git merge-tree --write-tree --name-only HEAD origin/main` 预查冲突。保留本地检查点，再合并已审查的提交。保留双方历史，单独核对自动合并的宿主和引擎协议。推送和 Fork 主分支同步分开处理。
-3. 重点验证调整上一次操作、逐步撤销、构件还原、飞行中只读选择、Astra 标记、版本对照。桌面窗口通过启动管道取得窗口凭据，普通 HTTP 接口和 Astra 使用不含窗口凭据的地址。确认启动器指向新引擎，再验收新建、重开和多窗口。
-4. 在[当前交接](CURRENT.md)记录基线、测试和未验项。开发版与独立发行包分别验证。
+2. 对照[已知问题](KNOWN-ISSUES.md)，用 `git log --oneline HEAD..origin/main` 和 `git diff --name-status HEAD...origin/main` 检查未解决项涉及的模块、文件和调用链。对可能的修复记下问题编号与候选提交，列入待复测项。没有合并冲突也要检查行为变化。
+3. 在工作区干净时记录上游提交号，用 `git merge-tree --write-tree --name-only HEAD origin/main` 预查冲突。保留本地检查点，再合并已审查的提交。保留双方历史，单独核对自动合并的宿主和引擎协议。推送和 Fork 主分支同步分开处理。
+4. 重点验证调整上一次操作、逐步撤销、构件还原、飞行中只读选择、Astra 标记、版本对照。桌面窗口通过启动管道取得窗口凭据，普通 HTTP 接口和 Astra 使用不含窗口凭据的地址。确认启动器指向新引擎，再验收新建、重开和多窗口。
+5. 用合并后重新构建的版本执行相关条目的最小复现和对照实验。例如柱顶、竖向变换或其调用路径改动时运行 [BUG-001](KNOWN-ISSUES.md#bug-001)。有本地修复时检查是否仍需保留。仅凭提交标题或命令返回成功不能关闭问题。
+6. 更新复测过的条目，在[当前交接](CURRENT.md)记录同步基线、测试和未验项。同步报告按编号说明相关提交、复测结果、处理决定及未测原因。开发版与独立发行包分别验证。
 
 ## 从命令行打开
 
