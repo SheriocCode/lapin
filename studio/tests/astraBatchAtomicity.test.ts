@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import test from 'node:test'
 
 type Graph = {
@@ -61,6 +61,22 @@ const steps = [system('A'),system('B'),system('C')]
 const batch = (steps:object[])=>({command:'edit.batch',args:{steps}})
 const mapping = {name:'layers.classMap',args:{}}
 
+type System = {id:string; name:string; service:string}
+
+function assertSystems(model:Graph,building:string,systems:System[]) {
+  const byId = (a:{id:string},b:{id:string})=>a.id.localeCompare(b.id)
+  const actual = model.nodes.filter(n=>n.type==='IfcDistributionSystem')
+    .map(({id,name,props})=>({id,name,service:props.service}))
+  assert.deepEqual(actual.sort(byId),[...systems].sort(byId))
+  const links = model.relations.filter(r=>r.class==='IfcRelServicesBuildings')
+  assert.equal(new Set(links.map(r=>r.id)).size,links.length)
+  assert.deepEqual(
+    systems.map(({id,name})=>({name,targets:links.filter(r=>r.relating===id).map(r=>r.related)})),
+    systems.map(({name})=>({name,targets:[[building]]})),
+  )
+  assert.equal(links.length,systems.length,'unexpected or dangling building link')
+}
+
 test('project.astra edit.batch atomicity',async t=>{
   const home = mkdtempSync(join(tmpdir(),'astra-batch-'))
   const env = {
@@ -83,7 +99,9 @@ test('project.astra edit.batch atomicity',async t=>{
     assert.notEqual(process.env.LAPIN_STUDIO_DEV,'1','Selected Studio dev engine is missing')
     return t.skip('Build the Studio engine or select a dev slot')
   }
-  const files:{path:string; expected:Graph; originalMap:{csv:string}}[] = []
+  // Check every stage even when a missing link earlier in the sequence would fail the test.
+  const checks:{stage:string; model:Graph; building:string; systems:System[]}[] = []
+  const files:{path:string; expected:Graph; originalMap:{csv:string}; building:string; systems:System[]}[] = []
 
   for (const scenario of ['cancel','first','middle','last','write then throw','skip row','disconnect','direct','corrected before send'] as const) {
     await t.test(scenario,async child=>{
@@ -118,6 +136,7 @@ test('project.astra edit.batch atomicity',async t=>{
       events.length = 0
 
       let expected = initial
+      let systems:System[] = []
       if (scenario==='direct' || scenario==='corrected before send') {
         // Independent positive controls. Only the final, valid input crosses the socket.
         const draft = [steps[0],system('B','ColdWater'),steps[2]]
@@ -138,13 +157,9 @@ test('project.astra edit.batch atomicity',async t=>{
           assert.equal(node.props.service,'coldWater')
           nodes.push(node)
         }
-        // Baseline only: History.Relate unrelates the building from earlier systems
-        // of this relation class. Three created systems do not imply three links.
-        const link = edited.relations.find(r=>r.relating===results[2].id)
-        assert.ok(link)
-        assert.equal(link.class,'IfcRelServicesBuildings')
-        assert.deepEqual(link.related,[building.id])
-        relations.push(link)
+        systems = results.map(({id},i)=>({id,...input[i].args}))
+        checks.push({stage:scenario,model:edited,building:building.id,systems})
+        relations.push(...edited.relations.filter(r=>r.class==='IfcRelServicesBuildings'))
         assert.deepEqual(graph(edited),graph({nodes,relations}))
         await rpc('doc.commit')
         const committed = await snapshot()
@@ -222,14 +237,120 @@ test('project.astra edit.batch atomicity',async t=>{
         assert.ok(saved.equals(readFileSync(path)))
         observer.close()
       }
-      files.push({path,expected,originalMap})
+      files.push({path,expected,originalMap,building:building.id,systems})
+    })
+  }
+  for (const mode of ['separate commits','single transaction','batch','rejected batch'] as const) {
+    await t.test(mode,async child=>{
+      const owner = await connect((await engineAddress()).url)
+      child.after(owner.close)
+      const {rpc} = owner
+      const path = join(home,mode+'.lapin')
+      await rpc('project.new',{plain:true})
+      await rpc('project.save',{path})
+      const snapshot = ()=>rpc<Snapshot>('doc.nodes')
+      const initial = await snapshot()
+      const building = initial.nodes.find(n=>n.type==='IfcBuilding')?.id
+      assert.ok(building)
+      let version = initial.version
+      const op = <T = void>(op:string,call?:object)=>rpc<T>('project.astra',{op,path,version,call})
+      const originalMap = await op<{csv:string}>('query',mapping)
+      const begin = async()=>{
+        version = (await snapshot()).version
+        await op('begin')
+      }
+      const input = [system('A'),system('B','hotWater'),system('C','drainage')]
+      const systems:System[] = []
+      const record = (stage:string,model:Graph,expected=systems)=>{
+        checks.push({stage:mode+' '+stage,model,building,systems:[...expected]})
+      }
+      const separate = mode==='separate commits' || mode==='rejected batch'
+      await begin()
+      if (mode==='batch') {
+        const results = await op<{id:string}[]>('execute',batch(input))
+        assert.equal(results.length,input.length)
+        systems.push(...results.map(({id},i)=>({id,...input[i].args})))
+        record('pending',await op<Graph>('nodes'))
+        await rpc('doc.commit')
+      } else {
+        for (const step of input) {
+          if (separate && systems.length) await begin()
+          const {id} = await op<{id:string}>('execute',step)
+          systems.push({id,...step.args})
+          record('pending '+step.args.name,await op<Graph>('nodes'))
+          if (separate) {
+            await rpc('doc.commit')
+            record('committed '+step.args.name,await snapshot())
+          }
+          if (mode==='rejected batch') break
+        }
+        if (!separate) await rpc('doc.commit')
+      }
+      const committed = await snapshot()
+      const history = await rpc<History>('doc.history')
+      assert.equal(history.undoCount,separate?systems.length:1)
+      if (!separate) record('committed',committed)
+      await rpc('project.save',{path})
+      const saved = readFileSync(path)
+      if (mode==='rejected batch') {
+        const before = await snapshot()
+        await begin()
+        const pending = await snapshot()
+        await assert.rejects(op('execute',batch([input[1],system('C','ColdWater')])),Rejected)
+        assert.deepEqual(await snapshot(),pending)
+        assert.deepEqual(graph(await op<Graph>('nodes')),graph(before))
+        await rpc('doc.rollback')
+        const restored = await snapshot()
+        assert.deepEqual(graph(restored),graph(before))
+        assert.deepEqual(restored.state,before.state)
+        assert.deepEqual(await rpc('doc.history'),history)
+        assert.ok(saved.equals(readFileSync(path)))
+        assertSystems(restored,building,systems)
+        files.push({path,expected:before,originalMap,building,systems})
+        return
+      }
+      await rpc('doc.undo')
+      const undone = await snapshot()
+      record('undo create',undone,separate?systems.slice(0,-1):[])
+      if (!separate) assert.deepEqual(graph(undone),graph(initial))
+      await rpc('doc.redo')
+      const redone = await snapshot()
+      assert.deepEqual(graph(redone),graph(committed))
+      record('redo create',redone)
+      // Keep the batch file intact for a fresh-process check of all three pairs.
+      if (mode==='batch') {
+        files.push({path,expected:committed,originalMap,building,systems})
+        return
+      }
+      await begin()
+      await op('execute',{command:'element.delete',args:{id:systems[1].id}})
+      await rpc('doc.commit')
+      const remaining = [systems[0],systems[2]]
+      const deleted = await snapshot()
+      record('delete B',deleted,remaining)
+      assert.deepEqual(graph(deleted),graph({
+        nodes:committed.nodes.filter(n=>n.id!==systems[1].id),
+        relations:committed.relations.filter(r=>r.relating!==systems[1].id),
+      }))
+      assert.equal((await rpc<History>('doc.history')).undoCount,history.undoCount+1)
+      await rpc('doc.undo')
+      const restored = await snapshot()
+      assert.deepEqual(graph(restored),graph(committed))
+      record('undo delete',restored)
+      await rpc('doc.redo')
+      const final = await snapshot()
+      assert.deepEqual(graph(final),graph(deleted))
+      record('redo delete',final,remaining)
+      assert.ok(saved.equals(readFileSync(path)))
+      await rpc('project.save',{path})
+      files.push({path,expected:final,originalMap,building,systems:remaining})
     })
   }
   await closeEditors()
   await t.test('reopen saved files in a fresh host',async child=>{
     const reopened = await connect((await engineAddress()).url)
     child.after(reopened.close)
-    for (const {path,expected,originalMap} of files) {
+    for (const {path,expected,originalMap,building,systems} of files) {
       await reopened.rpc('project.open',{path})
       const disk = await reopened.rpc<Snapshot>('doc.nodes')
       assert.equal(disk.state.path,path)
@@ -238,7 +359,11 @@ test('project.astra edit.batch atomicity',async t=>{
       assert.equal(stack.undoCount,0)
       assert.equal(stack.redoCount,0)
       assert.deepEqual(graph(disk),graph(expected))
+      checks.push({stage:'reopen '+basename(path),model:disk,building,systems})
       assert.deepEqual(await reopened.rpc('project.astra',{op:'query',path,version:disk.version,call:mapping}),originalMap)
     }
   })
+  for (const {stage,model,building,systems} of checks) {
+    await t.test('system links '+stage,()=>assertSystems(model,building,systems))
+  }
 })
