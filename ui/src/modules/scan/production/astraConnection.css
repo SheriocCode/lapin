@@ -1,0 +1,40 @@
+.astra-connection {
+  display:flex; flex:none; align-items:center; min-width:0; gap:4px; padding:5px 10px;
+  border-bottom:1px solid var(--rule); background:var(--panel); color:var(--ink);
+  font:12px/1.5 var(--font);
+}
+.astra-connection button {
+  display:flex; align-items:center; justify-content:center; gap:6px; min-height:30px; min-width:30px;
+  border:0; border-radius:4px; padding:4px; background:transparent; color:inherit; font:inherit; cursor:pointer;
+}
+.astra-connection button:hover:not(:disabled) { background:var(--wash) }
+.astra-connection button:disabled { opacity:.6; cursor:default }
+.astra-connection button:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+.astra-connection>button:first-child { display:grid; grid-template-columns:minmax(0,1fr); gap:0; text-align:left; flex:1; min-width:0 }
+.astra-connection>button>* { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.astra-connection>button span { font-size:11px; color:var(--ink-muted) }
+.astra-connection dialog {
+  box-sizing:border-box; width:min(460px, 94vw); max-height:92dvh; margin:auto; padding:0;
+  background:var(--panel); color:var(--ink); border:1px solid var(--rule-strong); border-radius:7px;
+  box-shadow:0 12px 44px #0003; font:13px/1.55 var(--font); overflow-wrap:anywhere;
+}
+.astra-connection dialog[open] { display:flex; flex-direction:column }
+.astra-connection dialog::backdrop { background:#12192355 }
+.astra-connection dialog header,.astra-connection dialog footer {
+  display:flex; align-items:center; justify-content:space-between; padding:8px 14px; gap:8px; flex-wrap:wrap;
+}
+.astra-connection dialog header { border-bottom:1px solid var(--rule) }
+.astra-connection dialog footer { border-top:1px solid var(--rule); justify-content:flex-end }
+.astra-connection footer button { padding-inline:10px; border:1px solid var(--rule-strong) }
+.astra-connection h2 { font-size:15px; margin:0; outline:none }
+.astra-connection-body { overflow:auto; overscroll-behavior:contain; padding:14px 18px }
+.astra-connection-body h3 { font-size:13px; color:var(--accent); margin:16px 0 8px; padding-top:12px; border-top:1px solid var(--rule) }
+.astra-connection-body h3:first-child { margin-top:0; padding:0; border:0 }
+.astra-connection-body dl { display:grid; grid-template-columns:minmax(0, 34%) minmax(0, 1fr); gap:6px 10px; margin:8px 0 }
+.astra-connection-body dt,.astra-connection-body p { color:var(--ink-muted) }
+.astra-connection-body dd { margin:0 }
+.astra-connection-body p { margin:8px 0 0; font-size:12px }
+.astra-connection-body .astra-connection-modes { display:block; margin-inline:-8px }
+.astra-connection-modes>div { display:grid; grid-template-columns:34% 1fr; gap:10px; padding:6px 8px }
+.astra-connection-modes [aria-current] { background:var(--accent-wash); box-shadow:inset 3px 0 var(--accent) }
+.astra-connection-modes [aria-current] dt { color:var(--ink); font-weight:600 }
