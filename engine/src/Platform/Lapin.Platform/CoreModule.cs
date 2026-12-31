@@ -537,16 +537,16 @@ public sealed class CoreModule : ILapinModule
             // What a module drives is its module's first: it may refuse a field, or set it in its own terms (docs/overrides.md, Driven elements).
             foreach (var id in Driven.Rest(ids, Driven.Before(ctx, new DrivenEdit("element.update", ids, a))))
             {
-                var e = ctx.Model.Get(id) ?? throw new CommandException("Nothing to change.");
-                if (StoredBodies.Has(e)) throw new CommandException($"„{e.Name}” is a reference from an IFC file: it can be deleted, not changed.");
-                var d = ctx.Describe(e.Class) ?? throw new CommandException($"{e.Class} cannot be changed here.");
+                var e = ctx.Model.Get(id) ?? throw Refusal.Gone(id);
+                if (StoredBodies.Has(e)) throw Refusal.ReferenceElement(e);
+                var d = ctx.Describe(e.Class) ?? throw Refusal.Invalid($"{e.Class} cannot be changed here.");
                 // A pinned element keeps where it stands; its other fields still change (decision 449).
                 Pins.RefuseMove(e, values.Select(kv => kv.Key));
                 var attrs = e.CloneAttrs();
                 foreach (var (key, value) in values)
                 {
-                    var f = d.Fields.FirstOrDefault(x => x.Key == key) ?? throw new CommandException($"{d.Label} has no field „{key}”.");
-                    if (f.ReadOnly) throw new CommandException($"{f.Label} cannot be changed.");
+                    var f = d.Fields.FirstOrDefault(x => x.Key == key) ?? throw Refusal.Invalid($"{d.Label} has no field „{key}”.");
+                    if (f.ReadOnly) throw Refusal.Invalid($"{f.Label} cannot be changed.");
                     if (value is null) { attrs.Remove(key); continue; }
                     attrs[key] = Fields.Check(f, value, ctx.Model);
                 }
@@ -1467,24 +1467,24 @@ public static class Fields
         {
             case "materialRef":
             {
-                var s = value is JsonValue sv && sv.TryGetValue<string>(out var text) && text.Length > 0 ? text : throw new CommandException($"{f.Label} is a material of the project.");
+                var s = value is JsonValue sv && sv.TryGetValue<string>(out var text) && text.Length > 0 ? text : throw Refusal.Invalid($"{f.Label} is a material of the project.");
                 if (model == null || model.Get(s) is { Class: IfcClass.Material }) return s;
-                return Materials.Find(model, s)?.Id ?? throw new CommandException($"The project has no material „{s}”.");
+                return Materials.Find(model, s)?.Id ?? throw Refusal.Invalid($"The project has no material „{s}”.");
             }
             case "number" or "length" or "angle":
             {
-                var n = Json.Number(value) ?? throw new CommandException($"{f.Label} must be a number.");
-                if (!double.IsFinite(n)) throw new CommandException($"{f.Label} must be a number.");
-                if (f.Min is { } min && n < min) throw new CommandException($"{f.Label} must be at least {min}.");
-                if (f.Max is { } max && n > max) throw new CommandException($"{f.Label} must be at most {max}.");
+                var n = Json.Number(value) ?? throw Refusal.Invalid($"{f.Label} must be a number.");
+                if (!double.IsFinite(n)) throw Refusal.Invalid($"{f.Label} must be a number.");
+                if (f.Min is { } min && n < min) throw Refusal.Invalid($"{f.Label} must be at least {min}.");
+                if (f.Max is { } max && n > max) throw Refusal.Invalid($"{f.Label} must be at most {max}.");
                 return n;
             }
             case "bool":
-                return value is JsonValue v && v.TryGetValue<bool>(out var b) ? b : throw new CommandException($"{f.Label} is yes or no.");
+                return value is JsonValue v && v.TryGetValue<bool>(out var b) ? b : throw Refusal.Invalid($"{f.Label} is yes or no.");
             case "choice":
             {
-                var c = (string?)value;
-                return c != null && (f.Choices ?? []).Contains(c) ? c : throw new CommandException($"{f.Label} must be one of {string.Join(", ", f.Choices ?? [])}.");
+                var c = Args.Str(value, f.Label);
+                return c != null && (f.Choices ?? []).Contains(c) ? c : throw Refusal.Invalid($"{f.Label} must be one of {string.Join(", ", f.Choices ?? [])}.");
             }
             // Where an element's top goes (a column's top level, decision 4980): "above" (the storey above) or a storey of the project; null (removed) is unconnected.
             case "storeyTop":
@@ -1492,18 +1492,18 @@ public static class Fields
                 var t = value is JsonValue tv && tv.TryGetValue<string>(out var top) ? top : null;
                 if (t == "above") return t;
                 return t != null && (model == null || model.Get(t) is { Class: IfcClass.BuildingStorey }) ? t
-                    : throw new CommandException($"{f.Label} is the storey above, a storey of the project, or unconnected.");
+                    : throw Refusal.Invalid($"{f.Label} is the storey above, a storey of the project, or unconnected.");
             }
             case "color":
             {
-                var c = (string?)value;
-                return HexColor.IsColour(c) ? c! : throw new CommandException($"{f.Label} is a colour like #a8a8a8.");
+                var c = Args.Str(value, f.Label);
+                return HexColor.IsColour(c) ? c! : throw Refusal.Invalid($"{f.Label} is a colour like #a8a8a8.");
             }
             // A field only taken off here (a text's leader, drawn by its tool and moved by its grips): a value is refused, null removes it.
             case "removeOnly":
-                throw new CommandException($"{f.Label} is drawn with its tool and moved by its grips; here it can only be taken off.");
+                throw Refusal.Invalid($"{f.Label} is drawn with its tool and moved by its grips; here it can only be taken off.");
             default:
-                return (string?)value ?? throw new CommandException($"{f.Label} must be text.");
+                return Args.Str(value, f.Label) ?? throw Refusal.Invalid($"{f.Label} must be text.");
         }
     }
 
