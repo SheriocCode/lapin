@@ -323,6 +323,9 @@ public static partial class FieldCatalog
         r.Query("fields.available", (q, a) =>
         {
             // catalogue forUpdate: Set true for metadata only. Check each target. Scope declared describes generic fields, not a guarantee that an edit will succeed. Scope module, reference or unavailable offers no generic write contract.
+            // A misspelled mode must not silently fall back to returning the element's current values.
+            if (a.Any(pair => pair.Key is not ("id" or "forUpdate")))
+                throw Refusal.Invalid("fields.available takes only id and forUpdate.");
             var id = Args.Str(a["id"], "The id");
             var e = q.Model.Get(id ?? "") ?? throw Refusal.Gone(id);
             if (a["forUpdate"] is JsonValue v && v.TryGetValue<bool>(out var forUpdate))

@@ -54,6 +54,19 @@ public class ElementUpdateFieldsTests
         Assert.Equal(Refusal.InvalidArgument, error.Code);
     }
 
+    [Theory]
+    [InlineData("ForUpdate")]
+    [InlineData("for_update")]
+    [InlineData("forUpdate ")]
+    public void Misspelled_modes_do_not_return_tag_values(string key)
+    {
+        var f = new Fixture();
+        var args = new JsonObject { ["id"] = f.Storey, [key] = true };
+        var wire = CommandCatalogue.Coerce(f.Session, "fields.available", args, query: true);
+        var error = Assert.Throws<CommandException>(() => f.Session.Query("fields.available", wire));
+        Assert.Equal(Refusal.InvalidArgument, error.Code);
+    }
+
     [Fact]
     public void Explicit_boolean_modes_reach_the_handler_unchanged()
     {
