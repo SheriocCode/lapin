@@ -29,6 +29,7 @@ import { scopeOf, setQuickToolsHidden, useBars } from '../app/bars';
 import { useXrayPeek } from '../app/xrayPeek';
 import { useWalk } from '../viewport/walk';
 import { idleHint, useGripHover } from './idleHint';
+import { layoutPartOn, useLayoutStyle } from '../app/layoutStyle';
 import { Docked } from './OverlayDock';
 
 const level = (e: number) => formatLevel(e);
@@ -187,7 +188,9 @@ export function ViewportHud() {
   // A repeating CAD command (Symbol) says how to go on and how to finish.
   const stepHint = useCad((s) => s.step?.hint ?? null);
   useToolTick((s) => s.n); // Space while a tool is on changes what its hint says (a wall's line)
-  const hintText = stepHint ?? toolHint(tool);
+  // With the Info bar open, its prompt is the tool's (forum topic 661): the banner over the view would say it twice.
+  const promptInBar = useLayoutStyle((s) => layoutPartOn(s, 'infoBar') && !s.infoBarFolded);
+  const hintText = promptInBar ? null : stepHint ?? toolHint(tool);
   const xrayPeeking = useXrayPeek((s) => s.active);
   const keycaps = usePrefs((p) => p.keycapHints);
   return (
@@ -208,7 +211,7 @@ export function ViewportHud() {
       <ImpactReviewBar />
       {/* Keys drawn as keycaps is a Flow extra (Preferences → General); off, the hint reads as it did. */}
       {hintText && parts.prompt === 'banner' && (keycaps ? <KeycapHint text={hintText} /> : <PlainHint text={hintText} />)}
-      {!hintText && parts.prompt === 'banner' && keycaps && <IdleHintBar tool={tool} />}
+      {!hintText && !promptInBar && parts.prompt === 'banner' && keycaps && <IdleHintBar tool={tool} />}
       <DrillCrumbs />
       {floating && hidden && (
         <Docked at="bc" order={1}>
@@ -217,8 +220,9 @@ export function ViewportHud() {
           </button>
         </Docked>
       )}
+      {/* The quick tools give way when the foot's stack would take over the view (a short view with a tall tool bar, a notice and the replay: audit P25, `low`); they return when there is room. */}
       {floating && !hidden && (
-        <Docked at="bc" order={1}>
+        <Docked at="bc" order={1} low>
         <div data-overlay="hotbar" className={`hotbar${docked ? ' docked' : ' named'}`} role="toolbar" aria-label="Quick tools">
           {shown.map((id, i) => {
             const q = quickSlot(id);

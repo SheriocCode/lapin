@@ -656,6 +656,7 @@ function PanelOverlay() {
 
 /** The dialogs of working together (File → Share session…, Join session…), opened by the store's `dialog`. */
 // Fetched the first time each is opened (platform/lazyPart.tsx).
+const WorkspacesDialog = lazyPart(() => import('./shell/WorkspacesDialog').then((m) => m.WorkspacesDialog), { title: 'Workspaces' });
 const InterfaceDialog = lazyPart(() => import('./shell/InterfaceDialog').then((m) => m.InterfaceDialog), { title: 'Interface' });
 const InterfaceStyleDialog = lazyPart(() => import('./shell/InterfaceStyleDialog').then((m) => m.InterfaceStyleDialog), { title: 'Interface style' });
 const ProjectSettingsDialog = lazyPart(() => import('./shell/ProjectSettingsDialog').then((m) => m.ProjectSettingsDialog), { title: 'Project settings' });
@@ -672,7 +673,7 @@ const SaveTemplateDialog = lazyPart(() => import('./shell/ProjectTemplatesDialog
 const SideloadDialog = lazyPart(() => import('./shell/SideloadDialog').then((m) => m.SideloadDialog), { title: 'Install from file' });
 const ExtensionsDialog = lazyPart(() => import('./shell/ExtensionsDialog').then((m) => m.ExtensionsDialog), { title: 'Extensions' });
 const MyToolsDialog = lazyPart(() => import('./shell/MyToolsDialog').then((m) => m.MyToolsDialog), { title: 'Customize My tools' });
-const shareDialogs: Record<string, React.ComponentType> = { myTools: MyToolsDialog, share: ShareDialog, join: JoinDialog, interface: InterfaceDialog, interfaceStyle: InterfaceStyleDialog, preferences: PreferencesDialog, projectSettings: ProjectSettingsDialog, quickTools: QuickToolsDialog, quadEditor: QuadEditorDialog, ribbonTools: RibbonToolsDialog, shortcuts: ShortcutsDialog, palette: CommandPalette, optimizeIfc: OptimizeIfcDialog, projectTemplates: ProjectTemplatesDialog, saveTemplate: SaveTemplateDialog, extensions: ExtensionsDialog, sideload: SideloadDialog, placeOnSheet: PlaceOnSheetDialog };
+const shareDialogs: Record<string, React.ComponentType> = { myTools: MyToolsDialog, share: ShareDialog, join: JoinDialog, interface: InterfaceDialog, workspaces: WorkspacesDialog, interfaceStyle: InterfaceStyleDialog, preferences: PreferencesDialog, projectSettings: ProjectSettingsDialog, quickTools: QuickToolsDialog, quadEditor: QuadEditorDialog, ribbonTools: RibbonToolsDialog, shortcuts: ShortcutsDialog, palette: CommandPalette, optimizeIfc: OptimizeIfcDialog, projectTemplates: ProjectTemplatesDialog, saveTemplate: SaveTemplateDialog, extensions: ExtensionsDialog, sideload: SideloadDialog, placeOnSheet: PlaceOnSheetDialog };
 
 /** Properties unfolded on a selection or a tool started, as Preferences says (report 185, decision 1272). */
 function useOpenPropsOnSelect(): void {
@@ -739,6 +740,7 @@ function Workspace() {
       </div>
       </RibbonSide>
       <PartBoundary part="General tools rail" overlay><RightRail at="right" /></PartBoundary>
+      <PartBoundary part="Quick tools rail (right)" overlay><LeftRail at="right" /></PartBoundary>
       </div>
       <PartBoundary part="Floating toolbar" overlay><FloatingToolbar /></PartBoundary>
       <PartBoundary part="Suggested tools" overlay><SuggestNearCursor /></PartBoundary>

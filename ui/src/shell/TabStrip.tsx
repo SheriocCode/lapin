@@ -6,7 +6,7 @@
 
 import { useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { ALWAYS_SHOWN_TABS, chooseWorkspace, useInterface, visibleTabIds, WORKSPACE_IDS, WORKSPACE_LABELS, type WorkspaceId } from '../app/interface';
+import { ALWAYS_SHOWN_TABS, chooseWorkspace, useInterface, visibleTabIds, workspaceIds, workspaceName, isBuiltinWorkspace } from '../app/interface';
 import { ribbonTabs } from '../platform/modules';
 import { useUi } from '../app/store';
 import { useRecentTabs } from '../app/recentTabs';
@@ -20,16 +20,17 @@ import type { RibbonTabDef } from '../platform/module';
 export function WorkspaceSwitch() {
   const s = useInterface();
   const all = ribbonTabs();
-  const offered = WORKSPACE_IDS.filter((w) => (w === 'mine' ? s.mine !== null || s.workspace === 'mine' : w === 'all' || visibleTabIds({ ...s, workspace: w }, all).length > 1));
+  const offered = workspaceIds(s).filter((w) => !isBuiltinWorkspace(w) || w === 'all' || visibleTabIds({ ...s, workspace: w }, all).length > 1);
   const open = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const items: MenuItem[] = offered.map((w) => ({ label: WORKSPACE_LABELS[w], checked: s.workspace === w, onSelect: () => chooseWorkspace(w as WorkspaceId) }));
+    const items: MenuItem[] = offered.map((w) => ({ label: workspaceName(s, w), checked: s.workspace === w, onSelect: () => chooseWorkspace(w) }));
+    items.push({ label: 'Workspaces…', onSelect: () => useUi.setState({ dialog: 'workspaces' }) });
     items.push({ label: 'Customise the tabs…', onSelect: () => useUi.setState({ dialog: 'interface' }) });
     openContextMenu(r.left, r.bottom + 2, items);
   };
   return (
     <button type="button" className="workspace-switch" data-testid="workspace-switch" title="Workspace: the tabs a discipline works with" onClick={open}>
-      <span>{WORKSPACE_LABELS[s.workspace]}</span><ChevronDown size={13} />
+      <span>{workspaceName(s, s.workspace)}</span><ChevronDown size={13} />
     </button>
   );
 }
@@ -88,7 +89,7 @@ export function TabStrip({ tabs, current, open, onPick }: { tabs: RibbonTabDef[]
   }, [key, tabs.length]);
   // The two tabs used last stay in sight with View (audit P27), not only the first ones that fit.
   const recent = useRecentTabs((r) => r.tabs);
-  const { shown, more } = splitTabs(tabs, fit, current, [...ALWAYS_SHOWN_TABS, ...recent]);
+  const { shown, more } = splitTabs(tabs, fit, current, ['modify.selection', ...ALWAYS_SHOWN_TABS, ...recent]);
   // A tool dragged from another tab onto the My tools tab goes in it (decision 479); held there a moment, the tab opens, so the tool can be dropped in its place.
   const [hot, setHot] = useState<string | null>(null);
   // A My tools tab's name typed in place (a double-click, or Rename in its menu).

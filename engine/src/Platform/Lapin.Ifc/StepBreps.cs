@@ -100,6 +100,13 @@ public static class StepBreps
                             if (reversed) hole.T.ReverseInPlace();
                             mesh.Append(hole);
                         }
+                // Faced as the file says (each face its surface's way, by its sense); a file that is itself inconsistent (a face wound
+                // against its neighbours, a shell inside out) turned by the one repair extensions' parts get too, when it closes.
+                if (mesh != null && MeshOrientation.Outward(mesh.V, mesh.T).Triangles is { } outward)
+                {
+                    mesh.T.Clear();
+                    mesh.T.AddRange(outward);
+                }
                 meshes[id] = mesh;
             }
             var (faces, read, approx, skipped) = Fidelity(step, id);
@@ -296,7 +303,7 @@ public static class StepBreps
 
     /// <summary>
     /// A solid's faces (its outer shell's and its voids'), each read as the file has it, drawn approximately (an edge on a curve
-    /// Lapin does not read drawn straight; a B-spline face with holes drawn flat) or left out (a surface Lapin does not read), with why.
+    /// Lapin does not read drawn straight) or left out (a surface Lapin does not read), with why.
     /// </summary>
     static (int Faces, int Read, Dictionary<string, int> Approximated, Dictionary<string, int> Skipped) Fidelity(StepFile step, int solid)
     {
@@ -341,7 +348,6 @@ public static class StepBreps
                 if (!Curves.Contains(ck)) approximate ??= $"faces with an edge on {ck} drawn straight";
             }
         }
-        if (kind == "B_SPLINE_SURFACE_WITH_KNOTS" && bounds.Count > 1) approximate ??= "B-spline faces with holes drawn flat";
         return null;
     }
 
