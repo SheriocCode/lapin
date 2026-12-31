@@ -524,8 +524,11 @@ public sealed class CoreModule : ILapinModule
         // The standard property sets the user's parameters may go into, with their properties (StandardPsets).
         r.Query("params.standardSets", (_, _) => StandardPsets.ToJson());
 
+        // catalogue description: Change declared fields. Query fields.available with forUpdate=true for each target first. Use element.rename for the name.
         r.Command("element.update", "Change", (ctx, a) =>
         {
+            // catalogue attrs: Nonempty object of exact field keys and values. A null value removes that field when canClear is true. A clearOnly field accepts only null.
+            // catalogue ids: List of nonblank element ids. Combined with id, duplicates removed. All targets receive the same fields.
             if (a["attrs"] is not JsonObject { Count: > 0 } values)
                 throw Refusal.Invalid("attrs must contain at least one field.");
             // Args.Ids skips non-text entries. Never let a module edit only the valid subset.

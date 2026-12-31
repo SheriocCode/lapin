@@ -291,12 +291,43 @@ public static partial class FieldCatalog
         }
     }
 
+    // Class declarations only. A module may replace the generic edit entirely, even for a platform class.
+    static JsonObject UpdateFields(IQueryContext q, Entity e)
+    {
+        var fields = new JsonArray();
+        JsonObject Result(string scope) => new() { ["scope"] = scope, ["fields"] = fields };
+        if (q.Services.All<IDrivenElements>().Any(s => s.Drives(q.Model, e))) return Result("module");
+        if (StoredBodies.Has(e)) return Result("reference");
+        if (q.Describe(e.Class) is not { } descriptor) return Result("unavailable");
+
+        var pinned = Pins.Is(e);
+        foreach (var f in descriptor.Fields)
+        {
+            var readOnly = f.ReadOnly || (pinned && Pins.PlaceKeys.Contains(f.Key));
+            var field = new JsonObject
+            {
+                ["key"] = f.Key, ["kind"] = f.Kind, ["readOnly"] = readOnly,
+                ["canClear"] = !readOnly, ["clearOnly"] = !readOnly && f.Kind == "removeOnly",
+            };
+            if (f.Min is { } min) field["min"] = min;
+            if (f.Max is { } max) field["max"] = max;
+            if (f.Choices is { } choices) field["choices"] = new JsonArray(choices.Select(s => (JsonNode)s).ToArray());
+            fields.Add((JsonNode)field);
+        }
+        return Result("declared");
+    }
+
     public static void Register(IModuleRegistry r)
     {
-        // Every field an element's tags and formulas can read, grouped, with its value now and what it is (forum topic 84).
+        // catalogue description: Read tag and formula fields with values, or request only element.update rules for one target.
         r.Query("fields.available", (q, a) =>
         {
-            var e = q.Model.Get((string?)a["id"] ?? "") ?? throw new CommandException("Which element?");
+            // catalogue forUpdate: Set true for metadata only. Check each target. Scope declared describes generic fields, not a guarantee that an edit will succeed. Scope module, reference or unavailable offers no generic write contract.
+            var id = Args.Str(a["id"], "The id");
+            var e = q.Model.Get(id ?? "") ?? throw Refusal.Gone(id);
+            if (a["forUpdate"] is JsonValue v && v.TryGetValue<bool>(out var forUpdate))
+                return forUpdate ? UpdateFields(q, e) : Available(q, e);
+            if (a.ContainsKey("forUpdate")) throw Refusal.Invalid("forUpdate must be true or false.");
             return Available(q, e);
         });
         // The fields across the model or a filter's elements, and one field's values (FieldValues).
