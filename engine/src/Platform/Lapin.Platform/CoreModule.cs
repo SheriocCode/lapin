@@ -526,10 +526,14 @@ public sealed class CoreModule : ILapinModule
 
         r.Command("element.update", "Change", (ctx, a) =>
         {
-            // One element, or several (ids): each takes the same values.
-            var ids = Args.Ids(a).ToList();
-            if (ids.Count == 0) throw new CommandException("Nothing to change.");
-            var values = a["attrs"] as JsonObject ?? throw new CommandException("Nothing to change.");
+            if (a["attrs"] is not JsonObject { Count: > 0 } values)
+                throw Refusal.Invalid("attrs must contain at least one field.");
+            // Args.Ids skips non-text entries. Never let a module edit only the valid subset.
+            if (a["ids"] is { } many && (many is not JsonArray list || list.Any(n => n is not JsonValue v || !v.TryGetValue<string>(out _))))
+                throw Refusal.Invalid("ids must be a list of element ids.");
+            var ids = Args.Ids(a);
+            if (ids.Count == 0 || ids.Any(string.IsNullOrWhiteSpace))
+                throw Refusal.Invalid("Provide an element id or a list of element ids.");
             // What a module drives is its module's first: it may refuse a field, or set it in its own terms (docs/overrides.md, Driven elements).
             foreach (var id in Driven.Rest(ids, Driven.Before(ctx, new DrivenEdit("element.update", ids, a))))
             {
