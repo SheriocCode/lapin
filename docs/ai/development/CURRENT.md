@@ -2,7 +2,11 @@
 
 [工程操作](PROJECTS.md) · [架构决定](../README.md) · [路线图](../../../ROADMAP.md) · [评测](../../../benchmarks/README.md)
 
-在 `feat/agent-studio` 分支使用 **Lapin Studio dev**。已将 `origin/main` 同步至 `154404f51`（42 个提交，合并提交 `5b6eeaa3f`），合并前检查点为 `checkpoint/agent-studio-before-154404f51`（`a1a5e01c8`）。下次同步见[上游同步](PROJECTS.md#上游同步)。本轮未更新独立发行包。网页实验和独立稿件审查的记录已留在[归档](../archive/README.md)。
+在 `feat/agent-studio` 分支使用 **Lapin Studio dev**。2026-12-31 将 `origin/main` 从 `154404f51` 同步至 `9010c45fd`（138 个提交，合并提交 `d7af2fa57`）。本地合并前检查点为 `checkpoint/agent-studio-before-9010c45fd`（`3cfb7a5db`）。GitHub 开发分支为 `sherioc/feat/agent-studio`。下次同步见[上游同步](PROJECTS.md#上游同步)。网页实验和独立稿件审查的记录已留在[归档](../archive/README.md)。
+
+合并预查无文本冲突。核对了调度器、命令目录、零件、结构、IFC 和视口相关变动。行走控件与快捷工具占位冲突已在 `e6e016abd` 修复，见 [BUG-034](KNOWN-ISSUES.md#bug-034)。独立槽位 28 的引擎专项 955 过 12 跳，Studio 443 过 2 跳，界面相关回归 538 过 4 跳。两套类型检查、目录生成检查、目录测试 59 项和 2431 处命令调用核对通过。另行复测 [BUG-001](KNOWN-ISSUES.md#bug-001) 仍有 5 项失败，[BUG-004](KNOWN-ISSUES.md#bug-004) 仍缺 19 条罗语文案。
+
+Windows 独立桌面版使用合成工程和模拟助手，导航 6 项通过。前三次 WebView2 调试端口拒绝连接，换用较短的临时程序和用户目录后，原八轮测试用时约 124 秒通过，未确定启动失败原因。重开恢复 107743 个着色点且无新增测距，第二轮控制台一次 HTTP 409 未定位到具体路由。未切换日常槽位 22，未运行真实助手、现场工程或完整引擎套件，未更新独立发行包。
 
 每项独立改动验证后及时本地提交，切换任务前核对剩余差异。详见 [Git 提交节奏](../../../AGENTS.md#git-提交节奏)。
 
