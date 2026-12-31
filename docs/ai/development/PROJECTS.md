@@ -61,7 +61,7 @@ Windows x64 两个入口都使用 Tauri 2。日常开发和试用新功能选「
 
 - **安装版**。运行 `Lapin-Studio-版本-windows-x64-setup.exe`，按当前用户安装。程序尚无 Windows 代码签名，下载后可用 PowerShell 的 `Get-FileHash` 和同版 `SHA256SUMS.txt` 对照。校验值只能核对文件完整性。
 - **便携版**。完整解压 `Lapin-Studio-windows-x64.zip`，在解压后的 Lapin Studio 目录内运行 `Lapin Studio.exe`。保留相邻的 runtime 子目录。无需安装开发仓库、Node.js、.NET SDK 或 pnpm。两种发行形式都使用 Windows WebView2 运行时。便携版要求系统已安装 WebView2。
-- **工程位置**。启动时先读取环境变量 `LAPIN_PROJECTS_ROOT`，其次读取当前用户 `%LOCALAPPDATA%\Lapin\Studio\projects.txt` 内的一行 UTF-8 本机绝对路径，未配置时使用 `%USERPROFILE%\LapinProjects`。变更路径后重新启动。该配置只改变工程列表位置。移动数据时遵循下文的整目录备份步骤。
+- **工程位置**。在首页「我的工程」点「更改目录」，选择存放多个工程的上级文件夹。当前列表立即刷新，其他窗口可点刷新。已打开的工程仍在原位置，文件不会移动。点「恢复默认目录」回到 `%USERPROFILE%\LapinProjects`。选择保存在 `%LOCALAPPDATA%\Lapin\Studio\projects.txt`，开发版使用 `StudioDev` 目录。隔离配置使用 `LAPIN_PROJECT_USER_DATA` 替代 `%LOCALAPPDATA%`。若设置 `LAPIN_PROJECTS_ROOT`，启动配置优先且界面显示锁定。移动数据时遵循下文的整目录备份步骤。
 - **可选能力**。包内带有原生引擎、点云处理程序、QuickJS 及本地建模参考材料。Codex CLI、Python 建模环境、模型权重和账号需单独配置，凭据和旧项目授权不会打进发行包。新设备运行前需要确认外部链接可用。请勿把真实工程放入安装目录。
 
 ### 在另一台 Windows 电脑连接 Codex

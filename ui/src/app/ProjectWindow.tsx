@@ -9,7 +9,7 @@ export async function prepareStudio() {
   const {request}=library
   if(request && !library.opened){
     try{
-      library.base=await invoke<string>('studio_open',{name:request.name,create:request.create})
+      library.base=await invoke<string>('studio_open',{name:request.name,create:request.create,expectedFolder:request.folder??library.folder})
       library.opened=request.name
       if(request.create)library.names.push(request.name)
     }catch(e){
@@ -25,8 +25,9 @@ export async function prepareStudio() {
   sessionStorage.removeItem('studio.opening')
   if(request?.create && request.template)sessionStorage.setItem('studio.newTemplate',request.template)
   const fresh=!!request || intent===library.opened
-  if(fresh)remember(library.folder,library.opened,{time:Date.now()})
-  bindDesktop(library.folder,library.opened,fresh)
+  const openedFolder=library.openedFolder??library.folder
+  if(fresh)remember(openedFolder,library.opened,{time:Date.now()})
+  bindDesktop(openedFolder,library.opened,fresh)
   bindStudio(library.base)
   if (!location.search)history.replaceState(null,'','/?view=task')
 }

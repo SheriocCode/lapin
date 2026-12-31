@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { ArrowLeft, ArrowRight, Folder, FolderPlus, LoaderCircle, RefreshCw, Search, Star } from 'lucide-react'
 import type { Library, OpenRequest } from '../app/studioRecent'
 import type { ProjectTemplate } from './templates'
-import { recent, remember, setLibrary as updateLibrary } from '../app/studioRecent'
+import { activeInLibrary, recent, remember, setLibrary as updateLibrary } from '../app/studioRecent'
 import { startFinished } from '../app/safeMode'
 import { flushUserSettings } from '../app/userSettings'
 import { StudioUpdates } from './StudioUpdates'
@@ -25,6 +25,19 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
   const [busy,setBusy]=useState('')
   const [error,setError]=useState(initial.error||'')
   const progress=useRef<HTMLDialogElement>(null)
+  const opened=activeInLibrary(library)
+  async function changeFolder(reset=false){
+    setBusy('切换目录')
+    try{
+      if(await invoke<boolean>('studio_change_folder',{reset})){
+        setError('')
+        search('')
+        setName('')
+        await refresh()
+      }
+    }catch(e){setError(String(e))}
+    finally{setBusy('')}
+  }
   useEffect(()=>{
     if(hasWorkspace)void refresh()
   },[hasWorkspace])
@@ -33,12 +46,13 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
       const next=await invoke<Library>('studio_library')
       updateLibrary(next)
       setLibrary(next)
+      if(next.error)setError(next.error)
     }
     catch(e){setError(String(e))}
   }
   async function open(n:string,create=false){
-    if(!n||busy||!connected)return
-    if(!create && n===library.opened){
+    if(!n||busy||!connected||!library.folder)return
+    if(!create && n===opened){
       onResume()
       return
     }
@@ -47,7 +61,7 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
       return
     }
     if(hasWorkspace){
-      const request:OpenRequest={name:n,create,template:create?template:undefined}
+      const request:OpenRequest={name:n,create,template:create?template:undefined,folder:library.folder}
       setBusy(n)
       setError('')
       try{
@@ -61,7 +75,7 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
     setError('')
     setBusy(n)
     try{
-      await invoke('studio_open',{name:n,create})
+      await invoke('studio_open',{name:n,create,expectedFolder:library.folder})
     }catch(e){
       progress.current?.close()
       setBusy('')
@@ -95,7 +109,7 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
             <option value="">空白工程</option>
             {choices.map(c=><option key={c.id} value={c.id}>{t(c.label)}</option>)}
           </select>
-          <button className="btn lp-create" disabled={!connected||!!busy||!name.trim()}><FolderPlus size={16}/>新建工程</button>
+          <button className="btn lp-create" disabled={!connected||!!busy||!name.trim()||!library.folder}><FolderPlus size={16}/>新建工程</button>
         </form>
         <dialog ref={progress} onCancel={e=>e.preventDefault()}><LoaderCircle size={16}/> 正在打开 {busy}…</dialog>
         {error&&<p role="alert">{error}</p>}
@@ -105,15 +119,22 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
               onClick={()=>{remember(library.folder,n,{pinned:!pinned});setLibrary({...library})}}>
               <Star size={16} fill={pinned?'currentColor':'none'}/>
             </button>
-            <button aria-current={library.opened===n || undefined} disabled={!connected||!!busy} onClick={()=>void open(n)} title={n}>
+            <button aria-current={opened===n || undefined} disabled={!connected||!!busy} onClick={()=>void open(n)} title={n}>
               <Folder size={18}/><strong>{n}</strong>
-              <small>{library.opened===n?'返回当前工程':time?(label||'最近打开')+' · '+new Date(time).toLocaleDateString('zh-CN'):'打开工程'}</small>
-              {library.opened===n?<ArrowLeft size={16}/>:<ArrowRight size={16}/>}
+              <small>{opened===n?'返回当前工程':time?(label||'最近打开')+' · '+new Date(time).toLocaleDateString('zh-CN'):'打开工程'}</small>
+              {opened===n?<ArrowLeft size={16}/>:<ArrowRight size={16}/>}
             </button>
           </article>)}
           {!rows.length&&<p className="muted">{library.names.length?'未找到匹配的工程':'还没有工程，输入名称即可新建。'}</p>}
         </div>
-        <div className="lp-directory"><Folder size={14}/>{library.folder}</div>
+        <div className="lp-directory"><Folder size={14}/>{library.folder||'工程目录不可用'}</div>
+        <div className="lp-studio-updates">
+          {library.folderLocked ? <span>目录由 LAPIN_PROJECTS_ROOT 指定</span> : <>
+            <button className="btn" disabled={!!busy} onClick={()=>void changeFolder()}>更改目录</button>
+            <button className="btn" disabled={!!busy} onClick={()=>void changeFolder(true)}>恢复默认目录</button>
+            <span>仅切换工程列表，已有文件保留在原处。</span>
+          </>}
+        </div>
         {library.edition==='release' && <StudioUpdates/>}
   </section>
 }

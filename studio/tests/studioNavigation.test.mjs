@@ -4,6 +4,17 @@ import { hasWorkspace, bindDesktop, managedDocument, managedModel, resumeTarget,
 import { pendingDrafts, issueCount } from '../../ui/src/modules/scan/production/fieldLineage.ts'
 
 const engineering={id:'p',models:['建筑.lapin']}
+test('switching roots keeps the original document managed without resuming a namesake',async()=>{
+  const {bindDesktop,activeInLibrary,managedDocument,setLibrary}=await import('../../ui/src/app/studioRecent.ts?isolated')
+  bindDesktop('D:/one','North',false)
+  const library={folder:'D:/two',names:['North'],opened:'North',openedFolder:'D:/one'}
+  setLibrary(library)
+  assert.equal(activeInLibrary(library),null)
+  assert.equal(activeInLibrary({...library,folder:'D:/one'}),'North')
+  assert.ok(managedDocument('D:/one/North/Models/test.lapin'))
+  assert.ok(managedDocument('D:/two/North/Models/test.lapin'))
+  setLibrary(undefined)
+})
 const group={id:'g',direct:[{id:'one',status:'ready'},{id:'two',status:'failed'}]}
 const state={engineering,projects:[group]}
 test('Start preserves native edits and an engineering project even without a model',()=>{

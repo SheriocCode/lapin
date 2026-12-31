@@ -1,7 +1,10 @@
 import type { Project, StudioState } from '../modules/scan/production/types'
 
-export type OpenRequest = {name:string; create:boolean; template?:string}
-export type Library = {request?:OpenRequest|null; error?:string; folder:string; names:string[]; base:string|null; opened:string|null; edition:string}
+export type OpenRequest = {name:string; create:boolean; template?:string; folder?:string}
+export type Library = {request?:OpenRequest|null; error?:string; folder:string; folderLocked?:boolean; names:string[]; base:string|null; opened:string|null; openedFolder?:string; edition:string}
+export function activeInLibrary(library:Library){
+  return (library.openedFolder??library.folder)===library.folder ? library.opened : null
+}
 export let homeLibrary:Library|undefined
 export function setLibrary(value:Library){homeLibrary=value}
 
@@ -81,6 +84,7 @@ export function managedDocument(path:string) {
   if(!homeLibrary&&!desktop)return false
   const file=path.replaceAll('\\','/').toLowerCase()
   if(file.includes('/.lapin/projects/'))return true
+  if(desktop && file.startsWith([desktop.folder,desktop.name,'Models',''].join('/').replaceAll('\\','/').replace(/\/+/g,'/').toLowerCase()))return true
   const root=homeLibrary?.folder??desktop?.folder
   if(!root)return false
   const prefix=root.replaceAll('\\','/').replace(/\/+$/,'').toLowerCase()+'/'

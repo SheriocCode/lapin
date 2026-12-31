@@ -15,7 +15,7 @@ pub struct ProjectSession(Mutex<Option<Session>>);
 
 struct Session {
     child: Child,
-    project: Option<(String, String)>, // service address and name, absent for native home
+    project: Option<(String, String, PathBuf)>, // address, name and original root
 }
 
 impl Drop for ProjectSession {
@@ -50,23 +50,53 @@ pub(crate) fn portable() -> bool {
     option_env!("LAPIN_STUDIO_NODE") == Some("portable")
 }
 
-fn configured_root() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("LAPIN_PROJECTS_ROOT") {
-        return Ok(path.into());
+pub(crate) fn preferences() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LAPIN_PROJECT_USER_DATA")
+        .or_else(|| std::env::var_os("LOCALAPPDATA"))
+        .ok_or("未找到用户配置目录。")?;
+    let base = PathBuf::from(base);
+    if !base.is_absolute() {
+        return Err("用户目录必须是绝对路径。".into());
     }
+    Ok(base.join(if portable() {
+        "Lapin/Studio"
+    } else {
+        "Lapin/StudioDev"
+    }))
+}
+
+pub(crate) fn save_setting(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let parent = file.parent().ok_or("设置目录无效。")?;
+    let error = |_| "无法保存设置，请检查用户目录权限。";
+    std::fs::create_dir_all(parent).map_err(error)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(error)?;
+    temp.write_all(bytes).map_err(error)?;
+    temp.as_file().sync_all().map_err(error)?;
+    temp.persist(file).map_err(|e| error(e.error))?;
+    Ok(())
+}
+
+fn default_root() -> Result<PathBuf, String> {
     if !portable() {
         return option_env!("LAPIN_PROJECTS_ROOT")
             .map(PathBuf::from)
             .ok_or("未配置工程目录。".into());
     }
-    let settings = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("未找到用户配置目录。")?)
-        .join("Lapin/Studio/projects.txt");
+    Ok(
+        PathBuf::from(std::env::var_os("USERPROFILE").ok_or("未找到用户目录。")?)
+            .join("LapinProjects"),
+    )
+}
+
+fn configured_root() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("LAPIN_PROJECTS_ROOT") {
+        return Ok(path.into());
+    }
+    let settings = preferences()?.join("projects.txt");
     match std::fs::read_to_string(&settings) {
         Ok(path) => Ok(PathBuf::from(path.trim_start_matches('\u{feff}').trim())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PathBuf::from(
-            std::env::var_os("USERPROFILE").ok_or("未找到用户目录。")?,
-        )
-        .join("LapinProjects")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => default_root(),
         Err(e) => Err(format!("无法读取工程目录配置。{}", e)),
     }
 }
@@ -83,6 +113,54 @@ fn root() -> Result<PathBuf, String> {
     Ok(root)
 }
 
+fn apply_root(folder: &Path, settings: &Path) -> Result<(), String> {
+    if !folder.is_absolute() || !folder.is_dir() || folder.join("project.lapinproj").exists() {
+        return Err("请选择存放多个工程的上级文件夹，不要选单个工程。".into());
+    }
+    std::fs::read_dir(folder).map_err(|_| "无法读取该目录。")?;
+    let text = folder.to_str().ok_or("无法识别目录名。")?;
+    if text.trim() != text || text.contains(['\n', '\r']) {
+        return Err("目录名无效。".into());
+    }
+    save_setting(settings, text.as_bytes())
+}
+
+#[tauri::command]
+pub async fn studio_change_folder(
+    window: tauri::WebviewWindow,
+    reset: bool,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if !ENABLED || window.label() != "main" || std::env::var_os("LAPIN_PROJECTS_ROOT").is_some() {
+        return Err("工程目录由启动配置指定。".into());
+    }
+    let settings = preferences()?.join("projects.txt");
+    if reset {
+        let folder = default_root()?;
+        std::fs::create_dir_all(&folder).map_err(|_| "无法创建默认目录。")?;
+        apply_root(&folder, &settings)?;
+    } else {
+        let mut picker = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("选择工程根目录（不会移动已有工程）");
+        if let Ok(folder) = configured_root() {
+            if folder.is_dir() {
+                picker = picker.set_directory(folder);
+            }
+        }
+        let Some(file) = picker.blocking_pick_folder() else {
+            return Ok(false);
+        };
+        apply_root(
+            &file.into_path().map_err(|_| "请选择本机目录。")?,
+            &settings,
+        )?;
+    }
+    Ok(true)
+}
+
 fn valid(name: &str) -> bool {
     !name.is_empty()
         && name == name.trim()
@@ -91,11 +169,42 @@ fn valid(name: &str) -> bool {
         && !name.contains(['/', '\\', ':', '\0'])
 }
 
+#[test]
+fn folder_switch_preserves_projects_and_rejects_bad_roots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = tmp.path().join("profile/projects.txt");
+    let old = tmp.path().join("工程 A");
+    let new = tmp.path().join("其他位置");
+    let project = old.join("North");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("project.lapinproj"), b"original").unwrap();
+    apply_root(&old, &settings).unwrap();
+    for bad in [&new, &project, Path::new("relative")] {
+        assert!(apply_root(bad, &settings).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&settings).unwrap(),
+            old.to_str().unwrap()
+        );
+    }
+    std::fs::create_dir(&new).unwrap();
+    apply_root(&new, &settings).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&settings).unwrap(),
+        new.to_str().unwrap()
+    );
+    assert_eq!(
+        std::fs::read(project.join("project.lapinproj")).unwrap(),
+        b"original"
+    );
+    assert!(!new.join("North").exists());
+}
+
 #[derive(Serialize, serde::Deserialize)]
 pub struct OpenRequest {
     name: String,
     create: bool,
     template: Option<String>,
+    folder: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -105,17 +214,33 @@ pub struct Library {
     request: Option<OpenRequest>,
     base: Option<String>,
     opened: Option<String>,
+    #[serde(rename = "openedFolder")]
+    opened_folder: Option<PathBuf>,
+    #[serde(rename = "folderLocked")]
+    folder_locked: bool,
+    error: Option<String>,
     edition: &'static str,
 }
 
 #[tauri::command]
 pub fn studio_library(session: State<'_, Arc<ProjectSession>>) -> Result<Library, String> {
-    let folder = root()?;
+    if !ENABLED {
+        return Err("此构建未启用工程管理。".into());
+    }
+    let mut error = None;
+    let folder = root().unwrap_or_else(|e| {
+        error = Some(e);
+        PathBuf::new()
+    });
     let mut names = Vec::new();
-    for item in std::fs::read_dir(&folder)
-        .map_err(|e| e.to_string())?
-        .flatten()
-    {
+    let items = if error.is_none() {
+        std::fs::read_dir(&folder)
+            .map_err(|e| error = Some(e.to_string()))
+            .ok()
+    } else {
+        None
+    };
+    for item in items.into_iter().flatten().flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
         if valid(&name)
             && item.file_type().is_ok_and(|v| v.is_dir())
@@ -130,7 +255,8 @@ pub fn studio_library(session: State<'_, Arc<ProjectSession>>) -> Result<Library
     // Only the first boot can consume a new-window request. Refreshing the
     // library (or the webview) must never replay a project creation.
     let request = if session.is_none() {
-        std::env::args().nth(1)
+        std::env::args()
+            .nth(1)
             .and_then(|arg| serde_json::from_str(arg.strip_prefix("--studio-request=")?).ok())
     } else {
         None
@@ -139,8 +265,11 @@ pub fn studio_library(session: State<'_, Arc<ProjectSession>>) -> Result<Library
         request,
         folder,
         names,
-        base: project.map(|(base, _)| base.clone()),
-        opened: project.map(|(_, name)| name.clone()),
+        base: project.map(|p| p.0.clone()),
+        opened: project.map(|p| p.1.clone()),
+        opened_folder: project.map(|p| p.2.clone()),
+        folder_locked: std::env::var_os("LAPIN_PROJECTS_ROOT").is_some(),
+        error,
         edition: if portable() { "release" } else { "dev" },
     })
 }
@@ -159,7 +288,8 @@ pub fn studio_home(request: Option<OpenRequest>) -> Result<(), String> {
         let json = serde_json::to_string(&request).map_err(|e| e.to_string())?;
         command.arg(format!("--studio-request={json}"));
     }
-    command.env_remove("LAPIN_OPEN")
+    command
+        .env_remove("LAPIN_OPEN")
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -283,8 +413,16 @@ pub async fn studio_open(
     engine: State<'_, Arc<Engine>>,
     name: Option<String>,
     create: bool,
+    expected_folder: Option<PathBuf>,
 ) -> Result<String, String> {
-    let folder = root()?;
+    let folder = if name.is_some() {
+        root()?
+    } else {
+        PathBuf::new()
+    };
+    if name.is_some() && expected_folder.as_ref() != Some(&folder) {
+        return Err("工程目录已更改，请刷新列表后重新选择。".into());
+    }
     let target = if let Some(n) = &name {
         if !valid(n) {
             return Err("工程名称无效。".into());
@@ -318,7 +456,7 @@ pub async fn studio_open(
         // Dropping its stdin signals the owner, including on a window exit.
         if let Some(mut home) = state.replace(Session {
             child,
-            project: name.map(|n| (ready.base.clone(), n)),
+            project: name.map(|n| (ready.base.clone(), n, folder)),
         }) {
             drop(home.child.stdin.take());
             std::thread::spawn(move || {

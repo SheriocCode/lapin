@@ -189,7 +189,7 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
     env.PATH=join(process.env.SystemRoot,'System32')
     env.LAPIN_PROJECT_USER_DATA=join(root,'profile')
     env.LOCALAPPDATA=join(root,'appdata')
-    const settings=join(env.LOCALAPPDATA,'Lapin','Studio')
+    const settings=join(env.LAPIN_PROJECT_USER_DATA,'Lapin','Studio')
     mkdirSync(settings,{recursive:true})
     writeFileSync(join(settings,'projects.txt'),'\ufeff'+projects+'\r\n')
   }else env.LAPIN_PROJECTS_ROOT=projects
