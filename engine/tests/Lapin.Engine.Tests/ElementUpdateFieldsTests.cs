@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Lapin.Architecture;
 using Lapin.Model;
 using Lapin.Platform;
+using Lapin.Protocol;
 using Lapin.Structure;
 
 namespace Lapin.Engine.Tests;
@@ -39,13 +40,32 @@ public class ElementUpdateFieldsTests
     [Theory]
     [InlineData("null")]
     [InlineData("\"yes\"")]
+    [InlineData("\"false\"")]
+    [InlineData("\"true\"")]
+    [InlineData("0")]
+    [InlineData("1")]
     [InlineData("{}")]
     public void Malformed_update_requests_do_not_fall_back_to_values(string invalid)
     {
         var f = new Fixture();
-        var error = Assert.Throws<CommandException>(() => f.Session.Query("fields.available",
-            new JsonObject { ["id"] = f.Storey, ["forUpdate"] = JsonNode.Parse(invalid) }));
+        var args = new JsonObject { ["id"] = f.Storey, ["forUpdate"] = JsonNode.Parse(invalid) };
+        var wire = CommandCatalogue.Coerce(f.Session, "fields.available", args, query: true);
+        var error = Assert.Throws<CommandException>(() => f.Session.Query("fields.available", wire));
         Assert.Equal(Refusal.InvalidArgument, error.Code);
+    }
+
+    [Fact]
+    public void Explicit_boolean_modes_reach_the_handler_unchanged()
+    {
+        var f = new Fixture();
+        foreach (var mode in new[] { true, false })
+        {
+            var args = new JsonObject { ["id"] = f.Storey, ["forUpdate"] = mode };
+            var wire = CommandCatalogue.Coerce(f.Session, "fields.available", args, query: true);
+            var result = f.Session.Query("fields.available", wire)!;
+            Assert.Equal(mode, result["fields"] is JsonArray);
+            Assert.Equal(!mode, result["groups"] is JsonArray);
+        }
     }
 
     [Fact]

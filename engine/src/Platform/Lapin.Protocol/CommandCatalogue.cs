@@ -129,6 +129,8 @@ public static class CommandCatalogue
         foreach (var arg in (entry?["args"] as JsonArray ?? []).OfType<JsonObject>())
         {
             if ((string?)arg["name"] is not { } key || (string?)arg["type"] is not { } type || args[key] is not JsonValue v) continue;
+            // This flag selects a metadata-only response. Let the query reject malformed flags before returning any values.
+            if (query && name == "fields.available" && key == "forUpdate") continue;
             if (Coerced(v, type) is { } changed) Edited()[key] = changed;
         }
         if (!query && name == "edit.batch" && depth < 8 && (copy ?? args)["steps"] is JsonArray steps)
