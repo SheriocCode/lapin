@@ -72,6 +72,33 @@ public sealed class JoineryCopiesTests
         return mesh.Id;
     }
 
+    [Theory]
+    [InlineData(9.76, 0.83)]
+    [InlineData(2.11, 1.17)]
+    public void Local_solids_are_identical_when_a_different_placement_builds_the_body_first(double along, double sill)
+    {
+        var f = new Fixture();
+        var wall = f.Wall(0.13, 0.31, 15.13, 4.89, height: 3);
+        var id = Window(f, wall, 2.11, new JsonObject { ["width"] = 1.23, ["height"] = 1.31, ["sill"] = 0.83 });
+        var original = f.Session.Geometry(id)!.Instance!;
+        var glass = original.Local!.Single(p => p.Key == "glass").Material!;
+        f.Run("architecture.moveOpening", new JsonObject { ["id"] = id, ["along"] = along, ["sill"] = sill });
+        Assert.Equal(original.Body, f.Session.Geometry(id)!.Instance!.Body);
+        // Force a fresh local build at the second placement without changing the shape.
+        f.Run("material.update", new JsonObject { ["id"] = glass, ["color"] = "#457890" });
+        var rebuilt = f.Session.Geometry(id)!.Instance!;
+        Assert.NotEqual(original.Body, rebuilt.Body);
+        Assert.NotEqual(original.Xf, rebuilt.Xf);
+        Assert.Equal(original.Local!.Count, rebuilt.Local!.Count);
+        foreach (var (before, after) in original.Local.Zip(rebuilt.Local))
+        {
+            Assert.Equal(before.Solid.Vertices, after.Solid.Vertices);
+            Assert.Equal(Measure.SurfaceArea(before.Solid), Measure.SurfaceArea(after.Solid));
+            Assert.Equal(Measure.Volume(before.Solid), Measure.Volume(after.Solid));
+        }
+        AssertPlaced(f, f.Session.Snapshot(), id);
+    }
+
     [Fact]
     public void Doors_and_windows_of_one_type_share_one_mesh_each_placed_where_it_is_built()
     {

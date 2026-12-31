@@ -986,10 +986,11 @@ public static class Openings
         var openMode = fill.Str("openMode") ?? "auto";
         // A curved wall's too (forum topic 288): its reveal, sills, surround and threshold follow the arc.
         var dressing = new Dressing(m, wall, f, p, spec, sx, sy, bay);
-        var parts = FillParts(m, spec, wall, f, p, sx, sy, bay, openMode, dressing);
+        var parts = FillParts(m, spec, wall, f, p, bay, openMode, dressing);
         // The 3D view draws it as a copy of its body (decision 2431): the same build in the opening's own frame, placed by a turn and
         // a move. Every other reader (plans, sections, quantities, schedules, exports) keeps the parts built where it stands.
-        var shared = dressing.Curved ? null : CopyOf(m, fill, f, p, parts, local => FillParts(m, spec, wall, local, p, sx, sy, bay, openMode, new Dressing(m, wall, local, p, spec, sx, sy, bay)));
+        var shared = dressing.Curved ? null : CopyOf(m, fill, f, p, parts, () =>
+            FillParts(m, spec, wall, f, p, bay, openMode, new Dressing(m, wall, f, p, spec, sx, sy, bay, local: true)));
         if (bay)
         {
             Vec2 P(double x, double y) => f.Start + f.Dir * (p.Along + sx * x) + f.Left * (f.Centre - sy * y);
@@ -1002,14 +1003,12 @@ public static class Openings
     }
 
     /// <summary>A door's or window's parts in its wall's frame <paramref name="f"/>: the type's body (a bay's faces and pieces), then the details round it.</summary>
-    static List<GeometryPart> FillParts(IModelView m, JoinerySpec spec, Entity wall, WallFrame f, Placed p, int sx, int sy, bool bay, string openMode, Dressing dressing)
+    static List<GeometryPart> FillParts(IModelView m, JoinerySpec spec, Entity wall, WallFrame f, Placed p, bool bay, string openMode, Dressing dressing)
     {
-        if (bay) return BayParts(m, spec, wall, f, p, sx, sy, dressing);
-        // Type Y (+ to the exterior) is the wall's right: −left.
-        Vec3 Map(double x, double y, double z) => f.At(p.Along + sx * x, f.Centre - sy * y, p.FillSill + z);
+        if (bay) return BayParts(m, spec, wall, f, p, dressing);
         var parts = new List<GeometryPart>();
         // The plain boards cover the parapet under them in plan as the detailed sills do (decision 1640).
-        parts.AddRange(BodyParts(m, spec, Joinery.Boxes(spec, open: openMode == "open").Where(b => !dressing.Replaces(b)), Map).Select(x => x.Key == "board" ? x with { CoversInPlan = true } : x));
+        parts.AddRange(BodyParts(m, spec, Joinery.Boxes(spec, open: openMode == "open").Where(b => !dressing.Replaces(b)), dressing.Map).Select(x => x.Key == "board" ? x with { CoversInPlan = true } : x));
         parts.AddRange(dressing.Parts());
         return parts;
     }
@@ -1029,13 +1028,11 @@ public static class Openings
     /// thickness and layers, the hand, the closure, the sills…) is in it without being named. Null when it cannot be a copy: a frame
     /// that is not a turn (never from <see cref="FrameOf"/>), a part made of a mesh or of copies, a grain laid in the world.
     /// </summary>
-    static SharedInstance? CopyOf(IModelView m, Entity fill, WallFrame f, Placed p, IReadOnlyList<GeometryPart> placed, Func<WallFrame, List<GeometryPart>> build)
+    static SharedInstance? CopyOf(IModelView m, Entity fill, WallFrame f, Placed p, IReadOnlyList<GeometryPart> placed, Func<List<GeometryPart>> build)
     {
         if (placed.Count == 0 || placed.Any(x => x.Mesh != null || x.Unit != null || x.Grain != null)) return null;
         if (Math.Abs(f.Left.X + f.Dir.Y) > 1e-12 || Math.Abs(f.Left.Y - f.Dir.X) > 1e-12 || Math.Abs(f.Dir.Length - 1) > 1e-12) return null;
-        // f.At(p.Along + x, f.Centre + y, p.FillSill + z) = (x, y, z).
-        var local = f with { Start = new Vec2(-p.Along, -f.Centre), Dir = new Vec2(1, 0), Left = new Vec2(0, 1), Base = -p.FillSill };
-        var parts = build(local);
+        var parts = build();
         if (parts.Count != placed.Count) return null;
         for (var i = 0; i < parts.Count; i++)
             if (parts[i].Key != placed[i].Key || parts[i].Name != placed[i].Name || parts[i].Mesh != null || parts[i].Grain != null) return null;
@@ -1142,16 +1139,15 @@ public static class Openings
     /// role, its material by the type's), the corner posts with the frames, then the seat, sill, base, roof and flashing as
     /// parts of their own with their materials, and the reveal's finish in the wall's opening.
     /// </summary>
-    static List<GeometryPart> BayParts(IModelView m, JoinerySpec spec, Entity wall, WallFrame f, Placed p, int sx, int sy, Dressing? dressing)
+    static List<GeometryPart> BayParts(IModelView m, JoinerySpec spec, Entity wall, WallFrame f, Placed p, Dressing dressing)
     {
-        Vec3 Map(double x, double y, double z) => f.At(p.Along + sx * x, f.Centre - sy * y, p.FillSill + z);
         var t = f.YMax - f.YMin;
         var zFloor = -(p.FillSill + wall.Num("baseOffset"));
         var faces = BayWindows.Faces(spec, t / 2);
         var parts = new List<GeometryPart>();
         foreach (var group in BayWindows.Pieces(spec, t, zFloor).GroupBy(x => x.Key))
         {
-            var solids = group.Select(x => BayWindows.Make(x, faces, Map)).OfType<Solid>().ToList();
+            var solids = group.Select(x => BayWindows.Make(x, faces, dressing.Map)).OfType<Solid>().ToList();
             if (solids.Count == 0) continue;
             var first = group.First();
             var named = first.Key.StartsWith("bay:", StringComparison.Ordinal);
@@ -1166,7 +1162,7 @@ public static class Openings
             var color = named ? (material != null ? Materials.ColorOf(m, material) : first.Material is { Length: > 0 } n2 ? Materials.DefaultColor(n2) : fallback!) : RoleColor(m, spec, first.Key, material);
             parts.Add(new GeometryPart(first.Name, color, Combine(solids, first.Key), material, first.Key));
         }
-        if (dressing != null) parts.AddRange(dressing.Parts());
+        parts.AddRange(dressing.Parts());
         return parts;
     }
 
@@ -1204,7 +1200,7 @@ public static class Openings
         readonly IModelView _m;
         readonly JoinerySpec _spec;
         readonly JoineryDetails _d;
-        readonly Func<double, double, double, Vec3> _map;
+        public Func<double, double, double, Vec3> Map { get; }
         readonly double _t, _yFE, _yFI;
         readonly (double Thickness, string? Material)[] _finish; // [0] the exterior side, [1] the interior
         // A closure's sides (forum topic 393, decision 1281): [0] the exterior, [1] the interior; null: the reveal as its type says.
@@ -1226,7 +1222,7 @@ public static class Openings
         readonly double _boxInset;
         readonly bool _boxCovered, _boxReturn;
 
-        public Dressing(IModelView m, Entity wall, WallFrame f, Placed p, JoinerySpec spec, int sx, int sy, bool revealOnly = false)
+        public Dressing(IModelView m, Entity wall, WallFrame f, Placed p, JoinerySpec spec, int sx, int sy, bool revealOnly = false, bool local = false)
         {
             _m = m;
             _arc = PathCurve.Of(wall) is { IsArc: true } c ? c : null;
@@ -1241,7 +1237,11 @@ public static class Openings
             // A bay, bow or box window (report #60) keeps only the reveal: its sills, seat and roof are its own.
             if (revealOnly) spec = spec with { Details = new JoineryDetails(Reveal: spec.Details?.Reveal) };
             _spec = spec;
-            _map = (x, y, z) => f.At(p.Along + sx * x, f.Centre - sy * y, p.FillSill + z);
+            // Type Y points outside (opposite the wall's left). A shared body's local vertices must not
+            // inherit rounding from adding and subtracting the first opening's wall station or sill.
+            Map = local
+                ? (x, y, z) => new Vec3(sx * x, -sy * y, z)
+                : (x, y, z) => f.At(p.Along + sx * x, f.Centre - sy * y, p.FillSill + z);
             _t = f.YMax - f.YMin;
             _yFE = spec.Frame.Offset + spec.Frame.Depth / 2;
             _yFI = spec.Frame.Offset - spec.Frame.Depth / 2;
@@ -1422,7 +1422,7 @@ public static class Openings
         Solid? Box(double x0, double x1, double y0, double y1, double z0, double z1, string role)
         {
             if (!(x1 - x0 > 1e-6 && y1 - y0 > 1e-6 && z1 - z0 > 1e-6)) return null;
-            if (_arc is not { } c) return Openings.Box(new JoineryBox(role, new Vec3(x0, y0, z0), new Vec3(x1, y1, z1)), _map);
+            if (_arc is not { } c) return Openings.Box(new JoineryBox(role, new Vec3(x0, y0, z0), new Vec3(x1, y1, z1)), Map);
             var (sa, sb) = Ordered(S(x0), S(x1));
             var (wa, wb) = Ordered(Wy(y0), Wy(y1));
             return Foot(c.Band(_ => sa, _ => sb, wa, wb), z0, z1, role);
@@ -1519,8 +1519,8 @@ public static class Openings
         Solid? Swept(double x0, double x1, IReadOnlyList<(double Y, double Z)> profile, string role)
         {
             if (x1 - x0 < 1e-6) return null;
-            var pts = profile.Select(q => _map(x0, q.Y, q.Z)).ToList();
-            return Prism.Extrude(pts, null, _map(x1, 0, 0) - _map(x0, 0, 0), role);
+            var pts = profile.Select(q => Map(x0, q.Y, q.Z)).ToList();
+            return Prism.Extrude(pts, null, Map(x1, 0, 0) - Map(x0, 0, 0), role);
         }
 
         bool SillInsideOn => _d.SillInside is { On: true };
@@ -1629,7 +1629,7 @@ public static class Openings
                 else if (JoineryShapes.Shaped(_spec))
                 {
                     var shaped = new List<Solid>();
-                    if (Openings.Box(SurroundOutline(_spec, w, YExt, YExt + dpt), _map) is { } arch) shaped.Add(arch);
+                    if (Openings.Box(SurroundOutline(_spec, w, YExt, YExt + dpt), Map) is { } arch) shaped.Add(arch);
                     if (sur.Sill && !_spec.IsDoor && !JoineryShapes.Ringed(_spec) && Box(-W / 2 - w, W / 2 + w, YExt, YExt + dpt, -w, 0, "surround") is { } band) shaped.Add(band);
                     if (shaped.Count > 0) yield return new GeometryPart("Surround", ColorOf(id, sur.Material, "#e0d8c8"), Combine(shaped, "surround"), id, "surround");
                 }
@@ -1707,7 +1707,7 @@ public static class Openings
             foreach (var piece in WindowDressings.Pieces(_spec, WindowDressings.Of(_spec, _t)))
             {
                 var id = MaterialNamed(_m, piece.Material);
-                var solids = piece.Boxes.Select(x => Openings.Box(x, _map)).OfType<Solid>().ToList();
+                var solids = piece.Boxes.Select(x => Openings.Box(x, Map)).OfType<Solid>().ToList();
                 if (piece.Swept is { } sw && Swept(sw.X0, sw.X1, sw.Profile, piece.Key) is { } swept) solids.Add(swept);
                 if (solids.Count > 0) yield return new GeometryPart(piece.Name, ColorOf(id, piece.Material, piece.Color), Combine(solids, piece.Key), id, piece.Key);
             }
