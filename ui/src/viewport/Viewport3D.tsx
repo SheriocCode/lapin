@@ -4124,7 +4124,7 @@ function Viewport3DView({ onGl, antialias }: { onGl: (ev: 'failed' | 'lost' | 'r
         </Docked>
       )}
       {!renderMode.on && <>
-        {walkStart ? <Docked at="bc" order={1}>
+        {walkStart ? <Docked at="bc" order={0}>
           <div className="view-zoom" data-overlay="view-zoom"><OrbitButtons center={center} selected={false} walking/></div>
         </Docked> : <ViewZoom><OrbitButtons center={center} selected={!!selected.length}/></ViewZoom>}
         <OrbitOverlay center={center} walking={!!walkStart}/>

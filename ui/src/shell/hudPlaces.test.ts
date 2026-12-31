@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DOCK_SLOTS } from './OverlayDock';
 import { HUD_DOCKS, HUD_PLACES, placeKey } from './hudPlaces';
@@ -16,7 +16,7 @@ function claims(): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const add = (k: string, f: string) => { (out.get(k) ?? out.set(k, new Set()).get(k)!).add(f); };
   for (const f of walk(SRC)) {
-    const rel = f.slice(SRC.length + 1);
+    const rel = relative(SRC, f).split(sep).join('/');
     if (rel === 'shell/OverlayDock.tsx') continue;
     const s = readFileSync(f, 'utf8');
     for (const m of s.matchAll(/<Docked ([^>]*?)>/g)) {
