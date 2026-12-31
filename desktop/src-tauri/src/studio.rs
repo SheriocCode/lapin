@@ -46,7 +46,7 @@ impl ProjectSession {
     }
 }
 
-fn portable() -> bool {
+pub(crate) fn portable() -> bool {
     option_env!("LAPIN_STUDIO_NODE") == Some("portable")
 }
 

@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { makeRoom, reservePort } from './browser.mjs'
+import { studioVersion } from '../version.mjs'
 import { command } from './nativeCommand.ts'
 import { observeFiles } from '../server/astraEvidence.ts'
 import { ProjectDirectory } from '../server/projectDirectory.ts'
@@ -184,7 +185,8 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
       assert.equal(createHash('sha256').update(readFileSync(join(app,file))).digest('hex'),hash,file)
     }
     for(const key of Object.keys(env))if(/^(path$|node_|dotnet_|lapin_|cargo_|pnpm_)/i.test(key))delete env[key]
-    env.PATH=join(env.SystemRoot,'System32')
+    // Windows resolves environment names case-insensitively only on process.env.
+    env.PATH=join(process.env.SystemRoot,'System32')
     env.LAPIN_PROJECT_USER_DATA=join(root,'profile')
     env.LOCALAPPDATA=join(root,'appdata')
     const settings=join(env.LOCALAPPDATA,'Lapin','Studio')
@@ -456,6 +458,11 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
         continue
       }
       await page.locator('.lp-project-start').waitFor({timeout:15000})
+      if(archive){
+        const updates=page.locator('#studio-library').getByRole('button',{name:'检查更新',exact:true})
+        await updates.waitFor({state:'visible',timeout:5000})
+        assert.equal(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('plugin:app|version')),studioVersion)
+      }
       assert.equal(await page.locator('.lp-directory').innerText(),projects)
       if(review){
         await page.locator('.start-right [data-template="house"]').waitFor({timeout:5000})

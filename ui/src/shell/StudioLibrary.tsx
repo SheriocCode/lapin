@@ -7,6 +7,7 @@ import type { ProjectTemplate } from './templates'
 import { recent, remember, setLibrary as updateLibrary } from '../app/studioRecent'
 import { startFinished } from '../app/safeMode'
 import { flushUserSettings } from '../app/userSettings'
+import { StudioUpdates } from './StudioUpdates'
 import '../app/projectWindow.css'
 
 interface Props {
@@ -113,5 +114,6 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
           {!rows.length&&<p className="muted">{library.names.length?'未找到匹配的工程':'还没有工程，输入名称即可新建。'}</p>}
         </div>
         <div className="lp-directory"><Folder size={14}/>{library.folder}</div>
+        {library.edition==='release' && <StudioUpdates/>}
   </section>
 }

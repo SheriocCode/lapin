@@ -2,9 +2,11 @@
 // Never copy .artifacts, user profiles, generic build roots or developer settings.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { build } from '../ui/node_modules/vite/dist/node/index.js'
+import { studioVersion } from './version.mjs'
 
 const repo=resolve(import.meta.dirname,'..')
 const artifacts=join(repo,'.artifacts')
@@ -19,12 +21,14 @@ function run(cmd,args,cwd=repo,extra={}) {
   if(child.error)throw child.error
   if(child.status!==0)throw Error(basename(cmd)+' 退出码 '+child.status)
 }
-const config={identifier:'com.lapin.studio',productName:'Lapin Studio',
-  build:{frontendDist:'../../.artifacts/agent-ui'}}
+const config={identifier:'com.lapin.studio',productName:'Lapin Studio',version:studioVersion,
+  build:{frontendDist:'../../.artifacts/studio-package-ui'}}
 mkdirSync(artifacts,{recursive:true})
-if(!flags.includes('--reuse-engine')) run(process.execPath,['studio/build.mjs'])
+if(!flags.includes('--reuse-engine')) run(process.execPath,['studio/build.mjs'],repo,{LAPIN_UI_OUT:join(artifacts,'studio-package-ui')})
+const rustFlags=[env.CARGO_ENCODED_RUSTFLAGS,'--remap-path-prefix='+homedir()+'=/build/home',
+  '--remap-path-prefix='+repo+'=/build/lapin'].filter(Boolean).join('\x1f')
 run('cargo',['build','--release','--manifest-path','desktop/src-tauri/Cargo.toml','--locked','--bin','lapin-desktop'],
-  repo,{TAURI_CONFIG:JSON.stringify(config)})
+  repo,{TAURI_CONFIG:JSON.stringify(config),CARGO_ENCODED_RUSTFLAGS:rustFlags})
 const output=mkdtempSync(join(artifacts,'studio-win-x64-'))
 const app=join(output,'Lapin Studio')
 const runtime=join(app,'runtime')
@@ -114,7 +118,7 @@ const hashes=[]
 for(const file of files){
   if(file.isDirectory())continue
   const path=join(file.parentPath,file.name)
-  if(!file.isFile()||/\.(laz|las|xyz|e57|ply|lapin|lapinproj|db|log|pdb|env|key)$/i.test(file.name))
+  if(!file.isFile()||/\.(laz|las|xyz|e57|ply|rvt|rfa|ifc|lapin|lapinproj|db|sqlite|log|pdb|env|key|pem|pfx)$/i.test(file.name))
     throw Error('Unexpected distribution file '+file.name)
   hashes.push(createHash('sha256').update(readFileSync(path)).digest('hex')+'  '+relative(app,path).replaceAll('\\','/'))
 }
@@ -128,12 +132,15 @@ if(!flags.includes('--portable-only')){
   for(const dir of ['runtime']){
     resources[relative(tauri,join(app,dir)).replaceAll('\\','/')]=dir
   }
-  const settings={...config,bundle:{active:true,targets:['nsis'],resources,createUpdaterArtifacts:false,
+  const settings={...config,bundle:{active:true,targets:['nsis'],resources,useLocalToolsDir:true,createUpdaterArtifacts:false,
     windows:{nsis:{installMode:'currentUser',languages:['SimpChinese','English'],compression:'zlib'}}}}
   run(process.execPath,[join(repo,'node_modules/@tauri-apps/cli/tauri.js'),'bundle','--ci','--bundles','nsis','--config',JSON.stringify(settings)],tauri)
   const nsis=join(tauri,'target/release/bundle/nsis')
-  const installer=readdirSync(nsis).find(n=>n.startsWith('Lapin Studio_')&&n.endsWith('-setup.exe'))
-  if(!installer)throw Error('未找到安装程序')
-  copyFileSync(join(nsis,installer),join(output,installer))
-  console.log('Installer',join(output,installer))
+  const installer='Lapin Studio_'+studioVersion+'_x64-setup.exe'
+  if(!existsSync(join(nsis,installer)))throw Error('未找到安装程序')
+  const setup=join(output,'Lapin-Studio-'+studioVersion+'-windows-x64-setup.exe')
+  copyFileSync(join(nsis,installer),setup)
+  console.log('Installer',setup)
+  const sums=[setup,archive].map(path=>createHash('sha256').update(readFileSync(path)).digest('hex')+'  '+basename(path))
+  writeFileSync(join(output,'SHA256SUMS.txt'),sums.join('\n')+'\n')
 }

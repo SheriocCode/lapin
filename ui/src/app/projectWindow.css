@@ -7,6 +7,10 @@
 .lp-project-start [role=alert] { color:var(--accent); overflow-wrap:anywhere; }
 .lp-project-start dialog { background:var(--panel); color:var(--ink); border:1px solid var(--rule); border-radius:6px; }
 .lp-directory { font-size:12px; margin-top:6px; }
+.lp-studio-updates { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-top:10px; font-size:12px; color:var(--ink-muted); overflow-wrap:anywhere; }
+.lp-studio-updates .btn,.lp-studio-updates [role=status] { display:inline-flex; align-items:center; gap:5px; }
+.lp-project-start .lp-studio-updates .btn { margin:0; width:auto; min-height:26px; padding:4px 8px; font-size:12px; color:var(--ink); text-transform:none; }
+.lp-studio-updates strong,.lp-studio-updates [role=status] svg { color:var(--accent); }
 .lp-directory,.lp-library header,.lp-library label,.lp-project-rows article,.lp-project-rows article>button { display:flex; align-items:center; gap:10px; }
 .lp-directory { color:var(--ink-muted); overflow-wrap:anywhere; }
 .lp-directory svg,.lp-library svg { flex:none; }

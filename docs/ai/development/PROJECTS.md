@@ -4,7 +4,7 @@
 
 ## 从桌面打开
 
-Windows x64 两个入口都使用 Tauri 2。日常开发和试用新功能选「Lapin Studio dev」。桌面上的「Lapin Studio release」仍打开已安装的独立版。当前暂停出包、版本调整和安装流程变更。下文的工程导航说明对应 dev。
+Windows x64 两个入口都使用 Tauri 2。日常开发和试用新功能选「Lapin Studio dev」。其他电脑可从 [GitHub Releases](https://github.com/SheriocCode/lapin/releases/latest) 获取独立版。开发版和发行版使用不同的程序标识，同一工程只在一个窗口中编辑。
 
 启动后显示 Lapin 原生首页。左侧「新建项目」「打开项目」以及右侧模板卡片用于直接编辑单个模型。材料标准、从服务器打开、加入会话、IFC 优化、工作空间、角色、引导沙盒、最近文件和语言选择沿用原界面。原生最近文件列表排除 Studio 的内部副本，工程模型从对应工程重开。
 
@@ -59,10 +59,20 @@ Windows x64 两个入口都使用 Tauri 2。日常开发和试用新功能选「
 
 ## Windows 独立版
 
-- **安装版**。运行 `Lapin Studio_版本_x64-setup.exe`，按当前用户安装。移动和升级前先关闭对应版本。独立版不使用上游桌面版的自动更新通道。
+- **安装版**。运行 `Lapin-Studio-版本-windows-x64-setup.exe`，按当前用户安装。程序尚无 Windows 代码签名，下载后可用 PowerShell 的 `Get-FileHash` 和同版 `SHA256SUMS.txt` 对照。校验值只能核对文件完整性。
 - **便携版**。完整解压 `Lapin-Studio-windows-x64.zip`，在解压后的 Lapin Studio 目录内运行 `Lapin Studio.exe`。保留相邻的 runtime 子目录。无需安装开发仓库、Node.js、.NET SDK 或 pnpm。两种发行形式都使用 Windows WebView2 运行时。便携版要求系统已安装 WebView2。
 - **工程位置**。启动时先读取环境变量 `LAPIN_PROJECTS_ROOT`，其次读取当前用户 `%LOCALAPPDATA%\Lapin\Studio\projects.txt` 内的一行 UTF-8 本机绝对路径，未配置时使用 `%USERPROFILE%\LapinProjects`。变更路径后重新启动。该配置只改变工程列表位置。移动数据时遵循下文的整目录备份步骤。
 - **可选能力**。包内带有原生引擎、点云处理程序、QuickJS 及本地建模参考材料。Codex CLI、Python 建模环境、模型权重和账号需单独配置，凭据和旧项目授权不会打进发行包。新设备运行前需要确认外部链接可用。请勿把真实工程放入安装目录。
+
+### 在另一台 Windows 电脑连接 Codex
+
+1. 从 [Codex CLI 官方指南](https://developers.openai.com/codex/cli/) 安装 Windows 版。在新终端运行 `codex --version` 和 `codex login`，使用该设备获准使用的账号。安装后重新启动 Studio。若无法自动发现，可将当前用户的 `STUDIO_CODEX_BIN` 设为实际 `codex.exe` 的绝对路径。
+2. 在「我的工程」创建一个空白工程，打开 Astra，点状态栏查看「连接详情」，确认 CLI、本地服务、登录状态和建模引擎。检查连接不需要发送任务。模型权限和额度以该账号为准，必要时用 `STUDIO_CODEX_MODEL` 指定账号可用的模型，重启后生效。
+3. 先用合成资料试运行。只将获准交给模型处理的内容放入工程。工程脚本可能读取工作区以外的文件，敏感参考资料应留在其他设备。请勿复制原机的凭据。
+
+### 检查与下载更新
+
+从 0.2.0 起，发行版在首页「我的工程」下方显示「检查更新」。点击后才访问本仓库的 GitHub Releases。新版本可选择安装包或便携包，程序校验文件大小和 SHA-256 后写入系统「下载」目录，不覆盖同名文件。请先保存工程、关闭所有 Studio 窗口，再手动安装或解压到新目录。旧版首次升级需直接从 GitHub 获取。开发版不连接此更新通道。
 
 ### 构建与验收独立版
 
@@ -78,9 +88,12 @@ pnpm studio:package
 
 ```powershell
 $env:LAPIN_TEST_ARCHIVE = Join-Path $output 'Lapin-Studio-windows-x64.zip'
+$env:LAPIN_TEST_WORKSPACE = '1'
 node --experimental-strip-types --test studio/tests/desktop.e2e.mjs
-Remove-Item Env:LAPIN_TEST_ARCHIVE
+Remove-Item Env:LAPIN_TEST_ARCHIVE, Env:LAPIN_TEST_WORKSPACE
 ```
+
+发行版本取自 `studio/version.mjs`。从验收过的开发分支提交创建 `studio-vX.Y.Z` 标签。核对安装包、便携包及 `SHA256SUMS.txt` 后再将完整草稿发布为最新正式版。保持资产命名规则，下载器只接受该仓库的正式版本和对应文件。不要上传工作目录、账号配置或工程。
 
 ## 本机开发版构建与验证
 

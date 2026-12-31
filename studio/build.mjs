@@ -21,7 +21,8 @@ function run(cmd,args,cwd=root) {
   if(result.status!==0) process.exit(result.status??1)
 }
 function buildNet(...args) {
-  run(bundled?join(sdk,'dotnet.exe'):'dotnet',['build',...args,'-nologo','-tl:off','-v','quiet','-p:NuGetAudit=false','-p:LapinCatalogue=off'])
+  const distribution=release?['--no-incremental','-p:DebugType=None','-p:DebugSymbols=false']:[]
+  run(bundled?join(sdk,'dotnet.exe'):'dotnet',['build',...args,...distribution,'-nologo','-tl:off','-v','quiet','-p:NuGetAudit=false','-p:LapinCatalogue=off'])
 }
 const ui=join(root,'ui')
 const vite=join(ui,'node_modules/vite/bin/vite.js')
