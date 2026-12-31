@@ -8,6 +8,7 @@ import { activeInLibrary, recent, remember, setLibrary as updateLibrary } from '
 import { startFinished } from '../app/safeMode'
 import { flushUserSettings } from '../app/userSettings'
 import { StudioUpdates } from './StudioUpdates'
+import { HomeAstra } from '../modules/scan/production/AstraConnection'
 import '../app/projectWindow.css'
 
 interface Props {
@@ -129,6 +130,7 @@ export function StudioLibrary({initial,connected,choices,hasWorkspace,onResume}:
         </div>
         <div className="lp-directory"><Folder size={14}/>{library.folder||'工程目录不可用'}</div>
         <div className="lp-studio-updates">
+          <HomeAstra/>
           {library.folderLocked ? <span>目录由 LAPIN_PROJECTS_ROOT 指定</span> : <>
             <button className="btn" disabled={!!busy} onClick={()=>void changeFolder()}>更改目录</button>
             <button className="btn" disabled={!!busy} onClick={()=>void changeFolder(true)}>恢复默认目录</button>

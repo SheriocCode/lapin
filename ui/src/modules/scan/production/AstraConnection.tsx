@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { RefreshCw, Settings, X } from 'lucide-react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { AstraPreferences } from './AstraPreferences'
 import './astraConnection.css'
 
 export interface AstraConnectionInfo {
@@ -21,7 +23,8 @@ export interface AstraConnectionProps {
   checking?: boolean
   failed?: boolean
   busy?: boolean
-  modelSource?: 'default' | 'override' | 'unknown'
+  modelSource?: 'default' | 'override' | 'settings' | 'unknown'
+  home?:boolean
   mode?: 'text' | 'analysis' | 'edit' | 'rebuild' | 'unknown'
   lastTask?: { result: 'success' | 'failed' | 'stopped', at: number, reason?: string } | null
   lastSuccessAt?: number | null
@@ -61,18 +64,32 @@ function diagnostic(info: AstraConnectionProps['info'], checking?: boolean, fail
   if (info.service === 'timeout') return ['本机服务超时', '请稍后重新检查，若仍超时请核对 CLI 版本。']
   if (info.service === 'failed') return ['本机服务启动失败', '请确认 CLI 支持 app-server 并允许本机启动。']
   if (info.service !== 'ready' || info.cli !== 'found') return ['本机服务未确认', '请核对本机 CLI 后重新检查。']
-  if (info.auth === 'signed-out') return ['Codex 未登录', '请在 Lapin 外登录 Codex CLI，再重新检查。']
+  if (info.auth === 'signed-out') return ['Codex 未登录', '在桌面版 Astra 设置中登录 Codex，完成后重新检查。']
   if (info.auth !== 'signed-in') return ['登录状态未确认', '请在 Codex CLI 中核对登录状态。']
   if (info.engine === 'missing') return ['未找到建模引擎', '请检查 Lapin 引擎安装。建模任务可能受影响。']
   return ['本机 Codex 已登录', '如任务失败，请核对账号额度、模型权限和网络。']
 }
+
+export function HomeAstra(){
+  const [state,set]=useState<AstraConnectionPropsState>({})
+  async function check(){
+    if(state.checking)return
+    set({checking:true})
+    try{
+      const info=await invoke<NonNullable<AstraConnectionPropsState['info']>>('studio_astra_connect',{login:false})
+      set({info})
+    }catch{set({failed:true})}
+  }
+  return <AstraConnection home {...state} modelSource={state.info?.modelSource} onRefresh={()=>void check()}/>
+}
+type AstraConnectionPropsState={info?:AstraConnectionInfo & Pick<AstraConnectionProps,'modelSource'>; checking?:boolean;failed?:boolean}
 
 export function AstraConnection(props: AstraConnectionProps) {
   const { checking, failed, busy, lastTask, lastSuccessAt, modelSource, mode, onRefresh } = props
   const current = permissions.find(item=>item.mode === mode)
   const info = checking || failed ? null : props.info
   const [status, advice] = diagnostic(info, checking, failed)
-  const model = info?.model === 'gpt-6.3-astra' || info?.model === 'gpt-5' ? info.model : unknown
+  const model = info && ['gpt-6.3-astra','gpt-5','gpt-5.4','gpt-5.4-mini','gpt-5.5'].includes(info.model) ? info.model : unknown
   const effort = efforts.get(info?.effort ?? '') ?? unknown
   const version = typeof info?.version === 'string' ? info.version.match(/^(?:codex-cli )?v?(\d{1,5}\.\d{1,5}\.\d{1,5})$/)?.[1] : undefined
   const cli = info?.cli === 'found' ? info : null
@@ -81,14 +98,19 @@ export function AstraConnection(props: AstraConnectionProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const [settings, setSettings] = useState(false)
+  const [pending,setPending]=useState(false)
+  const native=typeof window!=='undefined'&&isTauri()
   const titleId = useId()
   function open(full: boolean) {
     setSettings(full)
+    if(props.home)onRefresh()
     dialog.current?.showModal()
     heading.current?.focus()
   }
 
-  return <div className="astra-connection">
+  return <div className={props.home?'astra-connection lp-astra-home':'astra-connection'}>
+    {props.home?<button className="btn" type="button" aria-haspopup="dialog" onClick={()=>open(true)}>
+      <Settings size={14}/>Astra 设置</button>:<>
     <button type="button" aria-haspopup="dialog" onClick={()=>open(false)}>
         <strong aria-live="polite">{busy && '任务中 · '}{status}</strong>
       <span>{model} · 推理 {effort}</span>
@@ -96,7 +118,8 @@ export function AstraConnection(props: AstraConnectionProps) {
     <button type="button" aria-label="Astra 设置" aria-haspopup="dialog" onClick={()=>open(true)}>
       <Settings size={16} aria-hidden/>
     </button>
-    <dialog ref={dialog} aria-labelledby={titleId} onKeyDown={event=>event.stopPropagation()}>
+    </>}
+    <dialog ref={dialog} aria-labelledby={titleId} onClose={()=>setSettings(false)} onKeyDown={event=>event.stopPropagation()}>
       <header>
         <h2 id={titleId} ref={heading} tabIndex={-1}>{settings ? 'Astra 设置' : '连接详情'}</h2>
         <button type="button" aria-label="关闭" onClick={()=>dialog.current?.close()}><X size={16} aria-hidden/></button>
@@ -104,6 +127,11 @@ export function AstraConnection(props: AstraConnectionProps) {
         <div className="astra-connection-body" key={String(settings)} tabIndex={0} role="region" aria-labelledby={titleId}>
         {settings && <h3>连接与账号</h3>}
         <strong role="status">{status}</strong>
+        {settings&&native&&<AstraPreferences info={info} disabled={!!(busy||checking||pending)} refresh={()=>{
+          if(props.home)window.dispatchEvent(new Event('studio-astra-changed'))
+          onRefresh()
+        }} onPending={setPending}/>}
+        {settings&&native&&<h3>本机检查结果</h3>}
         <dl>
           <dt>Codex CLI</dt><dd>{info ? ({found:'已找到',invalid:'验证失败',missing:'未找到'})[info.cli] : unknown}
             {info && (info.source === 'override' ? ' · 手动指定' : info.source === 'auto' ? ' · 自动查找' : ' · 未确认')}</dd>
@@ -113,21 +141,21 @@ export function AstraConnection(props: AstraConnectionProps) {
           <dt>账号</dt><dd>{account(login)}</dd>
           <dt>建模引擎</dt><dd>{info ? ({found:'已找到',missing:'未找到',unknown})[info.engine] : unknown}</dd>
           <dt>最近检查</dt><dd>{time(info?.checkedAt)}</dd>
-          <dt>本会话上次任务</dt><dd>{lastTask ? ({success:'成功',failed:'失败',stopped:'已停止'})[lastTask.result]+' · '+time(lastTask.at) : unknown}</dd>
+          {!props.home&&<><dt>本会话上次任务</dt><dd>{lastTask ? ({success:'成功',failed:'失败',stopped:'已停止'})[lastTask.result]+' · '+time(lastTask.at) : unknown}</dd></>}
           {lastTask?.result==='failed'&&lastTask.reason&&<><dt>失败原因</dt><dd>{lastTask.reason}</dd></>}
-          <dt>本会话最近成功</dt><dd>{time(lastSuccessAt ?? (lastTask?.result === 'success' ? lastTask.at : undefined))}</dd>
+          {!props.home&&<><dt>本会话最近成功</dt><dd>{time(lastSuccessAt ?? (lastTask?.result === 'success' ? lastTask.at : undefined))}</dd></>}
           {!settings && <><dt>当前协作模式</dt><dd>{current?.label ?? unknown}</dd></>}
         </dl>
         {busy && <p>任务进行中，结束后可重新检查。</p>}
         <p>每轮任务单独启动并关闭本机服务。检查仅在本机进行，不发送工程资料，无法确认远端可用性。</p>
         {settings && <>
-          <h3>模型与推理 · 只读</h3>
+          <h3>当前模型与推理</h3>
           <dl>
             <dt>模型</dt><dd>{model}</dd>
-            <dt>模型来源</dt><dd>{modelSource === 'override' ? '启动配置指定' : modelSource === 'default' ? 'Lapin 默认' : unknown}</dd>
+            <dt>模型来源</dt><dd>{modelSource === 'override' ? '启动配置指定' : modelSource === 'default' ? 'Lapin 默认' : modelSource==='settings'?'本机设置':unknown}</dd>
             <dt>推理强度</dt><dd>{effort}</dd>
           </dl>
-          <h3>工程权限 · 当前模式{current ? '为'+current.label : unknown}</h3>
+          <h3>{props.home?'工程权限':'工程权限 · 当前模式'+(current ? '为'+current.label : unknown)}</h3>
           <dl className="astra-connection-modes">
             {permissions.map(item=><div key={item.mode} aria-current={item === current || undefined}>
               <dt>{item.label}</dt><dd>{item.scope}</dd>
@@ -139,7 +167,7 @@ export function AstraConnection(props: AstraConnectionProps) {
         <p>{advice}</p>
       </div>
       <footer>
-        <button type="button" disabled={checking || busy} onClick={onRefresh}>
+        <button type="button" disabled={checking || busy || pending} onClick={onRefresh}>
           <RefreshCw size={14} aria-hidden/>{checking ? '检查中…' : '重新检查'}
         </button>
         {!settings && <button type="button" onClick={()=>open(true)}>Astra 设置</button>}

@@ -7,7 +7,8 @@ import { makeGraph, kinds, newNode } from '../../ui/src/modules/scan/production/
 import { arrange } from '../../ui/src/modules/scan/production/flow/graph.ts'
 import { insist, kindsParam, record, schedule, string } from './policy.ts'
 import { root } from './native.ts'
-import { codexModel, codexPlan } from './codex.ts'
+import { codexPlan } from './codex.ts'
+import { astraSettings } from './astraSettings.ts'
 import { codexAvailable } from './codexClient.ts'
 import { codeModel, findOpenCode, consult } from './opencode.ts'
 
@@ -19,7 +20,7 @@ const ollama = process.env.STUDIO_OLLAMA_MODEL
 const codex = { available:codexAvailable, plan:codexPlan }
 export function providers(client=codex) {
   const choices: StudioState['providers']=[]
-  if (client.available()) choices.push({id:'codex',name:'Codex',model:codexModel,local:false})
+  if (client.available()) choices.push({id:'codex',name:'Codex',model:astraSettings().model,local:false})
   // An unconfigured installation must never send a new task to another remote model by default.
   choices.push({id:'local',name:'规则解析',model:'无需模型',local:true})
   if (findOpenCode()) choices.push({id:'opencode', name:'OpenCode',model:codeModel,local:false})

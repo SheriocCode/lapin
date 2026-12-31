@@ -3,9 +3,10 @@ import { statSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Problem } from './policy.ts'
+import { astraSettings } from './astraSettings.ts'
 
 // Launch a native binary directly. In particular, don't pass project paths or prompts through cmd.exe.
-export function findCodex(): string | undefined {
+export function findCodex(override=astraSettings().binary): string | undefined {
   const win = process.platform === 'win32'
   const name = win ? 'codex.exe' : 'codex'
   const paths = (process.env.PATH ?? '').split(delimiter).filter(p => isAbsolute(p))
@@ -20,12 +21,14 @@ export function findCodex(): string | undefined {
     }
   }
   candidates.push(...paths.map(p => join(p, name)))
-  const override = process.env.STUDIO_CODEX_BIN
   return (override ? [override] : candidates).find(path =>
     isAbsolute(path) && (!win || /\.exe$/i.test(path)) && statSync(path, { throwIfNoEntry: false })?.isFile())
 }
 
-export const codexAvailable = () => !!findCodex()
+// A damaged local preference must not prevent an unrelated project from opening.
+export const codexAvailable = () => {
+  try { return !!findCodex() } catch { return false }
+}
 
 // Keep CLI login, platform, TLS and proxy settings. Never inherit Studio secrets, npm
 // scripts, parent Codex session identifiers, or arbitrary Node preload options.
@@ -139,8 +142,8 @@ export class CodexClient {
     }
   }
 
-  async start(): Promise<void> {
-    await this.initialize()
+  async start(binary?:string): Promise<void> {
+    await this.initialize(findCodex(binary))
     try {
       // Codex merges tables, so an empty mcp_servers would still start the user's
       // global servers. Disable each configured server in this thread only.

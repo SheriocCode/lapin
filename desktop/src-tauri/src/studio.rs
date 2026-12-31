@@ -301,7 +301,7 @@ struct Ready {
     url: String,
 }
 
-fn launch(target: Option<&Path>, create: bool) -> Result<(Child, Ready), String> {
+pub(crate) fn service_command() -> Result<Command, String> {
     let mut command = if portable() {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let dir = exe.parent().ok_or("找不到安装目录。")?.join("runtime");
@@ -335,17 +335,7 @@ fn launch(target: Option<&Path>, create: bool) -> Result<(Child, Ready), String>
             .env_remove("LAPIN_STUDIO_PACKAGED");
         cmd
     };
-    if let Some(dir) = target {
-        command
-            .arg(if create { "desktop-create" } else { "desktop" })
-            .arg(dir);
-    } else {
-        command.arg("desktop-home");
-    }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.env("LAPIN_STUDIO_ASTRA_FILE", preferences()?.join("astra.json"));
     for key in [
         "LAPIN_STUDIO_DEV",
         "LAPIN_DEV_SLOT",
@@ -368,6 +358,22 @@ fn launch(target: Option<&Path>, create: bool) -> Result<(Child, Ready), String>
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    Ok(command)
+}
+
+fn launch(target: Option<&Path>, create: bool) -> Result<(Child, Ready), String> {
+    let mut command = service_command()?;
+    if let Some(dir) = target {
+        command
+            .arg(if create { "desktop-create" } else { "desktop" })
+            .arg(dir);
+    } else {
+        command.arg("desktop-home");
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let stderr = child.stderr.take().unwrap();
     let output = child.stdout.take().unwrap();

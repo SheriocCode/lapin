@@ -1,4 +1,5 @@
-import { runCodex, codexModel } from './codex.ts'
+import { runCodex } from './codex.ts'
+import { astraSettings } from './astraSettings.ts'
 import { insist, record } from './policy.ts'
 import type { Lab } from './slabLab.ts'
 import type { EngineeringLab } from './engineeringLab.ts'
@@ -35,6 +36,7 @@ export async function exploreLab(lab:Lab|EngineeringLab,signal:AbortSignal,log:(
   const previous=lab.data.entries.filter(e=>e.step>0&&e.outline)
     .map(e=>({...feedback(e),outline:e.outline,conflicts:lab.conflicts(e)}))
   let busy=false,count=0
+  const codexModel=astraSettings().model
   const result=await runCodex({key:lab.root,tools:[{...script,description:'执行 '+language+' 脚本，返回统计或建模并复测'} ,submit],ephemeral:true,lab:true,instructions:[slab?instructions:general,runtime[language],task,'只写所指定语言的函数体。隔离运行，不能访问宿主环境。结果用中文。'].join('\n'),signal,
     prompt:'用户意图：'+(lab.data.instruction||'比较多方案并择优交审')+'\n'+(previous.length?'续做。已经在原稿回放所有 previous 方案，见下方输入及 input.trials。conflicts 为受影响邻件的位置和覆盖率。定位造成退化的局部，保留该处的原边界或已通过方案的边界，避免过拟合柱脚。优先继续优化正交方案的同点均差、面积和越界。不得为了均差牺牲建筑语义。请新做至少两个几何不同的候选，择优提交。':'')+(slab?'开始独立实验。轮廓和邻墙端点均为局部米制坐标，walls 行为 [x1,y1,x2,y2,厚度]。':'当前选择与局部几何如下。')+
       JSON.stringify({...lab.input,samples:lab.points.length/3,previous,baseline:lab.data.entries.filter(e=>e.step<=0).map(feedback)}),

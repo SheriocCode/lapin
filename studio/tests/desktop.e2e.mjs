@@ -462,6 +462,46 @@ test('Tauri creates and reopens a project, sharing one engine and releasing its 
         const updates=page.locator('#studio-library').getByRole('button',{name:'检查更新',exact:true})
         await updates.waitFor({state:'visible',timeout:5000})
         assert.equal(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('plugin:app|version')),studioVersion)
+        if(first){
+          const library=page.locator('#studio-library')
+          const settings=join(env.LAPIN_PROJECT_USER_DATA,'Lapin','Studio')
+          await library.getByRole('button',{name:'更改目录'}).waitFor()
+          await library.getByRole('button',{name:'恢复默认目录'}).waitFor()
+          const expected=join(root,'其他目录')
+          writeFileSync(join(settings,'projects.txt'),expected)
+          await library.getByLabel('刷新工程列表').click()
+          await library.locator('.lp-directory').filter({hasText:expected}).waitFor({timeout:5000})
+          assert.equal(readFileSync(join(settings,'projects.txt'),'utf8'),expected)
+          writeFileSync(join(settings,'projects.txt'),projects)
+          const stale=await page.evaluate(async expectedFolder=>{
+            try {
+              await window.__TAURI_INTERNALS__.invoke('studio_open',{name:'旧目录',create:true,expectedFolder})
+              return false
+            } catch(e){return String(e).includes('工程目录已更改')}
+          },expected)
+          assert.ok(stale)
+          assert.ok(!existsSync(join(projects,'旧目录')))
+          await library.getByLabel('刷新工程列表').click()
+          await library.locator('.lp-directory').filter({hasText:projects}).waitFor({timeout:5000})
+          const open=library.getByRole('button',{name:'Astra 设置',exact:true})
+          await open.click()
+          const prefs=library.getByRole('dialog',{name:'Astra 设置'})
+          await prefs.getByText('CLI 验证失败',{exact:true}).waitFor({timeout:10000})
+          assert.equal(await prefs.getByRole('button',{name:'登录 Codex'}).isDisabled(),true)
+          await prefs.getByRole('combobox',{name:'模型',exact:true}).selectOption('gpt-5')
+          await prefs.getByRole('combobox',{name:'推理强度',exact:true}).selectOption('medium')
+          await prefs.getByRole('button',{name:'保存并检查'}).click()
+          await prefs.locator('dd').filter({hasText:'本机设置'}).waitFor({timeout:10000})
+          assert.deepEqual(JSON.parse(readFileSync(join(settings,'astra.json'),'utf8')),
+            {binary:null,automatic:false,model:'gpt-5',effort:'medium'})
+          await page.keyboard.press('Escape')
+          await open.click()
+          await prefs.getByText('CLI 验证失败',{exact:true}).waitFor({timeout:10000})
+          assert.equal(await prefs.getByRole('combobox',{name:'推理强度',exact:true}).inputValue(),'medium')
+          await prefs.getByRole('button',{name:'恢复默认设置'}).click()
+          await prefs.getByText('Lapin 默认',{exact:true}).waitFor({timeout:10000})
+          await page.keyboard.press('Escape')
+        }
       }
       assert.equal(await page.locator('.lp-directory').innerText(),projects)
       if(review){

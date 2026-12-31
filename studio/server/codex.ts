@@ -5,11 +5,9 @@ import { join } from 'node:path'
 import { home } from './native.ts'
 import { between, insist, Problem, record, string } from './policy.ts'
 import { CodexClient } from './codexClient.ts'
+import { astraSettings } from './astraSettings.ts'
 
-const modelOverride=process.env.STUDIO_CODEX_MODEL
-export const codexModel=modelOverride || 'gpt-6.3-astra'
-export const codexModelSource=modelOverride ? 'override' : 'default'
-export const codexEffort='high'
+export {codexModel,codexModelSource,codexEffort} from './astraSettings.ts'
 function deferred<T>(){
   let resolve!:(value:T)=>void, reject!:(error:Error)=>void
   const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no})
@@ -62,6 +60,7 @@ function turnFailure(error:any){
   return 'Codex 未完成本轮，请检查登录、模型权限或网络。'
 }
 export async function runCodex(o:TurnOptions, Client=CodexClient) {
+  const {model:codexModel,effort:codexEffort,binary}=astraSettings()
   insist(!active.has(o.key)&&active.size<3,'Codex 正在处理其他请求，请稍后再试。',409)
   o.signal?.throwIfAborted()
   const cwd=o.workspace??join(tmpdir(),'lapin-codex-'+createHash('sha256').update(home).digest('hex').slice(0,20))
@@ -116,7 +115,7 @@ export async function runCodex(o:TurnOptions, Client=CodexClient) {
   o.signal?.addEventListener('abort',abort,{once:true})
   try{
     const wait=<T>(p:Promise<T>)=>Promise.race([p,done.promise.then(()=>p)])
-    await wait(client.start())
+    await wait(client.start(binary))
     const settings={cwd,model:codexModel,approvalPolicy:'never',sandbox:o.workspace?'workspace-write':'read-only',developerInstructions:o.instructions}
     const start=await wait(o.previous?
       client.request('thread/resume',{...settings,threadId:o.previous,excludeTurns:true}):

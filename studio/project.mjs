@@ -50,6 +50,12 @@ async function main() {
     if(/^\d{1,5}$/.test(slot))Object.assign(process.env,{LAPIN_STUDIO_DEV:'1',LAPIN_DEV_SLOT:slot})
   }
   const user = process.env.LAPIN_PROJECT_USER_DATA || process.env.LOCALAPPDATA || process.env.XDG_DATA_HOME || join(homedir(),'.local','share')
+  if ((action==='desktop-check'||action==='desktop-login') && !input) {
+    const {createConnectionCheck,desktopLogin}=await import('./server/astraConnection.ts')
+    if(action==='desktop-login')await desktopLogin()
+    console.log(JSON.stringify(await createConnectionCheck()(true)))
+    return
+  }
   if (action==='desktop-home' && !input) {
     // The native start screen can author standalone documents before a
     // directory is chosen. No project store, scan service or project lock.

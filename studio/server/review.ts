@@ -1,6 +1,7 @@
 import type { Run, Change } from '../../ui/src/modules/scan/production/types.ts'
 import { codeModel, consult } from './opencode.ts'
-import { codexModel, runCodex } from './codex.ts'
+import { runCodex } from './codex.ts'
+import { astraSettings } from './astraSettings.ts'
 import { consultationTools } from './consultationTools.mjs'
 import { insist, record, string, validateChanges } from './policy.ts'
 
@@ -61,7 +62,7 @@ export async function reviewProposal(r: Run, input: Record<string,unknown>, clie
   // Legacy clients requested OpenCode with no provider key. Never switch their destination implicitly.
   const provider=input.provider===undefined?'opencode':input.provider
   insist(provider==='codex'||provider==='opencode','请选择 Codex 或 OpenCode 会审。')
-  const model=provider==='codex'?codexModel:codeModel
+  const model=provider==='codex'?astraSettings().model:codeModel
   insist(input.model===undefined||input.model===model,'会审模型已变化，请确认后重新发送。',409)
   const question=string(input.prompt,1600,'审查意见')
   const requested=input.selected??[]

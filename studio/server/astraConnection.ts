@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { codexEffort, codexModel, codexModelSource } from './codex.ts'
-import { CodexClient, findCodex } from './codexClient.ts'
+import { astraSettings, publicModel } from './astraSettings.ts'
+import { CodexClient, environment, findCodex } from './codexClient.ts'
+import childProcess from 'node:child_process'
 import { localEngine } from './directWorkspace.ts'
 import { Problem, record } from './policy.ts'
 
@@ -16,7 +17,7 @@ type Connection = {
   method?: 'chatgpt' | 'apiKey' | 'other'
   maskedAccount?: string
   model: string
-  modelSource: 'default' | 'override'
+  modelSource: 'default' | 'override' | 'settings'
   effort: string
   engine: 'found' | 'missing' | 'unknown'
 }
@@ -45,21 +46,21 @@ function readAccount(result: unknown, status: Connection) {
   }
 }
 
-async function inspect(timeoutMs: number) {
-  const override = !!process.env.STUDIO_CODEX_BIN
+async function inspect(timeoutMs: number, config:ReturnType<typeof astraSettings>) {
+  const override = !!config.binary
   const status: Connection = {
     checkedAt: 0, source: override ? 'override' : 'auto', cli: override ? 'invalid' : 'missing',
-    service: 'unknown', auth: 'unknown', engine: 'unknown', effort: codexEffort,
-    modelSource: codexModelSource,
+    service: 'unknown', auth: 'unknown', engine: 'unknown', effort: config.effort,
+    modelSource: config.source,
     // Custom model identifiers can contain secrets even after a familiar prefix.
-    model: codexModel === 'gpt-6.3-astra' || codexModel === 'gpt-5' ? codexModel : 'unknown',
+    model: publicModel(config.model),
   }
   try { status.engine = localEngine() ? 'found' : 'missing' }
   catch { /* Discovery failure does not imply the engine is missing. */ }
 
   let cwd: string | undefined
   try {
-    const path = findCodex()
+    const path = findCodex(config.binary)
     if (!path) return status
     status.cli = 'found'
     cwd = await mkdtemp(join(tmpdir(), 'lapin-connection-'))
@@ -86,10 +87,34 @@ async function inspect(timeoutMs: number) {
 export function createConnectionCheck(timeoutMs = 5000) {
   let cached: Connection | undefined
   let pending: Promise<Connection> | undefined
+  let key=''
   return (refresh: boolean) => {
+    const config=astraSettings()
+    const next=JSON.stringify(config)
+    if(next!==key){cached=undefined;pending=undefined;key=next}
     if (pending) return pending
     if (!refresh && cached && Date.now() - cached.checkedAt < 15000) return Promise.resolve(cached)
-    pending = inspect(timeoutMs).then(result => cached = result).finally(() => { pending = undefined })
+    const request = inspect(timeoutMs,config).then(result => {
+      if(pending===request)cached=result
+      return result
+    }).finally(() => { if(pending===request)pending = undefined })
+    pending=request
     return pending
   }
+}
+
+// Called only by the explicit native login action. The CLI owns browser auth,
+// tokens and callbacks. No terminal output or project context reaches the UI.
+export async function desktopLogin(timeout=180000){
+  const path=findCodex()
+  if(!path)throw new Problem('找不到 Codex CLI。',503)
+  const cwd=await mkdtemp(join(tmpdir(),'lapin-login-'))
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const failed=()=>reject(new Problem('未完成 Codex 登录。',503))
+      const child=childProcess.spawn(path,['login'],{cwd,env:environment(),windowsHide:true,stdio:'ignore',timeout})
+      child.once('error',failed)
+      child.once('close',code=>code===0?resolve():failed())
+    })
+  }finally{await rm(cwd,{recursive:true,force:true,maxRetries:4}).catch(()=>{})}
 }

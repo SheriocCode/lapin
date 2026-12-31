@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import type { AstraConnectionInfo, AstraConnectionProps } from './AstraConnection'
 import type { StudioState } from './types'
 
-export type Info = AstraConnectionInfo & {modelSource:'default'|'override'}
+export type Info = AstraConnectionInfo & {modelSource:'default'|'override'|'settings'}
 export type Mode = NonNullable<AstraConnectionProps['mode']>
 type Result = NonNullable<AstraConnectionProps['lastTask']>
 export type History = {lastTask?:Result; lastSuccessAt?:number}
 
 export function taskFailure(error:unknown) {
   const message=error instanceof Error ? error.message : ''
-  if (/登录已失效|codex login/.test(message)) return 'Codex 登录已失效，请在终端核对账号。'
+  if (/登录已失效|codex login/.test(message)) return 'Codex 登录已失效，请在 Astra 设置中重新登录。'
   if (/额度不足/.test(message)) return 'Codex 可用额度不足。'
   if (/请求频繁/.test(message)) return 'Codex 请求频繁，请稍后重试。'
   if (/超时/.test(message)) return '请求超时，请先核对本轮结果。'

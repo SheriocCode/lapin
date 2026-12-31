@@ -43,6 +43,15 @@ export function ConnectionPanel({mode,busy,history,children}:{
   },[visible,busy])
   useEffect(()=>{
     if(!checked.current)void check(false)
+    function invalidate(){
+      checked.current=false
+      request.current?.abort()
+      request.current=null
+      set({})
+      void check(true)
+    }
+    window.addEventListener('studio-astra-changed',invalidate)
+    return ()=>window.removeEventListener('studio-astra-changed',invalidate)
   },[check])
   return <>
     <div ref={root} style={{flex:'none'}}>
