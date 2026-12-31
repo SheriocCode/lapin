@@ -35,6 +35,22 @@ public class CommandCatalogueTests
     }
 
     [Fact]
+    public void Mep_device_choices_match_registered_roles_and_kinds()
+    {
+        var f = new MepFixture();
+        var d = new EngineDispatcher(f.Session, PackageFiles.Create());
+        var entries = Reply(d, "session.catalogue", [], Caller.Local)["result"]!["commands"]!.AsArray();
+        JsonNode Arg(string command, string key) => entries.Single(x => (string?)x!["name"] == command)!["args"]!
+            .AsArray().Single(x => (string?)x!["name"] == key)!;
+        string[] Values(string command, string key) => Arg(command, key)["values"]!.AsArray().Select(x => (string)x!).ToArray();
+        Assert.Equal(Lapin.Mep.Roles.All.Select(r => r.Id).ToArray(), Values("mep.placeNode", "role"));
+        Assert.Equal(Lapin.Mep.DeviceTypes.Kinds.Select(k => k.Key).ToArray(), Values("mep.createDeviceType", "kind"));
+        Assert.Contains("except rise", (string?)Arg("mep.deviceTypeFromPart", "role")["doc"]);
+        Assert.Contains("initial", (string?)Arg("mep.deviceTypeFromPart", "partId")["doc"]);
+        Assert.Contains("mep.network", (string?)Arg("mep.placeNode", "typeId")["doc"]);
+    }
+
+    [Fact]
     public void Mep_device_type_catalogue_explains_custom_specs_and_shared_edits()
     {
         var f = new MepFixture();

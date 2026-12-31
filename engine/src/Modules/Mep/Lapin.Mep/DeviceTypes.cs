@@ -275,7 +275,8 @@ public static class DeviceTypes
         // A device type: {kind, name?, spec?} → {id}; a duplicate {id, name?}.
         r.Command("createDeviceType", "New device type", (ctx, a) =>
         {
-            // catalogue kind: Use node for a custom device type. Place its returned id with mep.placeNode or mep.placeDevice.
+            // catalogue values kind: socket doubleSocket switch switch2 switch2Way switchIntermediate pushButton dimmer downlight spotlight pendant linear trackLight ceilingPanel box1 box3 box4 box7 wallLight emergencyLight floodlight node
+            // catalogue kind: Use node for a custom device type. For spec.role see mep.placeNode role values except rise. Pass the returned id as typeId to mep.placeNode or mep.placeDevice.
             // catalogue spec: Optional object. For kind node give an exact non-riser role (omitting role defaults to panel). Width, depth and height use keys width, depth, height in metres (0.005 to 5).
             // catalogue spec: Optional ports replace the role's list. Each has a unique key, service, flow (in, out or both), at [x, y, z] in local metres from bottom centre, dir [x, y, z] and optional size in metres. X across, Y back, Z up.
             var k = Kind((string?)a["kind"]) ?? throw new CommandException($"A device type is one of {string.Join(", ", Kinds.Select(x => x.Key))}.");
@@ -292,6 +293,9 @@ public static class DeviceTypes
         // part as its body and the role's ports moved onto the part's box in proportion, to be placed again where they belong.
         r.Command("deviceTypeFromPart", "Node type from part", (ctx, a) =>
         {
+            // catalogue partId: ID of a Studio part with a body. The new type takes scaled role ports from the initial part bounds. Recheck port positions with mep.network after changing the part.
+            // catalogue role: Exact role from mep.placeNode, except rise. The role determines the IFC class and initial ports.
+            // catalogue returns: An id to use as typeId in mep.placeNode or mep.placeDevice.
             var partId = (string?)a["partId"] ?? throw new CommandException("Which part?");
             var role = Roles.Require((string?)a["role"]);
             var given = new JsonObject { ["role"] = role.Id, ["part"] = partId, ["mounting"] = (string?)a["mounting"] ?? "floor", ["mount"] = 0 };

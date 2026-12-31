@@ -112,6 +112,9 @@ public sealed class MepModule : ILapinModule
         // A node placed on a storey, in a system; dropped on a run, it splits it and takes both halves.
         r.Command("placeNode", "Place", (ctx, a) =>
         {
+            // catalogue values role: boiler manifold radiator waterMeter valve basin sink shower bath wc stack cleanout panel outlet light switch frame fan diffuser grille meterBox regulator gasMeter gasShutoff gasTap flexConnector gasBoiler cooker waterHeater tappingTee oilTank fillPoint ventCap oilFilter oilBoiler firePanel smokeDetector heatDetector callPoint sounder sounderBeacon fireTank firePump hydrant externalHydrant breechingInlet sprinkler rise cap coupling
+            // catalogue role: Exact role in a compatible system. When typeId is given its role takes precedence.
+            // catalogue typeId: Shared device type from mep.createDeviceType or mep.deviceTypeFromPart. Check port keys and world positions with mep.network before mep.connect.
             var system = Systems.Require(ctx.Model, (string?)a["systemId"]);
             // A node of a type (a custom node, decision 2324): the type's role, its body, its ports.
             var type = (string?)a["typeId"] is { } tid ? ctx.Model.Get(tid) is { Class: DeviceTypes.Class } t ? t : throw new CommandException("There is no such device type.") : null;
