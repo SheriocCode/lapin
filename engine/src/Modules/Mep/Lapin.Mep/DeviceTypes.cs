@@ -127,7 +127,7 @@ public static class DeviceTypes
         // A custom node is of the role given (a consumer unit's by default), its ports its role's until the user places its own.
         if (k.Key == NodeKind)
         {
-            var role = Roles.Get((string?)s["role"]) ?? Roles.Require(k.Role);
+            var role = Roles.Require((string?)s["role"] ?? k.Role);
             s["role"] = role.Id;
             if (s["ports"] == null) s["ports"] = NodePorts.ToJson(role.Ports);
         }
@@ -254,6 +254,17 @@ public static class DeviceTypes
 
     // ─── Commands ───────────────────────────────────────────────────────────
 
+    // Only omission selects the default role. Reject a bad patch before a name or any placed device can change.
+    static JsonObject? SpecArgument(JsonObject a, bool custom)
+    {
+        if (a["spec"] == null) return null;
+        var patch = a["spec"] as JsonObject ?? throw Refusal.Invalid("A device type spec must be an object.");
+        if (custom && patch.TryGetPropertyValue("role", out var role)
+            && (role is not JsonValue value || !value.TryGetValue<string>(out var id) || Roles.Get(id) is not { IsRise: false }))
+            throw Refusal.Invalid("A custom device type needs a known non-riser role.");
+        return patch;
+    }
+
     public static void Register(IModuleRegistry r)
     {
         r.Class(new(Class, "Device type", [], "#c8b48a", Kind: "type"));
@@ -264,8 +275,11 @@ public static class DeviceTypes
         // A device type: {kind, name?, spec?} → {id}; a duplicate {id, name?}.
         r.Command("createDeviceType", "New device type", (ctx, a) =>
         {
+            // catalogue kind: Use node for a custom device type. Place its returned id with mep.placeNode or mep.placeDevice.
+            // catalogue spec: Optional object. For kind node give an exact non-riser role (omitting role defaults to panel). Width, depth and height use keys width, depth, height in metres (0.005 to 5).
+            // catalogue spec: Optional ports replace the role's list. Each has a unique key, service, flow (in, out or both), at [x, y, z] in local metres from bottom centre, dir [x, y, z] and optional size in metres. X across, Y back, Z up.
             var k = Kind((string?)a["kind"]) ?? throw new CommandException($"A device type is one of {string.Join(", ", Kinds.Select(x => x.Key))}.");
-            return new JsonObject { ["id"] = Create(ctx, k, (string?)a["name"], a["spec"] as JsonObject).Id };
+            return new JsonObject { ["id"] = Create(ctx, k, (string?)a["name"], SpecArgument(a, k.Key == NodeKind)).Id };
         });
         r.Command("duplicateDeviceType", "Duplicate device type", (ctx, a) =>
         {
@@ -292,17 +306,19 @@ public static class DeviceTypes
         // A type changed ({id, name?, spec?}: the keys given over its spec): every device of the type is placed again.
         r.Command("updateDeviceType", "Change device type", (ctx, a) =>
         {
+            // catalogue spec: Optional object patch for a shared type. A placed custom type keeps its role. Changing ports can move connected runs or disconnect removed ports. Check mep.network after editing.
             var t = ctx.Model.Get((string?)a["id"] ?? "") is { Class: Class } x ? x : throw new CommandException("There is no such device type.");
             var attrs = t.CloneAttrs();
             var spec = (attrs["spec"] as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject();
-            foreach (var (k, v) in a["spec"] as JsonObject ?? [])
+            var patch = SpecArgument(a, (string?)spec["kind"] == NodeKind);
+            foreach (var (k, v) in patch ?? [])
             {
                 if (k == "kind") continue;
                 if (k == "role" && (string?)v != (string?)spec["role"] && Uses(ctx.Model, t) > 0) throw new CommandException($"„{t.Name}” has devices placed: its role stays (a new type takes another).");
                 if (v == null) spec.Remove(k); else spec[k] = v.DeepClone();
             }
             // Its box changed and its own ports not given: they move with its body (forum topic 451).
-            if (spec["ports"] is JsonArray placed && (a["spec"] as JsonObject)?["ports"] == null && RoleOfSpec(spec) is { } sr && PartOf(ctx.Model, spec) == null)
+            if (spec["ports"] is JsonArray placed && patch?["ports"] == null && RoleOfSpec(spec) is { } sr && PartOf(ctx.Model, spec) == null)
             {
                 var old = t.Attrs["spec"] as JsonObject;
                 Vec3 Box(JsonObject? s) => new(N(s, "width") ?? sr.Size.X, N(s, "depth") ?? sr.Size.Y, N(s, "height") ?? sr.Size.Z);

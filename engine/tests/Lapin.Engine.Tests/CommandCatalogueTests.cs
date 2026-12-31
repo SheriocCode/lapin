@@ -35,6 +35,28 @@ public class CommandCatalogueTests
     }
 
     [Fact]
+    public void Mep_device_type_catalogue_explains_custom_specs_and_shared_edits()
+    {
+        var f = new MepFixture();
+        var d = new EngineDispatcher(f.Session, PackageFiles.Create());
+        var entries = Reply(d, "session.catalogue", [], Caller.Local)["result"]!["commands"]!.AsArray();
+        string Spec(string command)
+        {
+            var entry = entries.Single(x => (string?)x!["name"] == command)!;
+            var arg = entry["args"]!.AsArray().Single(x => (string?)x!["name"] == "spec")!;
+            Assert.Equal("dict", (string?)arg["type"]);
+            return (string?)arg["doc"] ?? "";
+        }
+        var create = Spec("mep.createDeviceType");
+        foreach (var field in new[] { "role", "panel", "ports", "service", "flow", "at [x, y, z]", "dir", "local metres" })
+            Assert.Contains(field, create);
+        var update = Spec("mep.updateDeviceType");
+        Assert.Contains("shared", update);
+        Assert.Contains("disconnect", update);
+        Assert.Contains("mep.network", update);
+    }
+
+    [Fact]
     public void MepConnectionCatalogue_describes_targets_and_directed_queries()
     {
         var f = new MepFixture();

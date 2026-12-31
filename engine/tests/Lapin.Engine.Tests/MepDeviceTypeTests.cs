@@ -25,6 +25,48 @@ public sealed class MepDeviceTypeTests
 
     static Entity E(Fixture f, string id) => f.Model.Get(id)!;
 
+    [Theory]
+    [InlineData("""{"role":"Valve"}""")]
+    [InlineData("""{"role":""}""")]
+    [InlineData("""{"role":42}""")]
+    [InlineData("""{"role":null}""")]
+    [InlineData("[]")]
+    [InlineData("false")]
+    public void Invalid_custom_specs_cannot_create_a_default_panel_or_rename_an_existing_type(string json)
+    {
+        var f = F();
+        var id = (string)f.Run("mep.createDeviceType", new JsonObject { ["kind"] = "node" })!["id"]!;
+        var type = E(f, id);
+        Assert.Equal("panel", (string?)type.Attrs["spec"]!["role"]);
+        var count = f.Model.Entities.Count();
+        foreach (var edit in new[] { false, true })
+        {
+            var args = new JsonObject { ["name"] = "Rejected", ["spec"] = JsonNode.Parse(json) };
+            args[edit ? "id" : "kind"] = edit ? id : "node";
+            var error = Assert.Throws<CommandException>(() => f.Run(edit ? "mep.updateDeviceType" : "mep.createDeviceType", args));
+            Assert.Equal(Refusal.InvalidArgument, error.Code);
+            Assert.Equal(count, f.Model.Entities.Count());
+            Assert.Equal(type.Name, E(f, id).Name);
+            Assert.True(JsonNode.DeepEquals(type.Attrs, E(f, id).Attrs));
+        }
+    }
+
+    [Fact]
+    public void Custom_type_keeps_its_explicit_role_and_ports_across_a_name_only_edit()
+    {
+        var f = F();
+        var id = (string)f.Run("mep.createDeviceType", new JsonObject
+        {
+            ["kind"] = "node", ["spec"] = new JsonObject { ["role"] = "valve" },
+        })!["id"]!;
+        var spec = E(f, id).Attrs["spec"]!;
+        Assert.Equal("valve", (string?)spec["role"]);
+        Assert.NotEmpty(spec["ports"]!.AsArray());
+        f.Run("mep.updateDeviceType", new JsonObject { ["id"] = id, ["name"] = "Isolation" });
+        Assert.Equal("Isolation", E(f, id).Name);
+        Assert.True(JsonNode.DeepEquals(spec, E(f, id).Attrs["spec"]));
+    }
+
     [Fact]
     public void A_typed_device_takes_its_types_size_height_and_mounting_and_its_own_value_wins()
     {
